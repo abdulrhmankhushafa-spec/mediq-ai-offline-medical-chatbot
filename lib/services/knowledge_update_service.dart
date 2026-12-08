@@ -1,0 +1,156 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart' as crypto_hash;
+import 'package:cryptography/cryptography.dart';
+import 'package:file_picker/file_picker.dart';
+import '../core/constants/security_keys.dart';
+import '../data/database/mediq_database.dart';
+
+class KnowledgeUpdateResult {
+  final bool success;
+  final String message;
+  final String? newVersion;
+  final int recordsAdded;
+
+  const KnowledgeUpdateResult({
+    required this.success,
+    required this.message,
+    this.newVersion,
+    this.recordsAdded = 0,
+  });
+}
+
+/// خدمة تحديث قاعدة المعرفة الطبية عبر حزم موقعة رقمياً (.mediqpkg)
+/// تطبق متطلبات الفصل الثالث (3.6.4):
+/// 1. التحقق من البصمة الرقمية (SHA-256 Checksum)
+/// 2. التحقق من التوقيع الرقمي غير المتماثل (Ed25519 Signature) بالمفتاح العام المعتمد
+/// 3. دمج السجلات الجديدة والفهارس والمتجهات ذرياً (Atomic SQLite Transaction) دون إعادة تدريب النموذج
+class KnowledgeUpdateService {
+  KnowledgeUpdateService._();
+  static final KnowledgeUpdateService instance = KnowledgeUpdateService._();
+
+  Future<KnowledgeUpdateResult> pickAndInstallSignedPackage() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+      );
+      if (result == null || result.files.single.path == null) {
+        return const KnowledgeUpdateResult(
+          success: false,
+          message: 'تم إلغاء اختيار حزمة التحديث.',
+        );
+      }
+      return installFromFile(result.files.single.path!);
+    } catch (e) {
+      return KnowledgeUpdateResult(
+        success: false,
+        message: 'تعذر فتح ملف التحديث: $e',
+      );
+    }
+  }
+
+  Future<KnowledgeUpdateResult> installFromFile(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) {
+        return const KnowledgeUpdateResult(
+          success: false,
+          message: 'ملف الحزمة غير موجود.',
+        );
+      }
+
+      final rawJson = await file.readAsString();
+      final pkg = jsonDecode(rawJson) as Map<String, dynamic>;
+
+      if (pkg['format'] != 'MEDIQ_SIGNED_KB_PACKAGE_V1') {
+        return const KnowledgeUpdateResult(
+          success: false,
+          message: 'صيغة الملف غير مدعومة. يجب اختيار حزمة تحديث معتمدة (.mediqpkg).',
+        );
+      }
+
+      final payloadB64 = pkg['payload_canonical_b64']?.toString() ?? '';
+      final expectedSha256 = pkg['sha256']?.toString() ?? '';
+      final sigHex = pkg['signature_hex']?.toString() ?? '';
+
+      if (payloadB64.isEmpty || expectedSha256.isEmpty || sigHex.isEmpty) {
+        return const KnowledgeUpdateResult(
+          success: false,
+          message: 'بيانات الحزمة ناقصة ولا يمكن التحقق منها.',
+        );
+      }
+
+      final rawPayloadBytes = base64Decode(payloadB64);
+
+      // 1. Verify SHA-256 Checksum
+      final computedSha = crypto_hash.sha256.convert(rawPayloadBytes).toString();
+      if (computedSha != expectedSha256) {
+        return const KnowledgeUpdateResult(
+          success: false,
+          message: 'فشل التحقق من البصمة الرقمية (SHA-256)! قد يكون الملف تالفاً أو تم التلاعب به.',
+        );
+      }
+
+      // 2. Verify Ed25519 Cryptographic Signature
+      final pubKeyHex = await MediqDatabase.instance.getSecurityValue('ed25519_public_key_hex') ??
+          SecurityKeys.ed25519PublicKeyHex;
+      final pubBytes = _hexToBytes(pubKeyHex);
+      final sigBytes = _hexToBytes(sigHex);
+
+      final algorithm = Ed25519();
+      final publicKey = SimplePublicKey(pubBytes, type: KeyPairType.ed25519);
+      final signature = Signature(sigBytes, publicKey: publicKey);
+
+      final isValid = await algorithm.verify(rawPayloadBytes, signature: signature);
+      if (!isValid) {
+        return const KnowledgeUpdateResult(
+          success: false,
+          message: 'فشل التحقق من التوقيع الرقمي (Ed25519)! الحزمة غير صادرة عن مدير المعرفة المعتمد.',
+        );
+      }
+
+      // 3. Parse verified payload and merge into SQLite
+      final payload = jsonDecode(utf8.decode(rawPayloadBytes)) as Map<String, dynamic>;
+      final version = payload['version']?.toString() ?? '2026.x';
+      final releaseDate = payload['release_date']?.toString() ?? '';
+      final notes = payload['notes']?.toString() ?? '';
+      final sources = (payload['sources'] as List? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final records = (payload['records'] as List? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+
+      final added = await MediqDatabase.instance.applyVerifiedKnowledgeUpdate(
+        version: version,
+        releaseDate: releaseDate,
+        notes: notes,
+        sha256Checksum: expectedSha256,
+        signatureHex: sigHex,
+        sources: sources,
+        records: records,
+      );
+
+      return KnowledgeUpdateResult(
+        success: true,
+        newVersion: version,
+        recordsAdded: added,
+        message: 'تم التحقق من التوقيع الرقمي (Ed25519) وتثبيت الإصدار $version بنجاح ($added سجل طبي موثق) ✓',
+      );
+    } catch (e) {
+      return KnowledgeUpdateResult(
+        success: false,
+        message: 'فشل تثبيت حزمة المعرفة: $e',
+      );
+    }
+  }
+
+  List<int> _hexToBytes(String hex) {
+    final clean = hex.trim();
+    final bytes = <int>[];
+    for (int i = 0; i < clean.length; i += 2) {
+      bytes.add(int.parse(clean.substring(i, i + 2), radix: 16));
+    }
+    return bytes;
+  }
+}
