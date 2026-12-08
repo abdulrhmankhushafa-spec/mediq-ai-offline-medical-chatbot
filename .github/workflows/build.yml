@@ -1,4 +1,4 @@
-name: Build MEDIQ AI (Android APK & KB Verification)
+name: Build MEDIQ AI (Android APK & Windows Desktop)
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
           kb_cnt = conn.execute("SELECT COUNT(*) FROM medical_knowledge").fetchone()[0]
           emb_cnt = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
           fts_cnt = conn.execute("SELECT COUNT(*) FROM medical_knowledge_fts").fetchone()[0]
-          assert kb_cnt > 0 and kb_cnt == emb_cnt == fts_cnt, f"Mismatch: {kb_cnt}, {emb_cnt}, {fts_cnt}"
+          assert kb_cnt >= 100 and kb_cnt == emb_cnt == fts_cnt, f"Mismatch: {kb_cnt}, {emb_cnt}, {fts_cnt}"
           print(f"[CI OK] Verified {kb_cnt} medical records, {emb_cnt} 384d embeddings, {fts_cnt} FTS5 entries.")
           EOF
 
@@ -57,20 +57,16 @@ jobs:
           cp android_config/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android_config/proguard-rules.pro android/app/proguard-rules.pro
 
-      - name: Configure Android Gradle (minSdk 26 & ProGuard)
+      - name: Configure Android Gradle (minSdk 26)
         run: |
           python3 - << 'EOF'
           import os, re
-
           kts_path = "android/app/build.gradle.kts"
           groovy_path = "android/app/build.gradle"
           path = kts_path if os.path.exists(kts_path) else groovy_path
           is_kts = path.endswith(".kts")
-
           with open(path, "r", encoding="utf-8") as f:
               txt = f.read()
-
-          # Ensure minSdk >= 26 for llama_flutter_android
           if is_kts:
               txt = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 26", txt)
               txt = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 26", txt)
@@ -87,7 +83,6 @@ jobs:
                       "signingConfig = signingConfigs.debug",
                       "signingConfig = signingConfigs.debug\n            minifyEnabled false\n            shrinkResources false"
                   )
-
           with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
           print(f"[CI OK] Patched {path} (minSdk=26)")
@@ -119,8 +114,39 @@ jobs:
           body: |
             ### MEDIQ AI — المساعد الطبي الذكي المحلي (Offline-First)
             - **النموذج اللغوي المدعوم تلقائياً:** ضع الملف `qwen2.5-3b-instruct-q4_k_m.gguf` في مجلد التنزيلات (`Download`) وسيتعرف عليه التطبيق تلقائياً.
-            - **قاعدة المعرفة الموثقة:** مدمجة مسبقاً داخل التطبيق (SQLite FTS5 + 384d Dense Embeddings + Weighted RRF) بـ 54 سجلاً طبياً موثقاً.
+            - **قاعدة المعرفة الموثقة:** مدمجة مسبقاً داخل التطبيق (SQLite FTS5 + 384d Dense Embeddings + Weighted RRF) بـ **119 سجلاً طبياً موثقاً**.
             - **حزمة تحديث تجريبية موقعة رقمياً (Ed25519):** مرفقة باسم `mediq_kb_v2026.2.mediqpkg` لاختبار التحديث الآمن من الإعدادات.
           files: |
             build/app/outputs/flutter-apk/app-release.apk
             packages/mediq_kb_v2026.2.mediqpkg
+
+  build_windows:
+    name: Build Windows Desktop Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Windows Platform Scaffolding & Build
+        run: |
+          flutter create --platforms=windows --org com.alsaeeda.mediq --project-name mediq_ai .
+          Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
+          flutter pub get
+          flutter build windows --release
+
+      - name: Package Windows Release
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath MEDIQ-AI-Windows-Desktop.zip
+
+      - name: Upload Windows Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEDIQ-AI-Windows-Desktop
+          path: MEDIQ-AI-Windows-Desktop.zip
+          retention-days: 90

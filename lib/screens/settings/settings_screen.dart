@@ -1,9 +1,9 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import '../../core/constants/app_keys.dart';
 import '../../controllers/app_controller.dart';
 import '../../services/local_auth_service.dart';
 import '../../services/local_llm_service.dart';
+import '../../widgets/mediq_common_widgets.dart';
 import '../splash/splash_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -22,42 +22,17 @@ class SettingsScreen extends StatelessWidget {
     final llm = LocalLlmService.instance;
 
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          icon: Icon(
-            Icons.menu_rounded,
-            color: isDark ? Colors.white : const Color(0xFF0A192F),
-          ),
-          onPressed: () {
-            if (onOpenDrawer != null) {
-              onOpenDrawer!();
-            } else {
-              mainScaffoldKey.currentState?.openDrawer();
-            }
-          },
-        ),
-        title: Text(
-          'الإعدادات',
-          style: TextStyle(
-            color: isDark ? Colors.white : const Color(0xFF0A192F),
-            fontWeight: FontWeight.w900,
-            fontSize: 18,
-          ),
-        ),
+      appBar: MediqAppBar(
+        title: 'الإعدادات',
+        onOpenDrawer: onOpenDrawer,
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8, right: 4),
-            child: Text(
-              'إعدادات العرض والتطبيق',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
-            ),
-          ),
+          const OfflineStatusBanner(),
+          const SizedBox(height: 16),
+
+          _sectionHeader('إعدادات العرض والتطبيق'),
           _tile(
             context,
             isDark ? Icons.dark_mode_outlined : Icons.wb_sunny_outlined,
@@ -67,27 +42,14 @@ class SettingsScreen extends StatelessWidget {
           ),
           _tile(
             context,
-            Icons.language_rounded,
-            'اللغة',
-            appController.language,
-            () {},
-          ),
-          _tile(
-            context,
             Icons.text_fields_rounded,
             'حجم الخط',
             appController.fontSizeLabel,
             appController.cycleFontSize,
           ),
 
-          const SizedBox(height: 16),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8, right: 4),
-            child: Text(
-              'الخصوصية وإدارة المحادثات المحلية',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
-            ),
-          ),
+          const SizedBox(height: 14),
+          _sectionHeader('الخصوصية والمصادقة المحلية'),
           _switchTile(
             context,
             icon: Icons.save_outlined,
@@ -98,7 +60,7 @@ class SettingsScreen extends StatelessWidget {
           _switchTile(
             context,
             icon: Icons.lock_outline_rounded,
-            title: 'قفل سجل المحادثات برمز مرور محلي (SHA-256)',
+            title: 'قفل سجل المحادثات برمز مرور (Salted SHA-256)',
             value: appController.localLockEnabled,
             onChanged: (v) async {
               if (v) {
@@ -107,13 +69,6 @@ class SettingsScreen extends StatelessWidget {
                 await appController.toggleLocalLock(false);
               }
             },
-          ),
-          _switchTile(
-            context,
-            icon: Icons.notifications_none_rounded,
-            title: 'التنبيهات والإرشادات الصحية',
-            value: appController.notificationsEnabled,
-            onChanged: appController.toggleNotifications,
           ),
           _tile(
             context,
@@ -128,55 +83,29 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
 
-          const SizedBox(height: 16),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8, right: 4),
-            child: Text(
-              'النموذج اللغوي المحلي (التعرف التلقائي من التنزيلات)',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
-            ),
-          ),
-          Container(
+          const SizedBox(height: 14),
+          _sectionHeader('النموذج اللغوي المحلي (التعرف التلقائي من التنزيلات)'),
+          MediqCard(
             margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: llm.isReady
-                    ? const Color(0xFF10B981).withOpacity(0.5)
-                    : const Color(0xFF0077B6).withOpacity(0.25),
-              ),
-            ),
+            borderColor: llm.isReady
+                ? const Color(0xFF10B981).withOpacity(0.5)
+                : const Color(0xFF0077B6).withOpacity(0.25),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      llm.isReady ? Icons.check_circle_rounded : Icons.memory_rounded,
-                      color: llm.isReady ? const Color(0xFF10B981) : const Color(0xFF0077B6),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        llm.isReady
-                            ? 'النموذج المحلي جاهز ويعمل دون إنترنت'
-                            : 'حالة النموذج: ${llm.statusMessage}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                      ),
-                    ),
-                  ],
+                Text(
+                  llm.statusMessage,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'الملف المستهدف تلقائياً: ${LocalLlmService.targetModelFilename}',
+                  'الملف المستهدف: ${LocalLlmService.targetModelFilename}',
                   style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                 ),
                 if (llm.detectedModelPath != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                    'المسار المكتشف: ${llm.detectedModelPath}',
+                    'المسار: ${llm.detectedModelPath}',
                     style: const TextStyle(fontSize: 11, color: Color(0xFF0077B6)),
                   ),
                 ],
@@ -193,16 +122,14 @@ class SettingsScreen extends StatelessWidget {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        ok
-                                            ? 'تم التعرف على النموذج المحلي وتحميله بنجاح ✓'
-                                            : llm.statusMessage,
+                                        ok ? 'تم تحميل النموذج المحلي بنجاح ✓' : llm.statusMessage,
                                       ),
                                     ),
                                   );
                                 }
                               },
                         icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('فحص التنزيلات تلقائياً', style: TextStyle(fontSize: 12)),
+                        label: const Text('فحص التنزيلات', style: TextStyle(fontSize: 12)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF0077B6),
                           foregroundColor: Colors.white,
@@ -240,21 +167,8 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
 
-          const SizedBox(height: 16),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8, right: 4),
-            child: Text(
-              'قاعدة المعرفة الطبية والتحديث الموقّع (Ed25519)',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
-            ),
-          ),
-          _tile(
-            context,
-            Icons.wifi_off_rounded,
-            'وضع التشغيل',
-            'يعمل محلياً بدون إنترنت ●',
-            () {},
-          ),
+          const SizedBox(height: 14),
+          _sectionHeader('تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519)'),
           _tile(
             context,
             Icons.verified_outlined,
@@ -281,13 +195,10 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
 
-          const SizedBox(height: 20),
-          Container(
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFF0077B6).withOpacity(0.25)),
-            ),
+          const SizedBox(height: 16),
+          MediqCard(
+            padding: EdgeInsets.zero,
+            borderColor: const Color(0xFF0077B6).withOpacity(0.25),
             child: ListTile(
               onTap: () => Navigator.pushReplacement(
                 context,
@@ -305,6 +216,16 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _sectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, right: 4),
+      child: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5),
       ),
     );
   }
@@ -355,12 +276,9 @@ class SettingsScreen extends StatelessWidget {
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    return Container(
+    return MediqCard(
+      padding: EdgeInsets.zero,
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
       child: SwitchListTile.adaptive(
         value: value,
         onChanged: onChanged,
@@ -381,12 +299,9 @@ class SettingsScreen extends StatelessWidget {
     String trailing,
     VoidCallback onTap,
   ) {
-    return Container(
+    return MediqCard(
+      padding: EdgeInsets.zero,
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
       child: ListTile(
         onTap: onTap,
         leading: Icon(icon, color: const Color(0xFF0077B6), size: 22),

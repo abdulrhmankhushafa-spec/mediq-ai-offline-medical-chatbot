@@ -40,7 +40,7 @@ class KnowledgeUpdateService {
           message: 'تم إلغاء اختيار حزمة التحديث.',
         );
       }
-      return installFromFile(result.files.single.path!);
+      return await installFromFile(result.files.single.path!);
     } catch (e) {
       return KnowledgeUpdateResult(
         success: false,

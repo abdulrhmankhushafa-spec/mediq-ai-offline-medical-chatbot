@@ -145,8 +145,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     if (res.success) {
       final snippet = res.text.length > 400 ? res.text.substring(0, 400) : res.text;
-      _ctrl.text = 'اشرح لي هذا التقرير الطبي المستخلص:
-$snippet';
+      _ctrl.text = 'اشرح لي هذا التقرير الطبي المستخلص:\n$snippet';
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تم استخلاص النص الطبي بنجاح ✓ يمكنك إرساله الآن')),
       );

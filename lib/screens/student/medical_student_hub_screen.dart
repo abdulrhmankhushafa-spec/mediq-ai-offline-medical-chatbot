@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
-import '../../core/constants/app_keys.dart';
+import '../../data/database/mediq_database.dart';
+import '../../widgets/mediq_common_widgets.dart';
 
+/// بوابة طالب الطب والتدريب السريري (OSCE)
+/// مربوطة بقاعدة المعرفة المحلية SQLite لعرض المصطلحات الطبية ثنائية اللغة والفحوصات المخبرية + حاسبة GCS التفاعلية.
 class MedicalStudentHubScreen extends StatefulWidget {
   final bool embedded;
   final VoidCallback? onOpenDrawer;
@@ -16,10 +19,39 @@ class MedicalStudentHubScreen extends StatefulWidget {
 }
 
 class _MedicalStudentHubScreenState extends State<MedicalStudentHubScreen> {
-  int _tab = 0; // 0: GCS, 1: Abbreviations, 2: ECG & XRay, 3: Flashcards
+  int _tab = 0; // 0: القاموس الطبي (SQLite), 1: الفحوصات (SQLite), 2: حاسبة GCS
   int _gcsE = 4;
   int _gcsV = 5;
   int _gcsM = 6;
+  String _search = '';
+  List<Map<String, dynamic>> _glossary = [];
+  List<Map<String, dynamic>> _labs = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDbData();
+  }
+
+  Future<void> _loadDbData() async {
+    setState(() => _loading = true);
+    final terms = await MediqDatabase.instance.getAllKnowledgeWithSources(
+      category: 'المصطلحات الطبية',
+      search: _search,
+    );
+    final labRows = await MediqDatabase.instance.getAllKnowledgeWithSources(
+      category: 'الفحوصات',
+      search: _search,
+    );
+    if (mounted) {
+      setState(() {
+        _glossary = terms;
+        _labs = labRows;
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,283 +59,239 @@ class _MedicalStudentHubScreenState extends State<MedicalStudentHubScreen> {
     final totalGcs = _gcsE + _gcsV + _gcsM;
 
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(
-            Icons.menu_rounded,
-            color: isDark ? Colors.white : const Color(0xFF0A192F),
-          ),
-          onPressed: () {
-            if (widget.onOpenDrawer != null) {
-              widget.onOpenDrawer!();
-            } else {
-              mainScaffoldKey.currentState?.openDrawer();
-            }
-          },
-        ),
-        title: Text(
-          'بوابة طالب الطب والتدريب السريري (OSCE)',
-          style: TextStyle(
-            fontWeight: FontWeight.w900,
-            fontSize: 17,
-            color: isDark ? Colors.white : const Color(0xFF0A192F),
-          ),
-        ),
+      appBar: MediqAppBar(
+        title: 'بوابة طالب الطب (OSCE)',
+        onOpenDrawer: widget.onOpenDrawer,
       ),
       body: Column(
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
               children: [
-                _tabBtn('مقياس الوعي GCS', 0),
-                _tabBtn('الاختصارات الطبية', 1),
-                _tabBtn('منهجية ECG والأشعة', 2),
-                _tabBtn('بطاقات OSCE السريرية', 3),
+                _tabChip(0, 'القاموس الطبي (${_glossary.length})', isDark),
+                const SizedBox(width: 8),
+                _tabChip(1, 'الفحوصات (${_labs.length})', isDark),
+                const SizedBox(width: 8),
+                _tabChip(2, 'مقياس GCS', isDark),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                if (_tab == 0)
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'حاسبة غلاسكو للغيبوبة (GCS Score): $totalGcs / 15',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 17,
-                            color: Color(0xFF0077B6),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          totalGcs >= 13
-                              ? 'التقييم: إصابة خفيفة / وعي جيد (Mild)'
-                              : totalGcs >= 9
-                                  ? 'التقييم: إصابة متوسطة (Moderate)'
-                                  : 'التقييم: غيبوبة / إصابة شديدة حرجة (Severe ≤ 8)',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        const SizedBox(height: 14),
-                        _gcsDropdown(
-                          'استجابة فتح العين (Eye Opening - E)',
-                          _gcsE,
-                          {
-                            4: 'تلقائية (Spontaneous)',
-                            3: 'عند المناداة (To Speech)',
-                            2: 'عند الألم (To Pain)',
-                            1: 'لا توجد استجابة (None)'
-                          },
-                          (v) => setState(() => _gcsE = v),
-                        ),
-                        _gcsDropdown(
-                          'الاستجابة اللفظية (Verbal Response - V)',
-                          _gcsV,
-                          {
-                            5: 'مدرك للزمان والمكان (Oriented)',
-                            4: 'مشوش الذهن (Confused)',
-                            3: 'كلمات غير مترابطة (Inappropriate words)',
-                            2: 'أصوات غير مفهومة (Incomprehensible sounds)',
-                            1: 'لا توجد استجابة (None)'
-                          },
-                          (v) => setState(() => _gcsV = v),
-                        ),
-                        _gcsDropdown(
-                          'الاستجابة الحركية (Motor Response - M)',
-                          _gcsM,
-                          {
-                            6: 'يطيع الأوامر الحركية (Obeys commands)',
-                            5: 'يحدد موضع الألم (Localizes pain)',
-                            4: 'يسحب الطرف عند الألم (Normal withdrawal)',
-                            3: 'انثناء غير طبيعي (Decorticate flexion)',
-                            2: 'انبساط غير طبيعي (Decerebrate extension)',
-                            1: 'لا توجد استجابة (None)'
-                          },
-                          (v) => setState(() => _gcsM = v),
-                        ),
-                      ],
+          if (_tab == 0 || _tab == 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: TextField(
+                onChanged: (v) {
+                  _search = v;
+                  _loadDbData();
+                },
+                decoration: InputDecoration(
+                  hintText: _tab == 0
+                      ? 'ابحث عن مصطلح عربي أو إنجليزي (مثل Tachycardia)...'
+                      : 'ابحث عن فحص مخبري (مثل CBC أو HbA1c)...',
+                  hintStyle: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
+                  prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF0077B6)),
+                  filled: true,
+                  fillColor: Theme.of(context).cardColor,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(
+                      color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
                     ),
                   ),
-                if (_tab == 1)
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'قاموس الاختصارات الطبية السريرية (Medical Abbreviations)',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                        SizedBox(height: 12),
-                        Text(
-                          '• OD / QD: مرة واحدة يومياً (Once daily)\n'
-                          '• BID: مرتان يومياً كل 12 ساعة (Twice a day)\n'
-                          '• TID: ثلاث مرات يومياً كل 8 ساعات (Three times a day)\n'
-                          '• QID: أربع مرات يومياً كل 6 ساعات\n'
-                          '• PRN: عند اللزوم فقط (As needed)\n'
-                          '• STAT: فوراً وبشكل طارئ وعاجل (Immediately)\n'
-                          '• NPO: صائم تماماً عن الفم (Nothing by mouth)\n'
-                          '• PO / IV / IM / SC: فموي / وريدي / عضلي / تحت الجلد\n'
-                          '• SOB: ضيق التنفس (Shortness of breath)\n'
-                          '• CBC / LFT / RFT: صورة الدم الكاملة / وظائف الكبد / وظائف الكلى',
-                          style: TextStyle(height: 1.65, fontSize: 13.5),
-                        ),
-                      ],
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(
+                      color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
                     ),
                   ),
-                if (_tab == 2)
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'منهجية قراءة تخطيط القلب (ECG) وأشعة الصدر (CXR)',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15.5,
-                            color: Color(0xFF0077B6),
-                          ),
-                        ),
-                        SizedBox(height: 10),
-                        Text(
-                          'أولاً: خطوات قراءة تخطيط القلب (ECG):\n'
-                          '1. السرعة (Rate): 300 مقسومة على عدد المربعات الكبيرة بين قمتي R-R.\n'
-                          '2. النظم (Rhythm): انتظام المسافات R-R ووجود موجة P قبل كل QRS.\n'
-                          '3. المحور الكهربائي (Axis): فحص اتجاه QRS في الاتجاهين Lead I و aVF.\n'
-                          '4. الفواصل (PR & QT Intervals) وعرض مركب QRS.\n'
-                          '5. قطعة ST (ST-Segment): البحث عن أي ارتفاع (STEMI) أو انخفاض (Ischemia).\n\n'
-                          'ثانياً: منهجية أشعة الصدر (ABCDEF):\n'
-                          '• A (Airways): استقامة القصبة الهوائية في المنتصف.\n'
-                          '• B (Bones): الأضلاع والترقوة والفقرات.\n'
-                          '• C (Cardiac): حجم ظل القلب (CTR < 50%).\n'
-                          '• D (Diaphragm): الحجاب الحاجز والزوايا الضلعية الحجابية.\n'
-                          '• E (Effusion / Edges) & F (Lung Fields): نقاء الساحتين الرئويتين.',
-                          style: TextStyle(height: 1.55, fontSize: 13.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (_tab == 3)
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'بطاقات العلامات السريرية السريعة (Clinical Flashcards)',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                        SizedBox(height: 12),
-                        Text(
-                          '• علامة ميرفي (Murphy\'s Sign): توقف الشهيق بسبب الألم عند جس الربع العلوي الأيمن للبطن -> التهاب المرارة الحاد (Acute Cholecystitis).\n\n'
-                          '• نقطة ماكبرني (McBurney\'s Point): ألم ارتدادي في الربع السفلي الأيمن -> التهاب الزائدة الدودية الحاد (Acute Appendicitis).\n\n'
-                          '• علامة بابينسكي (Babinski Sign): انبساط أصابع القدم للأعلى عند البالغين -> إصابة العصبون الحركي العلوي (UMN Lesion).\n\n'
-                          '• ثالوث بيك (Beck\'s Triad): انخفاض الضغط + احتقان أوردة العنق + خفوت أصوات القلب -> الاندحاس القلبي (Cardiac Tamponade).',
-                          style: TextStyle(height: 1.6, fontSize: 13.5),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
+                ),
+              ),
             ),
+          Expanded(
+            child: _tab == 2
+                ? _buildGcsCalculator(totalGcs)
+                : _loading
+                    ? const Center(child: CircularProgressIndicator(color: Color(0xFF0077B6)))
+                    : _buildDbList(_tab == 0 ? _glossary : _labs),
           ),
         ],
       ),
     );
   }
 
-  Widget _tabBtn(String label, int index) {
-    final active = _tab == index;
-    return Padding(
-      padding: const EdgeInsets.only(left: 8),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: active,
-        onSelected: (_) => setState(() => _tab = index),
-        selectedColor: const Color(0xFF0077B6),
-        labelStyle: TextStyle(
-          color: active ? Colors.white : null,
-          fontWeight: FontWeight.bold,
-          fontSize: 12.5,
+  Widget _tabChip(int idx, String label, bool isDark) {
+    final selected = _tab == idx;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _tab = idx),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFF0077B6) : Theme.of(context).cardColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFF0077B6)
+                  : (isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: selected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF0A192F)),
+            ),
+          ),
         ),
       ),
     );
   }
 
+  Widget _buildDbList(List<Map<String, dynamic>> rows) {
+    if (rows.isEmpty) {
+      return const Center(
+        child: Text(
+          'لا توجد سجلات مطابقة في قاعدة المعرفة المحلية',
+          style: TextStyle(color: Color(0xFF64748B)),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      itemCount: rows.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (_, i) {
+        final r = rows[i];
+        return MediqCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book_rounded, color: Color(0xFF0077B6), size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      r['title']?.toString() ?? '',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                r['content']?.toString() ?? '',
+                style: const TextStyle(fontSize: 12.8, height: 1.6),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'المصدر: ${r['source_name'] ?? 'المراجع المعتمدة'}',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildGcsCalculator(int totalGcs) {
+    final Color statusColor = totalGcs <= 8
+        ? const Color(0xFFDC2626)
+        : totalGcs <= 12
+            ? const Color(0xFFF59E0B)
+            : const Color(0xFF10B981);
+    final String statusLabel = totalGcs <= 8
+        ? 'إصابة شديدة / غيبوبة (≤ 8) — تتطلب تأمين مجرى الهواء فوراً'
+        : totalGcs <= 12
+            ? 'إصابة متوسطة (9 – 12) — تتطلب مراقبة سريرية لصيقة'
+            : 'وعي طبيعي أو إصابة طفيفة (13 – 15)';
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        MediqCard(
+          borderColor: statusColor.withOpacity(0.4),
+          child: Column(
+            children: [
+              Text(
+                'مجموع مقياس غلاسكو (GCS): $totalGcs / 15',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: statusColor),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                statusLabel,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _gcsDropdown('فتح العين (Eye - E)', _gcsE, const {
+          4: '4 — تلقائي (Spontaneous)',
+          3: '3 — استجابة للصوت (To Speech)',
+          2: '2 — استجابة للألم (To Pain)',
+          1: '1 — لا استجابة (None)',
+        }, (v) => setState(() => _gcsE = v)),
+        const SizedBox(height: 10),
+        _gcsDropdown('الاستجابة اللفظية (Verbal - V)', _gcsV, const {
+          5: '5 — واعٍ ومُدرك (Oriented)',
+          4: '4 — مشوش (Confused)',
+          3: '3 — كلمات غير مترابطة (Inappropriate)',
+          2: '2 — أصوات غير مفهومة (Incomprehensible)',
+          1: '1 — لا استجابة (None)',
+        }, (v) => setState(() => _gcsV = v)),
+        const SizedBox(height: 10),
+        _gcsDropdown('الاستجابة الحركية (Motor - M)', _gcsM, const {
+          6: '6 — ينفذ الأوامر (Obeys Commands)',
+          5: '5 — يحدد موضع الألم (Localizes Pain)',
+          4: '4 — سحب الطرف (Normal Flexion)',
+          3: '3 — ثني غير طبيعي (Decorticate)',
+          2: '2 — بسط غير طبيعي (Decerebrate)',
+          1: '1 — لا استجابة (None)',
+        }, (v) => setState(() => _gcsM = v)),
+      ],
+    );
+  }
+
   Widget _gcsDropdown(
-    String title,
-    int currentVal,
-    Map<int, String> options,
-    Function(int) onChanged,
+    String label,
+    int value,
+    Map<int, String> items,
+    ValueChanged<int> onChanged,
   ) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+    return MediqCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 13,
-              color: Color(0xFF0096C7),
-            ),
-          ),
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
           const SizedBox(height: 6),
           DropdownButtonFormField<int>(
-            value: currentVal,
-            items: options.entries
-                .map(
-                  (e) => DropdownMenuItem(
-                    value: e.key,
-                    child: Text('${e.key} - ${e.value}', style: const TextStyle(fontSize: 13)),
-                  ),
-                )
-                .toList(),
-            onChanged: (val) => onChanged(val!),
+            value: value,
+            isExpanded: true,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),
-              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
+            items: items.entries
+                .map((e) => DropdownMenuItem<int>(
+                      value: e.key,
+                      child: Text(e.value, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ))
+                .toList(),
+            onChanged: (v) {
+              if (v != null) onChanged(v);
+            },
           ),
         ],
       ),
