@@ -21,7 +21,7 @@ dependencies:
   google_mlkit_text_recognition: ^0.14.0
   image_picker: ^1.1.2
   # File selection for signed .mediqpkg updates and manual GGUF fallback
-  file_picker: ^8.1.4
+  file_picker: ^10.3.10
   # Storage & camera permissions for auto-detecting GGUF in Downloads
   permission_handler: ^11.3.1
   # Ed25519 signature verification & SHA-256 hashing
