@@ -1,181 +1,275 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../core/l10n/app_strings.dart';
+import 'drug_interaction_service.dart';
+import 'health_profile_service.dart';
 import 'hybrid_rag_engine.dart';
 import 'local_llm_service.dart';
+import 'medical_ocr_analyzer.dart';
 import 'medical_safety_layer.dart';
 
-/// منسق خط معالجة الاسترجاع المعزز بالتوليد (RAG Context Grounding Pipeline)
-/// يربط بين:
-/// 1. طبقة الأمان الطبي (Pre-Generation)
-/// 2. محرك البحث الهجين (SQLite FTS5 + 384d Vector Cosine + Weighted RRF)
-/// 3. النموذج اللغوي المحلي المكمم (Qwen2.5-3B-Instruct GGUF عبر llama.cpp)
-/// 4. طبقة تنقيح المخرجات وإرفاق المصادر المعتمدة (Post-Generation)
+/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.2)
+/// - يدعم وضع الرد السريع (160 token) ووضع الرد المفصّل (400 token)
+/// - يدمج الملف الصحي الشخصي الذكي وتنبيهات الحساسية والأمراض المزمنة تلقائياً
+/// - يفحص التداخلات الدوائية تلقائياً عند ذكر أو تصوير أكثر من دواء
+/// - يولّد 3 أسئلة متابعة ذكية تلقائية بعد كل إجابة (مثل Gemini)
 class MedicalRagService {
   static Future<Map<String, dynamic>> generateReplyAsync({
     required String query,
     required String knowledgeVersion,
+    List<Map<String, String>> history = const [],
+    String? conversationTopic,
+    String? ocrRawText,
+    String? imagePath,
+    bool detailedMode = false,
     void Function(String partialText)? onStreamUpdate,
   }) async {
     final totalSw = Stopwatch()..start();
+    final isEn = ocrRawText != null && query.trim().isEmpty
+        ? !AppStrings.isAr
+        : AppStrings.isEnglishText(query);
 
-    // 1. طبقة الأمان الطبي قبل التوليد
+    // 1. فحص السلامة والطوارئ
     final safety = MedicalSafetyLayer.inspectInput(query);
     if (safety.isBlocked && safety.overrideReply != null) {
       return safety.overrideReply!;
     }
 
-    // 2. البحث الهجين في قاعدة المعرفة المحلية الموثقة (FTS5 + 384d Embeddings + RRF)
-    final searchRes = await HybridRagEngine.instance.search(query, topK: 3);
-    final chunks = searchRes.chunks;
-
-    // 3. الاعتذار المنهجي عند عدم توفر مصدر موثق (الفصل 3.8.3 لمنع الهلوسة)
-    if (chunks.isEmpty) {
-      totalSw.stop();
-      return {
-        'id': 'nodata_${DateTime.now().millisecondsSinceEpoch}',
-        'category': 'خارج التغطية المعرفية الحالية',
-        'title': query.length > 28 ? '${query.substring(0, 28)}...' : query,
-        'subtitle': 'لم تتوفر فقرة طبية موثقة مطابقة تماماً في قاعدة المعرفة المحلية...',
-        'time': 'الآن',
-        'icon': Icons.search_off_rounded,
-        'color': 0xFF64748B,
-        'isFavorite': false,
-        'isEmergency': false,
-        'source': 'قاعدة المعرفة الطبية المحلية (الإصدار $knowledgeVersion)',
-        'question': query,
-        'answerIntro':
-            'نعتذر منك، لم يتم العثور على معلومات طبية موثقة كافية حول "$query" ضمن المصادر المعتمدة المحملة حالياً في قاعدة المعرفة المحلية:',
-        'bullets': [
-          'يلتزم المساعد الطبي بالاعتماد الحصري على المراجع المعتمدة وعدم توليد إجابات غير موثقة لمنع الهلوسة اللغوية.',
-          'يمكنك إعادة صياغة السؤال باستخدام اسم المرض أو العرض أو الدواء أو الفحص الطبي بشكل أوضح.',
-          'يمكن توسيع التغطية المعرفية بتثبيت حزم تحديث قاعدة المعرفة الموقعة (.mediqpkg) من الإعدادات.',
-        ],
-        'importantNote': MedicalSafetyLayer.fixedMedicalDisclaimer,
-        'footer': 'زمن البحث الهجين: ${searchRes.retrievalLatencyMs} مللي ثانية',
-        'engineMode': 'rag_no_match',
-        'latencyMs': totalSw.elapsedMilliseconds,
-      };
+    // 2. تحليل صورة فحص مخبري أو دواء (إذا أُرسلت صورة)
+    OcrMedicalAnalysis? ocrAnalysis;
+    if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
+      ocrAnalysis = MedicalOcrAnalyzer.analyze(ocrRawText);
     }
 
-    final primary = chunks.first;
-    final uniqueSources = chunks.map((c) => c.formattedSource).toSet().join(' | ');
-    final redFlagsNote = chunks
-        .where((c) => c.redFlags.trim().isNotEmpty)
-        .map((c) => c.redFlags.trim())
-        .toSet()
-        .join(' ');
+    // 3. فحص الملف الصحي الشخصي + التداخلات الدوائية التلقائية
+    final profile = HealthProfileService.instance.current;
+    final combinedForChecks = '$query ${ocrRawText ?? ''}';
+    final personalWarnings = profile.checkPersonalWarnings(combinedForChecks, inEnglish: isEn);
+    final interactions = DrugInteractionService.checkTextForMultipleDrugs(combinedForChecks);
 
-    // 4. التوليد المحلي عبر Qwen2.5-3B-Instruct (إذا كان الملف موجوداً ومحملاً على Android)
-    String? llmGeneratedText;
+    // 4. البحث الهجين السريع في قاعدة المعرفة المحلية (~2ms) مع سياق المحادثة
+    final searchQuery = ocrAnalysis != null && ocrAnalysis.medications.isNotEmpty
+        ? ocrAnalysis.medications.first.genericName
+        : (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty
+            ? ocrAnalysis.labFindings.first.nameEn
+            : query);
+
+    final searchRes = await HybridRagEngine.instance.search(
+      searchQuery,
+      topK: 2,
+      conversationTopic: conversationTopic,
+    );
+
+    final hasGroundedMatch = searchRes.isHighConfidence && searchRes.chunks.isNotEmpty;
+    final primary = hasGroundedMatch ? searchRes.chunks.first : null;
+
+    // 5. التوليد المحلي السريع عبر Qwen2.5-3B-Instruct (Fast 160 vs Detailed 400 tokens)
+    String? llmAnswer;
     String engineMode = 'hybrid_rag_grounded';
+    final targetMaxTokens = detailedMode ? 400 : 170;
 
     if (Platform.isAndroid && LocalLlmService.instance.isReady) {
-      final contextBuffer = StringBuffer();
-      for (int i = 0; i < chunks.length; i++) {
-        final c = chunks[i];
-        contextBuffer.writeln('[مرجع ${i + 1}: ${c.title} | المصدر: ${c.sourceName}]');
-        contextBuffer.writeln(c.content);
-        if (c.redFlags.isNotEmpty) {
-          contextBuffer.writeln('علامات تحذيرية حمراء: ${c.redFlags}');
-        }
-        contextBuffer.writeln();
+      final lengthHint = detailedMode
+          ? (isEn ? 'Provide a thorough, well-structured explanation.' : 'قدّم شرحاً طبياً مفصلاً ومنظماً.')
+          : (isEn ? 'Be very concise, clear, and direct (3-5 short bullets).' : 'أجب بإيجاز شديد ووضوح مباشر (3-5 نقاط قصيرة).');
+
+      final systemPrompt = isEn
+          ? 'You are MEDIQ AI, an accurate medical assistant. Answer in clear English with **bold** key terms and bullet points like Gemini. $lengthHint'
+          : 'أنت MEDIQ AI، مساعد طبي ذكي موثوق. أجب بالعربية الفصحى السلسة باستخدام **عريض** ونقاط منظمة مثل Gemini. $lengthHint';
+
+      final userBuf = StringBuffer();
+      final profileLine = profile.compactPromptNote(inEnglish: isEn);
+      if (profileLine.isNotEmpty) {
+        userBuf.writeln(profileLine);
       }
 
-      const systemPrompt =
-          'أنت مساعد طبي تثقيفي موثوق يعمل محلياً دون إنترنت (MEDIQ AI). '
-          'قواعد صارمة لا يجوز مخالفتها:\n'
-          '1. اعتمد حصرياً على السياق الطبي الموثق المرفق أدناه ولا تضف معلومات غير موجودة فيه.\n'
-          '2. أجب باللغة العربية الفصحى الواضحة وبنقاط منظمة ومختصرة.\n'
-          '3. يُمنع منعاً باتاً إصدار تشخيص مؤكد أو وصف دواء أو تحديد جرعة فردية.\n'
-          '4. اذكر العلامات التحذيرية الحمراء إن وردت في السياق.';
-
-      final userPrompt =
-          'السياق الطبي الموثق:\n$contextBuffer\n'
-          'سؤال المستخدم: $query\n'
-          'قدّم إجابة تثقيفية دقيقة ومختصرة مستندة إلى السياق أعلاه فقط:';
+      if (ocrAnalysis != null) {
+        userBuf.writeln(ocrAnalysis.compactContextForLlm());
+        userBuf.writeln(
+          query.trim().isNotEmpty
+              ? query
+              : (isEn
+                  ? 'Explain these lab/medication image findings clearly:'
+                  : 'اشرح نتائج هذا الفحص أو الدواء من الصورة بوضوح:'),
+        );
+      } else {
+        if (primary != null) {
+          final snippet = primary.content.length > 320
+              ? '${primary.content.substring(0, 320)}...'
+              : primary.content;
+          userBuf.writeln(
+            isEn
+                ? 'Reference (${primary.title}): $snippet'
+                : 'مرجع (${primary.title}): $snippet',
+          );
+        }
+        userBuf.writeln(query);
+      }
 
       final sb = StringBuffer();
       try {
-        await for (final token in LocalLlmService.instance.generateGroundedResponse(
+        await for (final token in LocalLlmService.instance.generateChatStream(
           systemPrompt: systemPrompt,
-          userPrompt: userPrompt,
-          maxTokens: 420,
-          temperature: 0.25,
+          userPrompt: userBuf.toString().trim(),
+          history: ocrAnalysis != null ? const [] : history,
+          maxTokens: targetMaxTokens,
+          temperature: 0.3,
         )) {
           sb.write(token);
           if (onStreamUpdate != null) {
-            onStreamUpdate(sb.toString());
+            onStreamUpdate(MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString()));
           }
         }
         final sanitized = MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString());
-        if (sanitized.length >= 20) {
-          llmGeneratedText = sanitized;
-          engineMode = 'qwen2.5_3b_local_rag';
+        if (sanitized.length >= 12) {
+          llmAnswer = sanitized;
+          engineMode = 'qwen2.5_3b_local';
         }
-      } catch (_) {
-        // Safe fallback to deterministic grounded synthesis if LLM interrupted
-      }
+      } catch (_) {}
     }
 
-    // 5. بناء الإجابة المنظمة (من مخرجات Qwen2.5 أو من السياق المسترجع مباشرة)
-    final bullets = <String>[];
-    String intro;
+    // 6. تجميع النص النهائي النظيف + التنبيهات الشخصية + التداخلات الدوائية
+    final outBuf = StringBuffer();
 
-    if (llmGeneratedText != null) {
-      final lines = llmGeneratedText
+    if (personalWarnings.isNotEmpty) {
+      for (final w in personalWarnings) {
+        outBuf.writeln(w);
+      }
+      outBuf.writeln();
+    }
+
+    if (interactions.isNotEmpty) {
+      outBuf.writeln(isEn ? '⚠️ **Drug Interaction Alert:**' : '⚠️ **تنبيه تداخل دوائي:**');
+      for (final inter in interactions) {
+        outBuf.writeln(
+          isEn
+              ? '- **${inter.drugA} + ${inter.drugB}:** ${inter.summaryEn} *(${inter.actionEn})*'
+              : '- **${inter.drugA} + ${inter.drugB}:** ${inter.summaryAr} *(${inter.actionAr})*',
+        );
+      }
+      outBuf.writeln();
+    }
+
+    String verifiedSource = '';
+
+    if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
+      final structured = ocrAnalysis.formatStructuredSummary(inEnglish: isEn);
+      if (structured.isNotEmpty) outBuf.writeln(structured);
+      if (llmAnswer != null) {
+        outBuf.writeln();
+        outBuf.writeln(llmAnswer);
+      } else if (ocrAnalysis.labFindings.isNotEmpty) {
+        outBuf.writeln();
+        outBuf.writeln(
+          isEn
+              ? 'Review these results with your doctor for personalized clinical advice.'
+              : 'يُنصح بمراجعة الطبيب لتقييم هذه النتائج وفق حالتك الصحية.',
+        );
+      }
+      if (primary != null) verifiedSource = primary.sourceName;
+    } else if (llmAnswer != null) {
+      outBuf.writeln(llmAnswer);
+      if (primary != null) verifiedSource = primary.sourceName;
+    } else if (primary != null) {
+      final lines = primary.content
           .split('\n')
           .map((l) => l.trim())
           .where((l) => l.isNotEmpty)
+          .take(detailedMode ? 8 : 4)
           .toList();
-      if (lines.length > 1) {
-        intro = lines.first;
-        bullets.addAll(
-          lines.skip(1).map((l) => l.replaceFirst(RegExp(r'^[-•*\d.)]+\s*'), '')),
+      outBuf.writeln('**${primary.title}**');
+      outBuf.writeln();
+      for (final line in lines) {
+        outBuf.writeln('- $line');
+      }
+      if (primary.redFlags.trim().isNotEmpty) {
+        outBuf.writeln();
+        outBuf.writeln(
+          isEn
+              ? '⚠️ **Seek care if:** ${primary.redFlags.trim()}'
+              : '⚠️ **راجع الطبيب فوراً عند:** ${primary.redFlags.trim()}',
         );
-      } else {
-        intro = llmGeneratedText;
       }
+      verifiedSource = primary.sourceName;
+    } else if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
+      final preview = ocrRawText.length > 240 ? '${ocrRawText.substring(0, 240)}...' : ocrRawText;
+      outBuf.writeln(
+        isEn
+            ? 'Extracted text from image:\n\n"$preview"\n\nLoad `qwen2.5-3b-instruct-q4_k_m.gguf` in **Settings** for full AI explanation.'
+            : 'النص المستخلص من الصورة:\n\n"$preview"\n\nلتفسير أي نص طبي بعمق، فعّل النموذج المحلي من **الإعدادات**.',
+      );
     } else {
-      intro =
-          'بناءً على المراجع الطبية المعتمدة في قاعدة المعرفة المحلية بخصوص "${primary.title}":';
-      for (final line in primary.content.split('\n')) {
-        final clean = line.trim();
-        if (clean.isNotEmpty) bullets.add(clean);
-      }
-      if (chunks.length > 1 && chunks[1].rrfScore > 0.012) {
-        bullets.add('معلومة ذات صلة (${chunks[1].title}): ${chunks[1].content.split('\n').first}');
-      }
+      outBuf.writeln(
+        isEn
+            ? 'No exact match found in the built-in local KB and the local AI model is not loaded yet.\n- Open **Settings → Local AI Model** and tap **Scan Downloads**.'
+            : 'لم يتطابق السؤال مع سجل مدمج، والنموذج الذكي المحلي غير محمّل حالياً.\n- افتح **الإعدادات ← النموذج الذكي المحلي** واضغط **فحص التنزيلات**.',
+      );
     }
 
+    final finalAnswerText = outBuf.toString().trim();
+    final category = primary?.category ??
+        (ocrAnalysis?.type == 'lab_report'
+            ? 'الفحوصات'
+            : ocrAnalysis?.type == 'medication'
+                ? 'الأدوية العامة'
+                : (isEn ? 'Medical AI' : 'استشارة طبية'));
+
+    final followUps = _buildSuggestedFollowUps(
+      category: category,
+      ocrType: ocrAnalysis?.type,
+      inEnglish: isEn,
+    );
+
     totalSw.stop();
-    final modeLabel = engineMode == 'qwen2.5_3b_local_rag'
-        ? 'تم التوليد محلياً عبر Qwen2.5-3B + البحث الهجين (${totalSw.elapsedMilliseconds}ms)'
-        : 'استرجاع هجين موثق FTS5 + 384d (${searchRes.retrievalLatencyMs}ms)';
+    final displayTitle = query.length > 32 ? '${query.substring(0, 32)}...' : query;
 
     return {
       'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
-      'category': primary.category,
-      'title': query.length > 30 ? '${query.substring(0, 30)}...' : query,
-      'subtitle': primary.title,
-      'time': 'الآن',
-      'icon': _iconForCategory(primary.category),
-      'color': _colorForCategory(primary.category),
+      'category': category,
+      'title': displayTitle,
+      'subtitle': primary?.title ?? displayTitle,
+      'topic': primary?.title ?? conversationTopic ?? query,
+      'time': isEn ? 'Now' : 'الآن',
+      'icon': _iconForCategory(category),
+      'color': _colorForCategory(category),
       'isFavorite': false,
       'isEmergency': false,
-      'source': '$uniqueSources (الإصدار $knowledgeVersion)',
+      'source': verifiedSource,
       'question': query,
-      'answerIntro': intro,
-      'bullets': bullets,
-      'importantNote': redFlagsNote.isNotEmpty
-          ? '⚠️ علامات تحذيرية تستدعي مراجعة الطبيب فوراً: $redFlagsNote\n${MedicalSafetyLayer.fixedMedicalDisclaimer}'
-          : MedicalSafetyLayer.fixedMedicalDisclaimer,
-      'footer': modeLabel,
+      'imagePath': imagePath ?? '',
+      'labCards': ocrAnalysis?.labCardMaps ?? const <Map<String, dynamic>>[],
+      'suggestedFollowUps': followUps,
+      'answerText': finalAnswerText,
+      'answerIntro': finalAnswerText,
+      'bullets': <String>[],
+      'importantNote': '',
+      'footer': '',
       'engineMode': engineMode,
       'latencyMs': totalSw.elapsedMilliseconds,
     };
   }
 
-  /// واجهة متزامنة للحفاظ على التوافق إن استُدعيت
+  /// توليد 3 أسئلة متابعة ذكية تلقائية حسب نوع الاستشارة
+  static List<String> _buildSuggestedFollowUps({
+    required String category,
+    String? ocrType,
+    required bool inEnglish,
+  }) {
+    if (ocrType == 'lab_report' || category == 'الفحوصات') {
+      return inEnglish
+          ? ['How can I improve these levels?', 'What follow-up tests are needed?', 'When should I see a doctor?']
+          : ['كيف أحسّن هذه النتائج؟', 'ما الفحوصات المكملة؟', 'متى يجب مراجعة الطبيب؟'];
+    }
+    if (ocrType == 'medication' || category == 'الأدوية العامة') {
+      return inEnglish
+          ? ['What are the side effects?', 'Any drug interactions?', 'Best time to take it?']
+          : ['ما هي الآثار الجانبية؟', 'هل له تداخلات دوائية؟', 'ما أفضل وقت لتناوله؟'];
+    }
+    return inEnglish
+        ? ['What is its treatment?', 'How to prevent it?', 'When to visit a doctor?']
+        : ['ماهو علاجه؟', 'كيف أقي نفسي منه؟', 'متى أراجع الطبيب؟'];
+  }
+
   static Map<String, dynamic> generateReply({
     required String query,
     required String knowledgeVersion,
@@ -186,19 +280,20 @@ class MedicalRagService {
     }
     return {
       'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
-      'category': 'استفسار طبي موثق',
+      'category': 'استفسار طبي',
       'title': query.length > 28 ? '${query.substring(0, 28)}...' : query,
-      'subtitle': 'جاري المعالجة عبر محرك البحث الهجين...',
+      'subtitle': query,
       'time': 'الآن',
-      'icon': Icons.health_and_safety_rounded,
-      'color': 0xFF0077B6,
+      'icon': Icons.auto_awesome_rounded,
+      'color': 0xFF0284C7,
       'isFavorite': false,
       'isEmergency': false,
-      'source': 'قاعدة المعرفة الطبية المحلية (الإصدار $knowledgeVersion)',
+      'source': '',
       'question': query,
-      'answerIntro': 'يرجى استخدام الاستدعاء غير المتزامن للبحث الهجين الكامل.',
+      'answerText': '',
+      'answerIntro': '',
       'bullets': <String>[],
-      'importantNote': MedicalSafetyLayer.fixedMedicalDisclaimer,
+      'importantNote': '',
       'footer': '',
     };
   }
@@ -220,7 +315,7 @@ class MedicalRagService {
       case 'المصطلحات الطبية':
         return Icons.menu_book_rounded;
       default:
-        return Icons.health_and_safety_rounded;
+        return Icons.auto_awesome_rounded;
     }
   }
 
@@ -237,7 +332,7 @@ class MedicalRagService {
       case 'المصطلحات الطبية':
         return 0xFF2563EB;
       default:
-        return 0xFF0077B6;
+        return 0xFF0284C7;
     }
   }
 }

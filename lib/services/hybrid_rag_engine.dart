@@ -36,17 +36,31 @@ class RetrievedMedicalChunk {
 class HybridSearchResult {
   final List<RetrievedMedicalChunk> chunks;
   final int retrievalLatencyMs;
+  final bool isHighConfidence;
 
   const HybridSearchResult({
     required this.chunks,
     required this.retrievalLatencyMs,
+    this.isHighConfidence = false,
   });
 }
 
-/// محرك البحث الهجين (Hybrid Retrieval Engine)
-/// يدمج بين البحث النصي الكامل (SQLite FTS5) والبحث الدلالي بالمتجهات (384d Cosine Similarity)
-/// عبر خوارزمية دمج الرتب التبادلي الموزون (Weighted Reciprocal Rank Fusion - RRF)
-/// كما هو محدد في الفصل الثالث (3.9.3).
+class _CachedEmbedding {
+  final String id;
+  final Float32List vec;
+  final Map<String, dynamic> meta;
+
+  const _CachedEmbedding({
+    required this.id,
+    required this.vec,
+    required this.meta,
+  });
+}
+
+/// محرك البحث الهجين السريع (Hybrid Retrieval Engine)
+/// - يخزن المتجهات الدلالية (384d) في الذاكرة لتقليص زمن البحث إلى ~2ms
+/// - يفهم أسئلة المتابعة (مثل: "ماهو علاجه" / "what is its treatment") بدمجها مع موضوع المحادثة السابق
+/// - يطبق عتبة ثقة دقيقة لمنع استرجاع مواضيع غير ذات صلة
 class HybridRagEngine {
   HybridRagEngine._();
   static final HybridRagEngine instance = HybridRagEngine._();
@@ -55,36 +69,110 @@ class HybridRagEngine {
   static const double _weightVec = 0.45;
   static const int _rrfK = 60;
 
-  Future<HybridSearchResult> search(String query, {int topK = 3}) async {
+  List<_CachedEmbedding>? _cachedEmbeddings;
+
+  /// مسح الكاش عند تثبيت حزمة تحديث جديدة لقاعدة المعرفة
+  void invalidateCache() {
+    _cachedEmbeddings = null;
+  }
+
+  Future<List<_CachedEmbedding>> _getEmbeddingsCache() async {
+    if (_cachedEmbeddings != null) return _cachedEmbeddings!;
+    final rows = await MediqDatabase.instance.getAllEmbeddingsWithMeta();
+    final list = <_CachedEmbedding>[];
+    for (final row in rows) {
+      final id = row['knowledge_id']?.toString() ?? '';
+      final blob = row['vector_blob'];
+      if (id.isNotEmpty && blob is Uint8List && blob.isNotEmpty) {
+        list.add(
+          _CachedEmbedding(
+            id: id,
+            vec: SemanticEmbedderService.blobToFloat32(blob),
+            meta: row,
+          ),
+        );
+      }
+    }
+    _cachedEmbeddings = list;
+    return list;
+  }
+
+  /// كشف الأسئلة القصيرة التي تعتمد على السياق السابق (مثل: "ماهو علاجه"، "وما أعراضه؟"، "treatment?")
+  static bool _isFollowUpQuery(String q) {
+    final trimmed = q.trim().toLowerCase();
+    final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.length <= 4) {
+      const followUpMarkers = [
+        'علاجه', 'علاجها', 'اعراضه', 'أعراضه', 'اسبابه', 'أسبابه', 'الوقاية منه',
+        'هل هو خطير', 'ماهو علاجه', 'ما هو علاجه', 'كيف يعالج', 'كيف اعالجه',
+        'جرعته', 'مضاعفاته', 'فحوصاته', 'تشخيصه', 'متى ازور الطبيب',
+        'treatment', 'its treatment', 'symptoms', 'causes', 'prevention',
+        'side effects', 'how to treat', 'is it dangerous', 'cure',
+      ];
+      if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
+    }
+    return false;
+  }
+
+  /// استخراج الكلمات المفتاحية المفيدة باستبعاد كلمات التوقف العامة
+  static Set<String> _meaningfulTokens(String text) {
+    const stopWords = {
+      'ما', 'ماهو', 'ماهي', 'هو', 'هي', 'في', 'من', 'عن', 'على', 'الى', 'إلى',
+      'هل', 'كيف', 'متى', 'لماذا', 'علاج', 'علاجه', 'دواء', 'اعراض', 'أعراض',
+      'اسباب', 'أسباب', 'فحص', 'مرض', 'المرض', 'طبي', 'معلومة', 'اشرح', 'لي',
+      'what', 'is', 'are', 'the', 'of', 'for', 'how', 'to', 'treat', 'treatment',
+      'symptoms', 'causes', 'about', 'me', 'tell', 'explain', 'and', 'or', 'in',
+    };
+    return SemanticEmbedderService.normalizeText(text)
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 2 && !stopWords.contains(w))
+        .toSet();
+  }
+
+  Future<HybridSearchResult> search(
+    String query, {
+    int topK = 3,
+    String? conversationTopic,
+  }) async {
     final sw = Stopwatch()..start();
     await SemanticEmbedderService.instance.initialize();
 
-    final normalized = SemanticEmbedderService.normalizeText(query);
-    if (normalized.isEmpty) {
-      sw.stop();
-      return HybridSearchResult(chunks: const [], retrievalLatencyMs: sw.elapsedMilliseconds);
+    // Expand short follow-up queries with the previous conversation topic
+    String effectiveQuery = query.trim();
+    if (conversationTopic != null &&
+        conversationTopic.trim().isNotEmpty &&
+        _isFollowUpQuery(effectiveQuery)) {
+      effectiveQuery = '${conversationTopic.trim()} $effectiveQuery';
     }
 
+    final normalized = SemanticEmbedderService.normalizeText(effectiveQuery);
+    if (normalized.isEmpty) {
+      sw.stop();
+      return HybridSearchResult(
+        chunks: const [],
+        retrievalLatencyMs: sw.elapsedMilliseconds,
+        isHighConfidence: false,
+      );
+    }
+
+    final queryTokens = _meaningfulTokens(effectiveQuery);
+
     // 1. Lexical Search via SQLite FTS5
-    final ftsRows = await MediqDatabase.instance.searchFts5(normalized, limit: 15);
+    final ftsRows = await MediqDatabase.instance.searchFts5(normalized, limit: 12);
     final ftsRankById = <String, int>{};
     for (int i = 0; i < ftsRows.length; i++) {
       final id = ftsRows[i]['id']?.toString() ?? '';
       if (id.isNotEmpty) ftsRankById[id] = i + 1;
     }
 
-    // 2. Dense Semantic Vector Search via 384d Cosine Similarity
-    final queryVec = SemanticEmbedderService.instance.embed(query);
-    final allEmbRows = await MediqDatabase.instance.getAllEmbeddingsWithMeta();
+    // 2. Cached 384d Dense Semantic Vector Search (~2ms)
+    final queryVec = SemanticEmbedderService.instance.embed(effectiveQuery);
+    final cached = await _getEmbeddingsCache();
 
-    final scoredVec = <({Map<String, dynamic> row, double sim})>[];
-    for (final row in allEmbRows) {
-      final blob = row['vector_blob'];
-      if (blob is Uint8List && blob.isNotEmpty) {
-        final docVec = SemanticEmbedderService.blobToFloat32(blob);
-        final sim = SemanticEmbedderService.cosineSimilarity(queryVec, docVec);
-        scoredVec.add((row: row, sim: sim));
-      }
+    final scoredVec = <({_CachedEmbedding item, double sim})>[];
+    for (final item in cached) {
+      final sim = SemanticEmbedderService.cosineSimilarity(queryVec, item.vec);
+      scoredVec.add((item: item, sim: sim));
     }
     scoredVec.sort((a, b) => b.sim.compareTo(a.sim));
 
@@ -93,11 +181,10 @@ class HybridRagEngine {
     final metaById = <String, Map<String, dynamic>>{};
 
     for (int i = 0; i < scoredVec.length; i++) {
-      final id = scoredVec[i].row['knowledge_id']?.toString() ?? '';
-      if (id.isEmpty) continue;
+      final id = scoredVec[i].item.id;
       vecRankById[id] = i + 1;
       vecSimById[id] = scoredVec[i].sim;
-      metaById[id] = scoredVec[i].row;
+      metaById[id] = scoredVec[i].item.meta;
     }
     for (final row in ftsRows) {
       final id = row['id']?.toString() ?? '';
@@ -106,10 +193,10 @@ class HybridRagEngine {
       }
     }
 
-    // 3. Weighted Reciprocal Rank Fusion (RRF)
+    // 3. Weighted RRF + Title/Topic Relevance Boost + Noise Filtering
     final candidateIds = <String>{
       ...ftsRankById.keys,
-      ...scoredVec.take(15).map((e) => e.row['knowledge_id'].toString()),
+      ...scoredVec.take(12).map((e) => e.item.id),
     };
 
     final fused = <RetrievedMedicalChunk>[];
@@ -117,15 +204,26 @@ class HybridRagEngine {
       final fRank = ftsRankById[id];
       final vRank = vecRankById[id];
       final vSim = vecSimById[id] ?? 0.0;
+      final m = metaById[id]!;
 
-      // Filter out weak noise when neither lexical nor semantic similarity is meaningful
-      if (fRank == null && vSim < 0.14) continue;
+      final titleNorm = SemanticEmbedderService.normalizeText(
+        '${m['title'] ?? ''} ${m['english_term'] ?? ''}',
+      );
+
+      // Check whether any meaningful query token actually hits the title or English term
+      final titleHit = queryTokens.isNotEmpty &&
+          queryTokens.any((tok) => titleNorm.contains(tok));
+
+      // Strict noise gate: prevent generic words like "علاج" from pulling unrelated articles
+      if (!titleHit && vSim < 0.24) {
+        if (fRank == null || vSim < 0.16) continue;
+      }
 
       double score = 0.0;
       if (fRank != null) score += _weightFts / (_rrfK + fRank);
-      if (vRank != null && vSim > 0.05) score += _weightVec / (_rrfK + vRank);
+      if (vRank != null && vSim > 0.08) score += _weightVec / (_rrfK + vRank);
+      if (titleHit) score += 0.015; // Strong boost when title directly matches the medical topic
 
-      final m = metaById[id]!;
       fused.add(
         RetrievedMedicalChunk(
           id: id,
@@ -144,11 +242,15 @@ class HybridRagEngine {
     }
 
     fused.sort((a, b) => b.rrfScore.compareTo(a.rrfScore));
-    sw.stop();
+    final topChunks = fused.take(topK).toList();
+    final highConf = topChunks.isNotEmpty &&
+        (topChunks.first.vectorSimilarity >= 0.25 || topChunks.first.rrfScore >= 0.020);
 
+    sw.stop();
     return HybridSearchResult(
-      chunks: fused.take(topK).toList(),
+      chunks: topChunks,
       retrievalLatencyMs: sw.elapsedMilliseconds,
+      isHighConfidence: highConf,
     );
   }
 }

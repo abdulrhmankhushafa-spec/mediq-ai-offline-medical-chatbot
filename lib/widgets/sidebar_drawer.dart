@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../controllers/app_controller.dart';
+import '../core/l10n/app_strings.dart';
 import 'mediq_logo.dart';
 
 class SidebarDrawer extends StatelessWidget {
@@ -19,22 +20,20 @@ class SidebarDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF061222),
+      color: const Color(0xFF0B1120),
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // الشعار العلوي بدون حسابات مستخدم أو أدمن
-              const MediqLogo(
-                size: 42,
+              MediqLogo(
+                size: 40,
                 forceDark: true,
-                customSubtitle: 'مساعدك الطبي الذكي بدون إنترنت',
+                customSubtitle: AppStrings.appSubtitle,
               ),
               const SizedBox(height: 16),
 
-              // زر محادثة جديدة
               InkWell(
                 onTap: onNewChat,
                 borderRadius: BorderRadius.circular(14),
@@ -42,39 +41,31 @@ class SidebarDrawer extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                      colors: [Color(0xFF0077B6), Color(0xFF0096C7)],
+                      colors: [Color(0xFF0284C7), Color(0xFF0EA5E9)],
                     ),
                     borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF0077B6).withOpacity(0.35),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
                   ),
-                  child: const Row(
+                  child: Row(
                     children: [
-                      Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 18),
-                      SizedBox(width: 10),
+                      const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'محادثة جديدة',
-                          style: TextStyle(
+                          AppStrings.newChat,
+                          style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
                             fontSize: 13.5,
                           ),
                         ),
                       ),
-                      Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                      const Icon(Icons.add_rounded, color: Colors.white, size: 20),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 12),
 
-              // حقل البحث في المحادثات داخل القائمة الجانبية
               Container(
                 height: 40,
                 decoration: BoxDecoration(
@@ -85,25 +76,30 @@ class SidebarDrawer extends StatelessWidget {
                 child: TextField(
                   onChanged: appController.setSearchQuery,
                   style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                  decoration: const InputDecoration(
-                    hintText: 'البحث في المحادثات...',
-                    hintStyle: TextStyle(color: Colors.white54, fontSize: 12),
-                    prefixIcon: Icon(Icons.search_rounded, color: Colors.white54, size: 18),
+                  decoration: InputDecoration(
+                    hintText: AppStrings.t('البحث في المحادثات...', 'Search chats...'),
+                    hintStyle: const TextStyle(color: Colors.white54, fontSize: 12),
+                    prefixIcon: const Icon(Icons.search_rounded, color: Colors.white54, size: 18),
                     border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(vertical: 10),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                 ),
               ),
               const SizedBox(height: 10),
 
-              // عناصر القائمة الجانبية + سجل المحادثات السريع
               Expanded(
                 child: ListView(
                   padding: EdgeInsets.zero,
                   children: [
                     _navItem(
+                      icon: Icons.auto_awesome_rounded,
+                      title: AppStrings.t('المحادثة الذكية', 'AI Chat'),
+                      active: selectedIndex == 2,
+                      onTap: () => onSelectNav(2),
+                    ),
+                    _navItem(
                       icon: Icons.history_rounded,
-                      title: 'المحادثات السابقة',
+                      title: AppStrings.t('سجل المحادثات', 'Chat History'),
                       active: selectedIndex == 0 && !appController.showFavoritesOnly,
                       onTap: () {
                         appController.setShowFavoritesOnly(false);
@@ -111,20 +107,14 @@ class SidebarDrawer extends StatelessWidget {
                       },
                     ),
                     _navItem(
-                      icon: Icons.chat_rounded,
-                      title: 'واجهة المحادثة الذكية',
-                      active: selectedIndex == 2,
-                      onTap: () => onSelectNav(2),
-                    ),
-                    _navItem(
-                      icon: Icons.manage_search_rounded,
-                      title: 'البحث في المعلومة الطبية',
+                      icon: Icons.explore_rounded,
+                      title: AppStrings.t('استكشاف المعرفة الطبية', 'Explore Knowledge'),
                       active: selectedIndex == 1,
                       onTap: () => onSelectNav(1),
                     ),
                     _navItem(
                       icon: Icons.star_outline_rounded,
-                      title: 'المفضلة',
+                      title: AppStrings.t('المفضلة', 'Favorites'),
                       active: selectedIndex == 0 && appController.showFavoritesOnly,
                       onTap: () {
                         appController.setShowFavoritesOnly(true);
@@ -132,20 +122,20 @@ class SidebarDrawer extends StatelessWidget {
                       },
                     ),
                     _navItem(
-                      icon: Icons.menu_book_rounded,
-                      title: 'الملاحظات والحاسبات الطبية',
+                      icon: Icons.calculate_outlined,
+                      title: AppStrings.t('الحاسبات والأدوات الطبية', 'Medical Calculators'),
                       active: selectedIndex == 3,
                       onTap: () => onSelectNav(3),
                     ),
                     _navItem(
                       icon: Icons.school_outlined,
-                      title: 'بوابة طالب الطب (OSCE & GCS)',
+                      title: AppStrings.t('بوابة طالب الطب', 'Medical Student Hub'),
                       active: selectedIndex == 4,
                       onTap: () => onSelectNav(4),
                     ),
                     _navItem(
-                      icon: Icons.settings_outlined,
-                      title: 'الإعدادات',
+                      icon: Icons.tune_rounded,
+                      title: AppStrings.t('الإعدادات', 'Settings'),
                       active: selectedIndex == 5,
                       onTap: () => onSelectNav(5),
                     ),
@@ -153,18 +143,18 @@ class SidebarDrawer extends StatelessWidget {
                       padding: EdgeInsets.symmetric(vertical: 8),
                       child: Divider(color: Colors.white12, height: 1),
                     ),
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 6, right: 4),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
                       child: Text(
-                        'آخر الاستشارات المحفوظة:',
-                        style: TextStyle(
+                        AppStrings.t('آخر المحادثات:', 'Recent Chats:'),
+                        style: const TextStyle(
                           color: Colors.white54,
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                     ),
-                    ...appController.filteredChats.take(4).map(
+                    ...appController.filteredChats.take(5).map(
                           (c) => ListTile(
                             onTap: () => onSelectChat(c),
                             dense: true,
@@ -172,7 +162,7 @@ class SidebarDrawer extends StatelessWidget {
                             contentPadding: const EdgeInsets.symmetric(horizontal: 6),
                             leading: Icon(
                               c['icon'] as IconData? ?? Icons.chat_bubble_outline,
-                              color: const Color(0xFF00B4D8),
+                              color: const Color(0xFF38BDF8),
                               size: 16,
                             ),
                             title: Text(
@@ -188,68 +178,23 @@ class SidebarDrawer extends StatelessWidget {
               ),
 
               const SizedBox(height: 8),
-              // بطاقة حالة العمل المحلي فقط دون إظهار أسماء النماذج أو المحركات
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0A1E36),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF00B4D8).withOpacity(0.25)),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 9,
-                      height: 9,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF10B981),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'يعمل محلياً بالكامل',
-                            style: TextStyle(
-                              color: Color(0xFF10B981),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Text(
-                            'بدون إنترنت • قاعدة المعرفة الطبية جاهزة',
-                            style: TextStyle(color: Colors.white60, fontSize: 10),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.wifi_off_rounded, color: Colors.white54, size: 16),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // تذييل الإصدار (MEDIQ AI v1.0.0)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'MEDIQ AI v1.0.0',
+                    'MEDIQ AI v1.1',
                     style: TextStyle(
                       color: Color(0xFF38BDF8),
                       fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  InkWell(
-                    onTap: () => onSelectNav(5),
-                    child: const Icon(
-                      Icons.settings_outlined,
-                      color: Colors.white54,
-                      size: 16,
+                  TextButton.icon(
+                    onPressed: appController.toggleLanguage,
+                    icon: const Icon(Icons.translate_rounded, size: 15, color: Color(0xFF38BDF8)),
+                    label: Text(
+                      appController.isArabic ? 'English' : 'العربية',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
                     ),
                   ),
                 ],
@@ -270,7 +215,7 @@ class SidebarDrawer extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
-        color: active ? const Color(0xFF0077B6).withOpacity(0.22) : Colors.transparent,
+        color: active ? const Color(0xFF0284C7).withOpacity(0.22) : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
       ),
       child: ListTile(
@@ -280,7 +225,7 @@ class SidebarDrawer extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         leading: Icon(
           icon,
-          color: active ? const Color(0xFF00E5FF) : Colors.white70,
+          color: active ? const Color(0xFF38BDF8) : Colors.white70,
           size: 20,
         ),
         title: Text(

@@ -1,7 +1,7 @@
 name: mediq_ai
 description: "MEDIQ AI - Offline Intelligent Medical Chatbot with Verified & Independently Updatable Knowledge Base (Al-Saeeda University Graduation Project 2026-2027)."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.2.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -17,7 +17,7 @@ dependencies:
   path: ^1.9.0
   # Local LLM Inference (Qwen2.5-3B-Instruct 4-bit GGUF via llama.cpp)
   llama_flutter_android: ^0.2.6
-  # Offline Medical Report OCR (Android Google ML Kit)
+  # Offline Medical Report & Medication OCR (Android Google ML Kit)
   google_mlkit_text_recognition: ^0.14.0
   image_picker: ^1.1.2
   # File selection for signed .mediqpkg updates and manual GGUF fallback
@@ -27,6 +27,8 @@ dependencies:
   # Ed25519 signature verification & SHA-256 hashing
   cryptography: ^2.7.0
   crypto: ^3.0.6
+  # Offline PDF export for medical consultations & lab reports
+  pdf: ^3.11.1
 
 dev_dependencies:
   flutter_test:
@@ -38,3 +40,5 @@ flutter:
   assets:
     - assets/knowledge/mediq_knowledge.db
     - assets/knowledge/embed_vocab.json
+    - assets/fonts/NotoKufiArabic-Regular.ttf
+    - assets/fonts/NotoKufiArabic-Bold.ttf

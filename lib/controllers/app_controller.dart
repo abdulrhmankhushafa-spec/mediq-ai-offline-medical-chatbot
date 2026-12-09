@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../data/database/mediq_database.dart';
 import '../data/initial_medical_data.dart';
+import '../services/health_profile_service.dart';
+import '../services/hybrid_rag_engine.dart';
 import '../services/knowledge_update_service.dart';
 import '../services/local_auth_service.dart';
 import '../services/local_llm_service.dart';
@@ -8,13 +10,13 @@ import '../services/medical_rag_service.dart';
 import '../services/semantic_embedder_service.dart';
 
 /// وحدة التحكم بالحالة والبيانات (MVVM ViewModel)
-/// متصلة بقاعدة البيانات المحلية SQLite ومحرك البحث الهجين والنموذج اللغوي المحلي Qwen2.5-3B
 class AppController extends ChangeNotifier {
   bool isInitialized = false;
-  String initStatusText = 'جاري تهيئة قاعدة المعرفة الطبية المحلية...';
+  String initStatusText = 'جاري تهيئة المساعد الطبي الذكي...';
 
   bool isDarkMode = false;
-  String language = 'العربية';
+  String language = 'العربية'; // 'العربية' | 'English'
+  bool detailedResponseMode = false; // false = Fast (170 tok), true = Detailed (400 tok)
   String fontSizeLabel = 'متوسط';
   bool saveChats = true;
   bool notificationsEnabled = true;
@@ -23,49 +25,58 @@ class AppController extends ChangeNotifier {
   bool isAppUnlocked = true;
 
   String knowledgeVersion = '2026.1';
-  int knowledgeRecordsCount = 54;
+  int knowledgeRecordsCount = 119;
   String searchQuery = '';
   bool showFavoritesOnly = false;
 
-  // الهوية الطبية والعلامات الحيوية
+  SmartHealthProfile healthProfile = const SmartHealthProfile();
   Map<String, String> medicalId = InitialMedicalData.defaultMedicalId;
   List<Map<String, dynamic>> vitalsLog = InitialMedicalData.defaultVitalsLog;
   List<Map<String, dynamic>> medsList = InitialMedicalData.defaultMedsList;
   List<Map<String, String>> knowledgeDocs = InitialMedicalData.defaultKnowledgeDocs;
   final List<Map<String, dynamic>> chats = [];
 
+  bool get isArabic => language == 'العربية';
+
   AppController() {
     LocalLlmService.instance.addListener(notifyListeners);
   }
 
-  /// التهيئة الكاملة عند تشغيل التطبيق (SQLite + 384d Embedder + Auto-Detect Qwen2.5 GGUF)
   Future<void> initialize() async {
     if (isInitialized) return;
 
     try {
-      initStatusText = 'جاري تجهيز قاعدة البيانات المحلية (SQLite FTS5)...';
+      initStatusText = 'جاري تجهيز قاعدة البيانات المحلية...';
       notifyListeners();
       await MediqDatabase.instance.database;
 
-      initStatusText = 'جاري تحميل نموذج التضمين الدلالي (384d)...';
+      initStatusText = 'جاري تحميل محرك الفهم الدلالي...';
       notifyListeners();
       await SemanticEmbedderService.instance.initialize();
 
-      // Load persisted settings
+      // Load persisted settings & Smart Health Profile
       final darkStr = await MediqDatabase.instance.getSetting('theme_dark');
       isDarkMode = darkStr == 'true';
+      final savedLang = await MediqDatabase.instance.getSetting('app_lang');
+      if (savedLang == 'English' || savedLang == 'العربية') {
+        language = savedLang!;
+      }
+      detailedResponseMode =
+          (await MediqDatabase.instance.getSetting('detailed_mode')) == 'true';
       fontSizeLabel = await MediqDatabase.instance.getSetting('font_size') ?? 'متوسط';
       saveChats = (await MediqDatabase.instance.getSetting('save_chats')) != 'false';
-      notificationsEnabled = (await MediqDatabase.instance.getSetting('notifications_enabled')) != 'false';
-      localLockEnabled = (await MediqDatabase.instance.getSetting('local_lock_enabled')) == 'true';
+      notificationsEnabled =
+          (await MediqDatabase.instance.getSetting('notifications_enabled')) != 'false';
+      localLockEnabled =
+          (await MediqDatabase.instance.getSetting('local_lock_enabled')) == 'true';
       if (localLockEnabled) {
         isAppUnlocked = !(await LocalAuthService.instance.hasPinConfigured());
       }
 
+      healthProfile = await HealthProfileService.instance.load();
       knowledgeVersion = await MediqDatabase.instance.getActiveKnowledgeVersion();
       knowledgeRecordsCount = await MediqDatabase.instance.getKnowledgeCount();
 
-      // Load saved conversations from SQLite (or seed initial samples if empty)
       final savedChats = await MediqDatabase.instance.loadSavedConversations();
       chats.clear();
       if (savedChats.isNotEmpty) {
@@ -74,17 +85,16 @@ class AppController extends ChangeNotifier {
         chats.addAll(InitialMedicalData.defaultChats);
       }
 
-      initStatusText = 'جاري البحث التلقائي عن qwen2.5-3b-instruct-q4_k_m.gguf...';
+      initStatusText = 'جاري تجهيز النموذج المحلي...';
       notifyListeners();
-      // Start auto-detection of qwen2.5-3b-instruct-q4_k_m.gguf in Downloads (non-blocking)
       LocalLlmService.instance.autoDetectAndLoad(requestPermission: true);
 
       isInitialized = true;
-      initStatusText = 'المساعد الطبي جاهز للعمل دون إنترنت ✓';
+      initStatusText = isArabic ? 'جاهز للعمل دون إنترنت ✓' : 'Ready Offline ✓';
       notifyListeners();
-    } catch (e) {
+    } catch (_) {
       isInitialized = true;
-      initStatusText = 'جاهز للعمل المحلي';
+      initStatusText = isArabic ? 'جاهز للعمل المحلي' : 'Ready Offline';
       if (chats.isEmpty) {
         chats.addAll(InitialMedicalData.defaultChats);
       }
@@ -105,15 +115,40 @@ class AppController extends ChangeNotifier {
 
   List<Map<String, dynamic>> get filteredChats {
     return chats.where((chat) {
-      final q = searchQuery.trim();
+      final q = searchQuery.trim().toLowerCase();
       final matchesSearch = q.isEmpty ||
-          chat['title'].toString().contains(q) ||
-          chat['subtitle'].toString().contains(q) ||
-          chat['question'].toString().contains(q) ||
-          (chat['category']?.toString().contains(q) ?? false);
+          chat['title'].toString().toLowerCase().contains(q) ||
+          chat['subtitle'].toString().toLowerCase().contains(q) ||
+          chat['question'].toString().toLowerCase().contains(q) ||
+          (chat['category']?.toString().toLowerCase().contains(q) ?? false);
       final matchesFav = !showFavoritesOnly || (chat['isFavorite'] == true);
       return matchesSearch && matchesFav;
     }).toList();
+  }
+
+  void toggleLanguage() {
+    language = isArabic ? 'English' : 'العربية';
+    MediqDatabase.instance.setSetting('app_lang', language);
+    notifyListeners();
+  }
+
+  void setLanguage(String lang) {
+    if (lang != 'العربية' && lang != 'English') return;
+    language = lang;
+    MediqDatabase.instance.setSetting('app_lang', language);
+    notifyListeners();
+  }
+
+  void toggleResponseMode() {
+    detailedResponseMode = !detailedResponseMode;
+    MediqDatabase.instance.setSetting('detailed_mode', detailedResponseMode.toString());
+    notifyListeners();
+  }
+
+  Future<void> saveHealthProfile(SmartHealthProfile profile) async {
+    await HealthProfileService.instance.save(profile);
+    healthProfile = profile;
+    notifyListeners();
   }
 
   void toggleTheme() {
@@ -193,7 +228,7 @@ class AppController extends ChangeNotifier {
   }
 
   void addVital(String type, String val, String status) {
-    vitalsLog.insert(0, {'date': 'الآن', 'type': type, 'val': val, 'status': status});
+    vitalsLog.insert(0, {'date': isArabic ? 'الآن' : 'Now', 'type': type, 'val': val, 'status': status});
     notifyListeners();
   }
 
@@ -202,10 +237,10 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// تثبيت حزمة تحديث موقعة رقمياً (.mediqpkg)
   Future<KnowledgeUpdateResult> installSignedKnowledgePackage() async {
     final res = await KnowledgeUpdateService.instance.pickAndInstallSignedPackage();
     if (res.success) {
+      HybridRagEngine.instance.invalidateCache();
       knowledgeVersion = await MediqDatabase.instance.getActiveKnowledgeVersion();
       knowledgeRecordsCount = await MediqDatabase.instance.getKnowledgeCount();
       notifyListeners();
@@ -213,14 +248,22 @@ class AppController extends ChangeNotifier {
     return res;
   }
 
-  /// توليد الرد الطبي عبر خط معالجة RAG الهجين + النموذج المحلي Qwen2.5-3B
   Future<Map<String, dynamic>> generateReplyAsync(
     String q, {
+    List<Map<String, String>> history = const [],
+    String? conversationTopic,
+    String? ocrRawText,
+    String? imagePath,
     void Function(String partialText)? onStreamUpdate,
   }) async {
     final reply = await MedicalRagService.generateReplyAsync(
       query: q,
       knowledgeVersion: knowledgeVersion,
+      history: history,
+      conversationTopic: conversationTopic,
+      ocrRawText: ocrRawText,
+      imagePath: imagePath,
+      detailedMode: detailedResponseMode,
       onStreamUpdate: onStreamUpdate,
     );
 

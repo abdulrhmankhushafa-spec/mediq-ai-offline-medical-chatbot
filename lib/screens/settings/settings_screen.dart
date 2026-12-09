@@ -1,9 +1,11 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../controllers/app_controller.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../services/local_auth_service.dart';
 import '../../services/local_llm_service.dart';
 import '../../widgets/mediq_common_widgets.dart';
+import '../../widgets/health_profile_sheet.dart';
 import '../splash/splash_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -23,7 +25,7 @@ class SettingsScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: MediqAppBar(
-        title: 'الإعدادات',
+        title: AppStrings.t('الإعدادات', 'Settings'),
         onOpenDrawer: onOpenDrawer,
       ),
       body: ListView(
@@ -32,35 +34,55 @@ class SettingsScreen extends StatelessWidget {
           const OfflineStatusBanner(),
           const SizedBox(height: 16),
 
-          _sectionHeader('إعدادات العرض والتطبيق'),
+          _sectionHeader(AppStrings.t('الملف الصحي الشخصي الذكي', 'Smart Health Profile')),
+          _tile(
+            context,
+            Icons.health_and_safety_rounded,
+            AppStrings.t('الملف الصحي والحساسية الدوائية', 'Health Profile & Allergies'),
+            appController.healthProfile.isConfigured
+                ? AppStrings.t('مُفعّل ✓', 'Active ✓')
+                : AppStrings.t('إعداد', 'Set Up'),
+            () => showSmartHealthProfileSheet(context),
+          ),
+          const SizedBox(height: 12),
+          _sectionHeader(AppStrings.t('إعدادات العرض واللغة', 'Display & Language')),
+          _tile(
+            context,
+            Icons.translate_rounded,
+            AppStrings.t('لغة التطبيق', 'App Language'),
+            appController.isArabic ? 'العربية (AR)' : 'English (EN)',
+            appController.toggleLanguage,
+          ),
           _tile(
             context,
             isDark ? Icons.dark_mode_outlined : Icons.wb_sunny_outlined,
-            'المظهر',
-            isDark ? 'الوضع الداكن' : 'الوضع الفاتح',
+            AppStrings.t('المظهر', 'Appearance'),
+            isDark
+                ? AppStrings.t('الوضع الداكن', 'Dark Mode')
+                : AppStrings.t('الوضع الفاتح', 'Light Mode'),
             appController.toggleTheme,
           ),
           _tile(
             context,
             Icons.text_fields_rounded,
-            'حجم الخط',
+            AppStrings.t('حجم الخط', 'Font Size'),
             appController.fontSizeLabel,
             appController.cycleFontSize,
           ),
 
           const SizedBox(height: 14),
-          _sectionHeader('الخصوصية والمصادقة المحلية'),
+          _sectionHeader(AppStrings.t('الخصوصية والأمان المحلي', 'Privacy & Local Security')),
           _switchTile(
             context,
             icon: Icons.save_outlined,
-            title: 'حفظ سجل المحادثات محلياً على الجهاز',
+            title: AppStrings.t('حفظ سجل المحادثات محلياً', 'Save Chat History Locally'),
             value: appController.saveChats,
             onChanged: appController.toggleSaveChats,
           ),
           _switchTile(
             context,
             icon: Icons.lock_outline_rounded,
-            title: 'قفل سجل المحادثات برمز مرور (Salted SHA-256)',
+            title: AppStrings.t('قفل المحادثات برمز مرور (PIN)', 'Lock History with PIN'),
             value: appController.localLockEnabled,
             onChanged: (v) async {
               if (v) {
@@ -73,23 +95,27 @@ class SettingsScreen extends StatelessWidget {
           _tile(
             context,
             Icons.delete_sweep_outlined,
-            'مسح سجل المحادثات المحفوظة',
-            '${appController.chats.length} محادثة',
+            AppStrings.t('مسح سجل المحادثات', 'Clear Saved Chats'),
+            '${appController.chats.length}',
             () {
               appController.clearAllChats();
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('تم مسح سجل المحادثات المحلية بنجاح ✓')),
+                SnackBar(
+                  content: Text(
+                    AppStrings.t('تم مسح سجل المحادثات ✓', 'Chat history cleared ✓'),
+                  ),
+                ),
               );
             },
           ),
 
           const SizedBox(height: 14),
-          _sectionHeader('النموذج اللغوي المحلي (التعرف التلقائي من التنزيلات)'),
+          _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen2.5-3B)', 'Local AI Model (Qwen2.5-3B)')),
           MediqCard(
             margin: const EdgeInsets.only(bottom: 10),
             borderColor: llm.isReady
                 ? const Color(0xFF10B981).withOpacity(0.5)
-                : const Color(0xFF0077B6).withOpacity(0.25),
+                : const Color(0xFF0284C7).withOpacity(0.25),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -99,14 +125,14 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'الملف المستهدف: ${LocalLlmService.targetModelFilename}',
+                  '${AppStrings.t('الملف المستهدف:', 'Target file:')} ${LocalLlmService.targetModelFilename}',
                   style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                 ),
                 if (llm.detectedModelPath != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                    'المسار: ${llm.detectedModelPath}',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF0077B6)),
+                    llm.detectedModelPath!,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
                   ),
                 ],
                 const SizedBox(height: 10),
@@ -122,16 +148,24 @@ class SettingsScreen extends StatelessWidget {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        ok ? 'تم تحميل النموذج المحلي بنجاح ✓' : llm.statusMessage,
+                                        ok
+                                            ? AppStrings.t(
+                                                'تم تحميل النموذج المحلي بنجاح ✓',
+                                                'Local AI model loaded ✓',
+                                              )
+                                            : llm.statusMessage,
                                       ),
                                     ),
                                   );
                                 }
                               },
                         icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('فحص التنزيلات', style: TextStyle(fontSize: 12)),
+                        label: Text(
+                          AppStrings.t('فحص التنزيلات', 'Scan Downloads'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0077B6),
+                          backgroundColor: const Color(0xFF0284C7),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
@@ -149,14 +183,21 @@ class SettingsScreen extends StatelessWidget {
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                      content: Text(ok ? 'تم تحميل الملف بنجاح ✓' : llm.statusMessage),
+                                      content: Text(
+                                        ok
+                                            ? AppStrings.t('تم تحميل الملف ✓', 'Model loaded ✓')
+                                            : llm.statusMessage,
+                                      ),
                                     ),
                                   );
                                 }
                               }
                             },
                       icon: const Icon(Icons.folder_open_rounded, size: 18),
-                      label: const Text('اختيار يدوي', style: TextStyle(fontSize: 12)),
+                      label: Text(
+                        AppStrings.t('اختيار يدوي', 'Browse'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
                       style: OutlinedButton.styleFrom(
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
@@ -168,19 +209,19 @@ class SettingsScreen extends StatelessWidget {
           ),
 
           const SizedBox(height: 14),
-          _sectionHeader('تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519)'),
+          _sectionHeader(AppStrings.t('تحديث قاعدة المعرفة (Ed25519)', 'Knowledge Base Updates (Ed25519)')),
           _tile(
             context,
             Icons.verified_outlined,
-            'إصدار قاعدة المعرفة المعتمدة',
-            '${appController.knowledgeVersion} (${appController.knowledgeRecordsCount} سجل)',
+            AppStrings.t('إصدار قاعدة المعرفة', 'Knowledge Version'),
+            '${appController.knowledgeVersion} (${appController.knowledgeRecordsCount})',
             () {},
           ),
           _tile(
             context,
             Icons.system_update_alt_rounded,
-            'تثبيت حزمة تحديث موقعة (.mediqpkg)',
-            'استيراد وتحقق',
+            AppStrings.t('تثبيت حزمة تحديث (.mediqpkg)', 'Install Update Package (.mediqpkg)'),
+            AppStrings.t('استيراد', 'Import'),
             () async {
               final res = await appController.installSignedKnowledgePackage();
               if (context.mounted) {
@@ -198,17 +239,17 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 16),
           MediqCard(
             padding: EdgeInsets.zero,
-            borderColor: const Color(0xFF0077B6).withOpacity(0.25),
+            borderColor: const Color(0xFF0284C7).withOpacity(0.25),
             child: ListTile(
               onTap: () => Navigator.pushReplacement(
                 context,
                 MaterialPageRoute(builder: (_) => const SplashScreen()),
               ),
-              leading: const Icon(Icons.restart_alt_rounded, color: Color(0xFF0077B6)),
-              title: const Text(
-                'إعادة تشغيل واجهة المساعد الطبي',
-                style: TextStyle(
-                  color: Color(0xFF0077B6),
+              leading: const Icon(Icons.restart_alt_rounded, color: Color(0xFF0284C7)),
+              title: Text(
+                AppStrings.t('إعادة تشغيل التطبيق', 'Restart App Interface'),
+                style: const TextStyle(
+                  color: Color(0xFF0284C7),
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
                 ),
@@ -222,10 +263,10 @@ class SettingsScreen extends StatelessWidget {
 
   Widget _sectionHeader(String title) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8, right: 4),
+      padding: const EdgeInsets.only(bottom: 8, right: 4, left: 4),
       child: Text(
         title,
-        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5),
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
       ),
     );
   }
@@ -235,25 +276,25 @@ class SettingsScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('تعيين رمز قفل محلي'),
+        title: Text(AppStrings.t('تعيين رمز قفل محلي', 'Set Local PIN')),
         content: TextField(
           controller: pinCtrl,
           keyboardType: TextInputType.number,
           obscureText: true,
           maxLength: 6,
-          decoration: const InputDecoration(
-            hintText: 'أدخل رمزاً من 4 إلى 6 أرقام',
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            hintText: AppStrings.t('أدخل 4 إلى 6 أرقام', 'Enter 4 to 6 digits'),
+            border: const OutlineInputBorder(),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
+            child: Text(AppStrings.t('إلغاء', 'Cancel')),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, pinCtrl.text.trim().length >= 4),
-            child: const Text('حفظ مشفراً'),
+            child: Text(AppStrings.t('حفظ', 'Save')),
           ),
         ],
       ),
@@ -263,7 +304,11 @@ class SettingsScreen extends StatelessWidget {
       await appController.toggleLocalLock(true);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم تفعيل القفل المحلي وحفظ الرمز بتجزئة SHA-256 ✓')),
+          SnackBar(
+            content: Text(
+              AppStrings.t('تم تفعيل القفل المحلي ✓', 'Local PIN lock enabled ✓'),
+            ),
+          ),
         );
       }
     }
@@ -282,8 +327,8 @@ class SettingsScreen extends StatelessWidget {
       child: SwitchListTile.adaptive(
         value: value,
         onChanged: onChanged,
-        activeColor: const Color(0xFF0096C7),
-        secondary: Icon(icon, color: const Color(0xFF0077B6), size: 22),
+        activeColor: const Color(0xFF0EA5E9),
+        secondary: Icon(icon, color: const Color(0xFF0284C7), size: 22),
         title: Text(
           title,
           style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
@@ -304,7 +349,7 @@ class SettingsScreen extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         onTap: onTap,
-        leading: Icon(icon, color: const Color(0xFF0077B6), size: 22),
+        leading: Icon(icon, color: const Color(0xFF0284C7), size: 22),
         title: Text(
           title,
           style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
@@ -316,7 +361,7 @@ class SettingsScreen extends StatelessWidget {
               trailing,
               style: const TextStyle(
                 fontSize: 12,
-                color: Color(0xFF0077B6),
+                color: Color(0xFF0284C7),
                 fontWeight: FontWeight.bold,
               ),
             ),

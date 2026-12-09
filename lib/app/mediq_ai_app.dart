@@ -12,6 +12,7 @@ class MediqAiApp extends StatelessWidget {
       listenable: appController,
       builder: (context, _) {
         final isDark = appController.isDarkMode;
+        final isArabic = appController.isArabic;
         return MaterialApp(
           title: 'MEDIQ AI',
           debugShowCheckedModeBanner: false,
@@ -19,7 +20,7 @@ class MediqAiApp extends StatelessWidget {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           builder: (context, child) => Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(appController.fontScale),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/constants/app_keys.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../controllers/app_controller.dart';
 import '../../widgets/sidebar_drawer.dart';
 import '../../widgets/info_panel.dart';
@@ -19,8 +20,13 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
+  // Logical page indices:
+  // 0: Home/History (accessible from Drawer), 1: Explore, 2: Chat (Default), 3: Tools, 4: Students, 5: Settings
   late int _navIndex;
   Map<String, dynamic>? _activeChatData;
+
+  // Map 5 clean bottom bar tabs -> logical page index
+  static const List<int> _bottomTabToPage = [2, 1, 3, 4, 5];
 
   @override
   void initState() {
@@ -28,7 +34,8 @@ class _MainShellState extends State<MainShell> {
     _navIndex = widget.initialIndex;
     _activeChatData = {
       'id': 'new',
-      'title': 'استفسار طبي',
+      'isNewSession': true,
+      'title': 'MEDIQ AI',
       'question': '',
       'answerIntro': '',
       'bullets': <String>[],
@@ -39,7 +46,7 @@ class _MainShellState extends State<MainShell> {
   void _openSpecificChat(Map<String, dynamic> chat) {
     setState(() {
       _activeChatData = Map<String, dynamic>.from(chat);
-      _navIndex = 2; // الانتقال مباشرة إلى تبويب واجهة المحادثة
+      _navIndex = 2;
     });
   }
 
@@ -48,13 +55,13 @@ class _MainShellState extends State<MainShell> {
       _activeChatData = {
         'id': 'new_${DateTime.now().millisecondsSinceEpoch}',
         'isNewSession': true,
-        'title': 'استفسار طبي جديد',
+        'title': 'MEDIQ AI',
         'question': initialQuestion ?? '',
         'answerIntro': '',
         'bullets': <String>[],
         'footer': '',
       };
-      _navIndex = 2; // فتح واجهة المحادثة فوراً
+      _navIndex = 2;
     });
   }
 
@@ -68,17 +75,15 @@ class _MainShellState extends State<MainShell> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final currentChat = _activeChatData ??
-        (appController.chats.isNotEmpty
-            ? appController.chats.first
-            : {
-                'id': 'new',
-                'isNewSession': true,
-                'title': 'استفسار طبي',
-                'question': '',
-                'answerIntro': '',
-                'bullets': <String>[],
-                'footer': '',
-              });
+        {
+          'id': 'new',
+          'isNewSession': true,
+          'title': 'MEDIQ AI',
+          'question': '',
+          'answerIntro': '',
+          'bullets': <String>[],
+          'footer': '',
+        };
 
     final pages = [
       HomeScreen(
@@ -102,6 +107,7 @@ class _MainShellState extends State<MainShell> {
       MedicalToolsScreen(
         embedded: true,
         onOpenDrawer: _openDrawer,
+        onAskAi: (q) => _startNewChat(q),
       ),
       MedicalStudentHubScreen(
         embedded: true,
@@ -148,11 +154,14 @@ class _MainShellState extends State<MainShell> {
       );
     }
 
+    final selectedBottomIdx = _bottomTabToPage.indexOf(_navIndex);
+    final safeBottomIdx = selectedBottomIdx == -1 ? 0 : selectedBottomIdx;
+
     return Scaffold(
       key: mainScaffoldKey,
       drawer: Drawer(
         width: 295,
-        backgroundColor: const Color(0xFF061222),
+        backgroundColor: const Color(0xFF0B1120),
         child: SidebarDrawer(
           selectedIndex: _navIndex,
           onNewChat: () {
@@ -175,52 +184,46 @@ class _MainShellState extends State<MainShell> {
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF091524) : Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.06),
-              blurRadius: 16,
-              offset: const Offset(0, -3),
+          color: isDark ? const Color(0xFF0D1526) : Colors.white,
+          border: Border(
+            top: BorderSide(
+              color: isDark ? Colors.white.withOpacity(0.06) : const Color(0xFFE2E8F0),
             ),
-          ],
+          ),
         ),
         child: NavigationBar(
-          selectedIndex: _navIndex > 5 ? 0 : _navIndex,
-          onDestinationSelected: (i) => setState(() => _navIndex = i),
+          selectedIndex: safeBottomIdx,
+          onDestinationSelected: (i) => setState(() => _navIndex = _bottomTabToPage[i]),
           backgroundColor: Colors.transparent,
           elevation: 0,
-          height: 68,
-          indicatorColor: const Color(0xFF0077B6).withOpacity(isDark ? 0.30 : 0.14),
-          destinations: const [
+          height: 64,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          indicatorColor: const Color(0xFF0284C7).withOpacity(isDark ? 0.25 : 0.12),
+          destinations: [
             NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home_rounded, color: Color(0xFF0096C7)),
-              label: 'الرئيسية',
+              icon: const Icon(Icons.auto_awesome_outlined, size: 22),
+              selectedIcon: const Icon(Icons.auto_awesome_rounded, color: Color(0xFF0284C7), size: 22),
+              label: AppStrings.navChat,
             ),
             NavigationDestination(
-              icon: Icon(Icons.explore_outlined),
-              selectedIcon: Icon(Icons.explore_rounded, color: Color(0xFF0096C7)),
-              label: 'استكشاف',
+              icon: const Icon(Icons.explore_outlined, size: 22),
+              selectedIcon: const Icon(Icons.explore_rounded, color: Color(0xFF0284C7), size: 22),
+              label: AppStrings.navExplore,
             ),
             NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline_rounded),
-              selectedIcon: Icon(Icons.chat_bubble_rounded, color: Color(0xFF0096C7)),
-              label: 'المحادثات',
+              icon: const Icon(Icons.calculate_outlined, size: 22),
+              selectedIcon: const Icon(Icons.calculate_rounded, color: Color(0xFF0284C7), size: 22),
+              label: AppStrings.navTools,
             ),
             NavigationDestination(
-              icon: Icon(Icons.medical_services_outlined),
-              selectedIcon: Icon(Icons.medical_services_rounded, color: Color(0xFF0096C7)),
-              label: 'الحاسبات',
+              icon: const Icon(Icons.school_outlined, size: 22),
+              selectedIcon: const Icon(Icons.school_rounded, color: Color(0xFF0284C7), size: 22),
+              label: AppStrings.navStudents,
             ),
             NavigationDestination(
-              icon: Icon(Icons.school_outlined),
-              selectedIcon: Icon(Icons.school_rounded, color: Color(0xFF0096C7)),
-              label: 'الطلاب',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings_rounded, color: Color(0xFF0096C7)),
-              label: 'الإعدادات',
+              icon: const Icon(Icons.tune_rounded, size: 22),
+              selectedIcon: const Icon(Icons.tune_rounded, color: Color(0xFF0284C7), size: 22),
+              label: AppStrings.navSettings,
             ),
           ],
         ),

@@ -19,7 +19,7 @@ enum LlmLoadState {
 
 /// محرك تشغيل النموذج اللغوي المحلي (Qwen2.5-3B-Instruct 4-bit GGUF)
 /// يتعرف تلقائياً على الملف: qwen2.5-3b-instruct-q4_k_m.gguf في مجلد التنزيلات (Downloads)
-/// ويشغله محلياً عبر مكتبة llama.cpp (llama_flutter_android) دون اتصال بالإنترنت.
+/// مُحسّن للسرعة القصوى على الهواتف دون تعليق، مع دعم المحادثة متعددة الجولات والبث المباشر.
 class LocalLlmService extends ChangeNotifier {
   LocalLlmService._();
   static final LocalLlmService instance = LocalLlmService._();
@@ -37,18 +37,15 @@ class LocalLlmService extends ChangeNotifier {
   bool get isReady => state == LlmLoadState.ready;
   bool get isGenerating => _isGenerating;
 
-  /// المسارات القياسية للبحث التلقائي عن qwen2.5-3b-instruct-q4_k_m.gguf
   Future<List<String>> _candidateModelPaths() async {
     final paths = <String>[];
 
-    // 1. Custom saved path from settings (if previously picked)
     final saved = await MediqDatabase.instance.getSetting('custom_model_path');
     if (saved != null && saved.trim().isNotEmpty) {
       paths.add(saved.trim());
     }
 
     if (Platform.isAndroid) {
-      // Standard Android Downloads locations
       paths.addAll([
         '/storage/emulated/0/Download/$targetModelFilename',
         '/sdcard/Download/$targetModelFilename',
@@ -80,7 +77,6 @@ class LocalLlmService extends ChangeNotifier {
     return paths.toSet().toList();
   }
 
-  /// طلب صلاحية الوصول للتخزين على أندرويد لقراءة ملف النموذج من مجلد التنزيلات تلقائياً
   Future<bool> ensureStoragePermission({bool requestIfDenied = false}) async {
     if (!Platform.isAndroid) return true;
     try {
@@ -102,7 +98,6 @@ class LocalLlmService extends ChangeNotifier {
     }
   }
 
-  /// البحث التلقائي عن qwen2.5-3b-instruct-q4_k_m.gguf وتحميله في الذاكرة
   Future<bool> autoDetectAndLoad({bool requestPermission = false}) async {
     if (state == LlmLoadState.loading || state == LlmLoadState.ready) {
       return state == LlmLoadState.ready;
@@ -115,11 +110,10 @@ class LocalLlmService extends ChangeNotifier {
     if (Platform.isAndroid) {
       final hasPerm = await ensureStoragePermission(requestIfDenied: requestPermission);
       if (!hasPerm) {
-        // Still try direct stat in case app-scoped path has it
         final foundWithoutPerm = await _findExistingModelFile();
         if (foundWithoutPerm == null) {
           state = LlmLoadState.permissionNeeded;
-          statusMessage = 'يرجى منح صلاحية الوصول للملفات للتعرف التلقائي على $targetModelFilename في التنزيلات';
+          statusMessage = 'يرجى منح صلاحية الملفات للتعرف التلقائي على $targetModelFilename';
           notifyListeners();
           return false;
         }
@@ -129,7 +123,7 @@ class LocalLlmService extends ChangeNotifier {
     final foundPath = await _findExistingModelFile();
     if (foundPath == null) {
       state = LlmLoadState.notFound;
-      statusMessage = 'لم يتم العثور على $targetModelFilename في مجلد التنزيلات (سيعمل النظام بمحرك RAG الموثق)';
+      statusMessage = 'لم يتم العثور على $targetModelFilename في مجلد التنزيلات';
       notifyListeners();
       return false;
     }
@@ -153,13 +147,12 @@ class LocalLlmService extends ChangeNotifier {
     return null;
   }
 
-  /// تحميل ملف GGUF من مسار محدد
   Future<bool> loadModelFromPath(String modelPath) async {
     try {
       final f = File(modelPath);
       if (!await f.exists()) {
         state = LlmLoadState.notFound;
-        statusMessage = 'الملف المحدد غير موجود: $modelPath';
+        statusMessage = 'الملف المحدد غير موجود';
         notifyListeners();
         return false;
       }
@@ -170,25 +163,29 @@ class LocalLlmService extends ChangeNotifier {
       await MediqDatabase.instance.setSetting('custom_model_path', modelPath);
 
       if (!Platform.isAndroid) {
-        // Desktop fallback: file detected & verified; native inference uses Android plugin
         state = LlmLoadState.ready;
-        statusMessage = 'تم التعرف على النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)';
+        statusMessage = 'تم التعرف على النموذج (${modelSizeGb!.toStringAsFixed(2)} GB)';
         notifyListeners();
         return true;
       }
 
       state = LlmLoadState.loading;
-      statusMessage = 'جاري تحميل النموذج اللغوي المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
+      statusMessage = 'جاري تحميل النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
       notifyListeners();
 
+      // Optimal thread count: keep 2 cores free for Flutter UI so it never freezes
+      final cpuCount = Platform.numberOfProcessors;
+      final optimalThreads = (cpuCount - 2).clamp(4, 6);
+
+      // contextSize 1024 cuts KV-cache RAM & prefill latency dramatically on mobile
       await _controller.loadModel(
         modelPath: modelPath,
-        threads: 4,
-        contextSize: 2048,
+        threads: optimalThreads,
+        contextSize: 1024,
       );
 
       state = LlmLoadState.ready;
-      statusMessage = 'النموذج اللغوي المحلي جاهز ويعمل دون إنترنت ✓';
+      statusMessage = 'النموذج المحلي جاهز ويعمل بسرعة عالية ✓';
       notifyListeners();
       return true;
     } catch (e) {
@@ -199,37 +196,103 @@ class LocalLlmService extends ChangeNotifier {
     }
   }
 
-  /// توليد إجابة طبية مقيدة بالسياق المسترجع عبر Qwen2.5-3B (ChatML)
-  Stream<String> generateGroundedResponse({
+  /// توليد إجابة طبية سريعة مع دعم سياق المحادثة وحماية ضد التعليق (Watchdog Timeout)
+  Stream<String> generateChatStream({
     required String systemPrompt,
     required String userPrompt,
-    int maxTokens = 450,
-    double temperature = 0.25,
+    List<Map<String, String>> history = const [],
+    int maxTokens = 280,
+    double temperature = 0.3,
   }) async* {
     if (!Platform.isAndroid || state != LlmLoadState.ready) {
       return;
     }
+
+    // Ensure any previous generation is cleanly stopped before starting a new one
+    if (_isGenerating) {
+      await stopGeneration();
+    }
+
     _isGenerating = true;
     notifyListeners();
+
+    final messages = <ChatMessage>[
+      ChatMessage(role: 'system', content: systemPrompt),
+    ];
+
+    // Keep last 2 turns max (compact) so prompt prefill stays blazing fast
+    final recent = history.length > 4 ? history.sublist(history.length - 4) : history;
+    for (final h in recent) {
+      final role = h['role'] ?? 'user';
+      var content = (h['content'] ?? '').trim();
+      if (content.isEmpty) continue;
+      if (content.length > 220) {
+        content = '${content.substring(0, 220)}...';
+      }
+      messages.add(ChatMessage(role: role, content: content));
+    }
+    messages.add(ChatMessage(role: 'user', content: userPrompt));
+
     try {
-      final stream = _controller.generateChat(
-        messages: [
-          ChatMessage(role: 'system', content: systemPrompt),
-          ChatMessage(role: 'user', content: userPrompt),
-        ],
+      final rawStream = _controller.generateChat(
+        messages: messages,
         template: 'chatml',
         temperature: temperature,
-        topP: 0.9,
-        repeatPenalty: 1.15,
+        topP: 0.85,
+        repeatPenalty: 1.12,
         maxTokens: maxTokens,
       );
-      await for (final token in stream) {
-        yield token;
+
+      // Guard against native hangs: 35s max for first token, 15s between subsequent tokens
+      bool gotFirstToken = false;
+      final iterator = StreamIterator<String>(rawStream);
+      try {
+        while (true) {
+          final hasNext = await iterator.moveNext().timeout(
+            Duration(seconds: gotFirstToken ? 15 : 35),
+            onTimeout: () {
+              stopGeneration();
+              return false;
+            },
+          );
+          if (!hasNext) break;
+          gotFirstToken = true;
+
+          final token = iterator.current;
+          if (token.contains('<|im_end|>') || token.contains('<|endoftext|>')) {
+            final clean = token
+                .replaceAll('<|im_end|>', '')
+                .replaceAll('<|endoftext|>', '')
+                .replaceAll('<|im_start|>', '');
+            if (clean.isNotEmpty) yield clean;
+            break;
+          }
+          yield token;
+        }
+      } finally {
+        await iterator.cancel();
       }
+    } catch (_) {
+      // Safe fallback handled by MedicalRagService
     } finally {
       _isGenerating = false;
       notifyListeners();
     }
+  }
+
+  /// واجهة توافق مع الإصدار السابق
+  Stream<String> generateGroundedResponse({
+    required String systemPrompt,
+    required String userPrompt,
+    int maxTokens = 280,
+    double temperature = 0.3,
+  }) {
+    return generateChatStream(
+      systemPrompt: systemPrompt,
+      userPrompt: userPrompt,
+      maxTokens: maxTokens,
+      temperature: temperature,
+    );
   }
 
   Future<void> stopGeneration() async {

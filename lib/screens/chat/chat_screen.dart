@@ -1,11 +1,14 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_keys.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../controllers/app_controller.dart';
-import '../../widgets/mediq_logo.dart';
-import '../../widgets/info_panel.dart';
+import '../../services/lab_trend_service.dart';
 import '../../services/local_llm_service.dart';
 import '../../services/ocr_service.dart';
+import '../../services/pdf_export_service.dart';
+import '../../widgets/mediq_logo.dart';
 
 class ChatScreen extends StatefulWidget {
   final Map<String, dynamic> chatData;
@@ -31,23 +34,33 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _ctrl = TextEditingController();
+  final ScrollController _scrollCtrl = ScrollController();
   final List<Map<String, dynamic>> _exchanges = [];
+
   bool _loading = false;
+  bool _scanningOcr = false;
+  String _pendingQuestion = '';
+  String? _pendingImagePath;
   String _streamingPreview = '';
-  int _charCount = 0;
+  String? _activeTopic;
+
+  // Attached photo staged BEFORE sending (lets user add custom caption/question!)
+  String? _stagedImagePath;
+  String? _stagedOcrText;
 
   @override
   void initState() {
     super.initState();
-    _ctrl.addListener(() {
-      if (mounted) {
-        setState(() => _charCount = _ctrl.text.length);
-      }
-    });
-
     final initialQ = widget.chatData['question']?.toString() ?? '';
     final isNewSession = widget.chatData['isNewSession'] == true ||
         widget.chatData['id'].toString().startsWith('new');
+
+    if (!isNewSession && initialQ.isNotEmpty) {
+      _activeTopic = widget.chatData['topic']?.toString() ??
+          widget.chatData['subtitle']?.toString() ??
+          initialQ;
+    }
+
     if (isNewSession && initialQ.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _send(initialQ));
     }
@@ -56,75 +69,222 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     _ctrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
-  void _send([String? preset]) async {
-    final txt = preset ?? _ctrl.text.trim();
-    if (txt.isEmpty || _loading) return;
-    _ctrl.clear();
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent + 140,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  List<Map<String, String>> _buildHistory() {
+    final hist = <Map<String, String>>[];
+    final isNewSession = widget.chatData['isNewSession'] == true ||
+        widget.chatData['id'].toString().startsWith('new');
+
+    if (!isNewSession && (widget.chatData['question']?.toString().isNotEmpty ?? false)) {
+      hist.add({'role': 'user', 'content': widget.chatData['question'].toString()});
+      final ans = _extractFullAnswerText(widget.chatData);
+      if (ans.isNotEmpty) hist.add({'role': 'assistant', 'content': ans});
+    }
+
+    for (final ex in _exchanges) {
+      final q = ex['question']?.toString() ?? '';
+      final a = _extractFullAnswerText(ex);
+      if (q.isNotEmpty) hist.add({'role': 'user', 'content': q});
+      if (a.isNotEmpty) hist.add({'role': 'assistant', 'content': a});
+    }
+    return hist;
+  }
+
+  String _extractFullAnswerText(Map<String, dynamic> data) {
+    final direct = data['answerText']?.toString().trim() ?? '';
+    if (direct.isNotEmpty) return direct;
+
+    final sb = StringBuffer();
+    final intro = data['answerIntro']?.toString().trim() ?? '';
+    if (intro.isNotEmpty) sb.writeln(intro);
+
+    final sections = data['sections'] as List?;
+    if (sections != null && sections.isNotEmpty) {
+      for (final sec in sections) {
+        final m = sec as Map<String, dynamic>;
+        sb.writeln('\n**${m['heading']}**');
+        for (final itm in (m['items'] as List)) {
+          sb.writeln('- $itm');
+        }
+      }
+    } else {
+      final bullets = (data['bullets'] as List?)?.cast<String>() ?? [];
+      for (final b in bullets) {
+        sb.writeln('- $b');
+      }
+    }
+    return sb.toString().trim();
+  }
+
+  Future<void> _send([String? preset]) async {
+    final typed = (preset ?? _ctrl.text).trim();
+    final hasStagedImage = preset == null && _stagedImagePath != null;
+
+    if (typed.isEmpty && !hasStagedImage) return;
+    if (_loading) return;
+
+    final queryText = typed.isNotEmpty
+        ? typed
+        : AppStrings.t(
+            'حلّل هذه الصورة الطبية واشرح نتائجها بوضوح',
+            'Analyze this medical image and explain the results clearly',
+          );
+
+    final imgPath = hasStagedImage ? _stagedImagePath : null;
+    final ocrText = hasStagedImage ? _stagedOcrText : null;
+
+    if (preset == null) {
+      _ctrl.clear();
+      _stagedImagePath = null;
+      _stagedOcrText = null;
+    }
+
+    final history = _buildHistory();
+    final currentTopic = _activeTopic;
 
     setState(() {
       _loading = true;
+      _pendingQuestion = queryText;
+      _pendingImagePath = imgPath;
       _streamingPreview = '';
     });
+    _scrollToBottom();
 
     final reply = await appController.generateReplyAsync(
-      txt,
+      queryText,
+      history: history,
+      conversationTopic: currentTopic,
+      ocrRawText: ocrText,
+      imagePath: imgPath,
       onStreamUpdate: (partial) {
         if (mounted) {
           setState(() => _streamingPreview = partial);
+          _scrollToBottom();
         }
       },
     );
 
+    // Record & compare scanned lab markers against previous readings!
+    final rawLabCards = (reply['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    if (rawLabCards.isNotEmpty) {
+      final enriched = await LabTrendService.instance.recordAndCompare(rawLabCards);
+      reply['labCards'] = enriched;
+    }
+
     if (mounted) {
       setState(() {
         _loading = false;
+        _pendingQuestion = '';
+        _pendingImagePath = null;
         _streamingPreview = '';
         _exchanges.add(reply);
+        final newTopic = reply['topic']?.toString().trim() ?? '';
+        if (newTopic.isNotEmpty) _activeTopic = newTopic;
       });
+      _scrollToBottom();
     }
   }
 
-  // استخلاص النصوص المطبوعة من الصور والتقارير الطبية عبر OCR (Google ML Kit / Tesseract)
-  void _scanMedicalTextOcr() {
+  void _openScanSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
+      backgroundColor: isDark ? const Color(0xFF111C30) : Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'قارئ التقارير والصور الطبية (OCR)',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
               ),
-              const SizedBox(height: 6),
-              const Text(
-                'استخلاص النصوص المطبوعة من الفحوصات والتقارير الطبية محلياً دون إنترنت (لا يفسر صور الأشعة).',
-                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0284C7).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.document_scanner_rounded,
+                      color: Color(0xFF0284C7),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.scanTitle,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          AppStrings.scanSub,
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               ListTile(
-                leading: const Icon(Icons.camera_alt_rounded, color: Color(0xFF0077B6)),
-                title: const Text('التقاط صورة بالتقرير عبر الكاميرا'),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: isDark ? Colors.white.withOpacity(0.04) : const Color(0xFFF1F5F9),
+                leading: const Icon(Icons.camera_alt_rounded, color: Color(0xFF0284C7)),
+                title: Text(
+                  AppStrings.takePhoto,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _runOcr(fromCamera: true);
+                  _stagePhotoWithOcr(fromCamera: true);
                 },
               ),
+              const SizedBox(height: 10),
               ListTile(
-                leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF0096C7)),
-                title: const Text('اختيار صورة تقرير من المعرض'),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: isDark ? Colors.white.withOpacity(0.04) : const Color(0xFFF1F5F9),
+                leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF0EA5E9)),
+                title: Text(
+                  AppStrings.pickGallery,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _runOcr(fromCamera: false);
+                  _stagePhotoWithOcr(fromCamera: false);
                 },
               ),
             ],
@@ -134,24 +294,73 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Future<void> _runOcr({required bool fromCamera}) async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('جاري استخلاص النص الطبي من الصورة محلياً...')),
-    );
+  /// استخلاص نص الصورة وتجهيزها في شريط المعاينة ليضيف المستخدم سؤاله الخاص أو يرسل فوراً
+  Future<void> _stagePhotoWithOcr({required bool fromCamera}) async {
+    setState(() => _scanningOcr = true);
     final res = await OcrService.instance.extractFromImage(
       fromCamera: fromCamera,
       conversationId: widget.chatData['id']?.toString(),
     );
     if (!mounted) return;
+    setState(() => _scanningOcr = false);
+
     if (res.success) {
-      final snippet = res.text.length > 400 ? res.text.substring(0, 400) : res.text;
-      _ctrl.text = 'اشرح لي هذا التقرير الطبي المستخلص:\n$snippet';
+      setState(() {
+        _stagedImagePath = res.filePath;
+        _stagedOcrText = res.text;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم استخلاص النص الطبي بنجاح ✓ يمكنك إرساله الآن')),
+        SnackBar(
+          content: Text(
+            AppStrings.t(
+              'تمت قراءة الصورة ✓ يمكنك كتابة سؤالك حولها أو الضغط على إرسال مباشرة',
+              'Image scanned ✓ Add your question or tap Send right away',
+            ),
+          ),
+          duration: const Duration(seconds: 3),
+        ),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.error ?? 'تعذر استخلاص النص من الصورة')),
+        SnackBar(
+          content: Text(
+            res.error ??
+                AppStrings.t(
+                  'لم يتم العثور على نص واضح في الصورة. جرب إضاءة أوضح.',
+                  'No clear text found in image. Try better lighting.',
+                ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportPdf(Map<String, dynamic> data) async {
+    try {
+      final path = await PdfExportService.exportConsultationPdf(
+        question: data['question']?.toString() ?? '',
+        answerText: _extractFullAnswerText(data),
+        isArabic: appController.isArabic,
+        source: data['source']?.toString() ?? '',
+        labCards: (data['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [],
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppStrings.t(
+              'تم حفظ التقرير PDF بنجاح ✓\n$path',
+              'PDF Report saved ✓\n$path',
+            ),
+          ),
+          backgroundColor: const Color(0xFF059669),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF Error: $e')),
       );
     }
   }
@@ -159,6 +368,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final llm = LocalLlmService.instance;
     final isNewSession = widget.chatData['isNewSession'] == true ||
         widget.chatData['id'].toString().startsWith('new');
     final hasInitialBuiltInAnswer =
@@ -167,14 +377,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Theme.of(context).cardColor,
         elevation: 0,
+        scrolledUnderElevation: 0.5,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         leading: IconButton(
-          tooltip: 'القائمة الجانبية',
-          icon: Icon(
-            Icons.menu_rounded,
-            color: isDark ? Colors.white : const Color(0xFF0A192F),
-          ),
+          icon: const Icon(Icons.menu_rounded),
           onPressed: () {
             if (widget.onOpenDrawer != null) {
               widget.onOpenDrawer!();
@@ -183,246 +390,243 @@ class _ChatScreenState extends State<ChatScreen> {
             }
           },
         ),
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(20),
+        titleSpacing: 2,
+        title: GestureDetector(
+          onTap: () {
+            if (!llm.isReady && llm.state != LlmLoadState.loading) {
+              llm.autoDetectAndLoad(requestPermission: true);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(llm.statusMessage)),
+              );
+            }
+          },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'MEDIQ ',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF0077B6)),
-                  const SizedBox(width: 5),
-                  Text(
-                    widget.chatData['title']?.toString() ?? 'استفسار طبي',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.white : const Color(0xFF0A192F),
-                    ),
-                  ),
-                ],
+              const Text(
+                'AI',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 17,
+                  color: Color(0xFF0EA5E9),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF10B981),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  const Flexible(
-                    child: Text(
-                      'متصل محلياً بدون إنترنت',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF10B981),
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
+              const SizedBox(width: 6),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: llm.isReady
+                      ? const Color(0xFF10B981)
+                      : llm.state == LlmLoadState.loading
+                          ? const Color(0xFFF59E0B)
+                          : const Color(0xFF0284C7),
+                  shape: BoxShape.circle,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
+          // Fast ⚡ vs Detailed 📖 Mode Toggle
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: InkWell(
+              onTap: appController.toggleResponseMode,
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (appController.detailedResponseMode
+                          ? const Color(0xFF7C3AED)
+                          : const Color(0xFF0EA5E9))
+                      .withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      appController.detailedResponseMode
+                          ? Icons.menu_book_rounded
+                          : Icons.bolt_rounded,
+                      size: 13,
+                      color: appController.detailedResponseMode
+                          ? const Color(0xFF7C3AED)
+                          : const Color(0xFF0284C7),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      appController.detailedResponseMode
+                          ? AppStrings.t('مفصّل', 'Detailed')
+                          : AppStrings.t('سريع', 'Fast'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: appController.detailedResponseMode
+                            ? const Color(0xFF7C3AED)
+                            : const Color(0xFF0284C7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          // 1-Tap Bilingual Switch (EN / عربي)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: InkWell(
+              onTap: appController.toggleLanguage,
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white10 : const Color(0xFFE2E8F0).withOpacity(0.7),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Center(
+                  child: Text(
+                    appController.isArabic ? 'EN' : 'عربي',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0284C7),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
           if (!showWelcome)
             IconButton(
-              tooltip: 'بدء محادثة جديدة',
+              tooltip: AppStrings.newChat,
               onPressed: () {
-                setState(() => _exchanges.clear());
+                setState(() {
+                  _exchanges.clear();
+                  _activeTopic = null;
+                  _stagedImagePath = null;
+                  _stagedOcrText = null;
+                });
                 if (widget.onStartNewChat != null) widget.onStartNewChat!();
               },
-              icon: const Icon(Icons.add_comment_outlined, size: 20),
+              icon: const Icon(Icons.edit_square, size: 19),
             ),
-          IconButton(
-            tooltip: 'معلومات النظام والتنويه الطبي',
-            onPressed: () {
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Theme.of(context).cardColor,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                builder: (_) => const SizedBox(height: 520, child: InfoPanel()),
-              );
-            },
-            icon: const Icon(Icons.info_outline_rounded, size: 20),
-          ),
-          if (widget.onOpenSettings != null)
-            IconButton(
-              tooltip: 'الإعدادات',
-              onPressed: widget.onOpenSettings,
-              icon: const Icon(Icons.settings_outlined, size: 20),
-            ),
+          const SizedBox(width: 4),
         ],
       ),
       body: Column(
         children: [
-          // لافتة التنويه الطبي الثابتة
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            color: const Color(0xFF0077B6).withOpacity(isDark ? 0.18 : 0.08),
-            child: const Row(
-              children: [
-                Icon(Icons.verified_user_outlined, size: 15, color: Color(0xFF0077B6)),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'مساعد طبي محلي: المعلومات المقدمة للتثقيف الصحي العام ولا تغني عن استشارة الطبيب المختص.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0077B6),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
           Expanded(
             child: showWelcome
                 ? _buildWelcomeView(isDark)
                 : ListView(
-                    padding: const EdgeInsets.all(16),
+                    controller: _scrollCtrl,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                     children: [
                       if (hasInitialBuiltInAnswer) ...[
-                        _userBubble(
-                          widget.chatData['question'].toString(),
-                          widget.chatData['time']?.toString() ?? '10:24 م',
+                        _userBubble(widget.chatData['question'].toString(), null, isDark),
+                        const SizedBox(height: 16),
+                        _aiGeminiResponse(
+                          widget.chatData,
+                          isDark,
+                          showFollowUps: _exchanges.isEmpty && !_loading,
                         ),
-                        const SizedBox(height: 14),
-                        _aiBubble(widget.chatData, isDark),
                       ],
-                      ..._exchanges.map(
-                        (ex) => Padding(
-                          padding: const EdgeInsets.only(top: 18),
+                      ..._exchanges.asMap().entries.map((entry) {
+                        final idx = entry.key;
+                        final ex = entry.value;
+                        final isLast = idx == _exchanges.length - 1 && !_loading;
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 20),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               _userBubble(
                                 ex['question'].toString(),
-                                ex['time']?.toString() ?? 'الآن',
+                                ex['imagePath']?.toString(),
+                                isDark,
                               ),
                               const SizedBox(height: 14),
-                              _aiBubble(ex, isDark),
+                              _aiGeminiResponse(ex, isDark, showFollowUps: isLast),
                             ],
                           ),
-                        ),
-                      ),
-                      if (_loading)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 18),
-                          child: Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context).cardColor,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.2,
-                                        color: Color(0xFF0096C7),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Text(
-                                        LocalLlmService.instance.isReady
-                                            ? 'جاري الاسترجاع الهجين وتوليد الإجابة عبر النموذج المحلي...'
-                                            : 'جاري البحث الهجين (FTS5 + 384d) في المراجع الطبية المعتمدة...',
-                                        style: const TextStyle(
-                                          color: Color(0xFF0096C7),
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    if (LocalLlmService.instance.isGenerating)
-                                      TextButton(
-                                        onPressed: () => LocalLlmService.instance.stopGeneration(),
-                                        child: const Text(
-                                          'إيقاف',
-                                          style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if (_streamingPreview.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    _streamingPreview,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      height: 1.5,
-                                      color: isDark ? Colors.white : const Color(0xFF0A192F),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
+                        );
+                      }),
+                      if (_loading) ...[
+                        const SizedBox(height: 20),
+                        _userBubble(_pendingQuestion, _pendingImagePath, isDark),
+                        const SizedBox(height: 14),
+                        _streamingAiBubble(isDark),
+                      ],
                     ],
                   ),
           ),
-          _inputBar(isDark),
+          _composerBar(isDark),
         ],
       ),
     );
   }
 
   Widget _buildWelcomeView(bool isDark) {
-    final quickCards = [
-      {
-        't': 'ما هي أعراض ارتفاع ضغط الدم؟',
-        'sub': 'القلب والشرايين',
-        'i': Icons.favorite_border_rounded,
-        'c': 0xFF0077B6
-      },
-      {
-        't': 'كيف يعمل الجهاز المناعي؟',
-        'sub': 'المناعة والوقاية',
-        'i': Icons.shield_outlined,
-        'c': 0xFF0096C7
-      },
-      {
-        't': 'ما فائدة فيتامين D للجسم؟',
-        'sub': 'الفيتامينات',
-        'i': Icons.medication_outlined,
-        'c': 0xFF10B981
-      },
-      {
-        't': 'ما هي أعراض فقر الدم؟',
-        'sub': 'أمراض الدم (الأنيميا)',
-        'i': Icons.bloodtype_outlined,
-        'c': 0xFFE11D48
-      },
-    ];
+    final suggestions = AppStrings.isAr
+        ? [
+            {
+              'q': 'ما هي أعراض فقر الدم وعلاجه؟',
+              'icon': Icons.bloodtype_rounded,
+              'color': 0xFFE11D48,
+              'isScan': false,
+            },
+            {
+              'q': 'كيف أتعامل مع ارتفاع ضغط الدم؟',
+              'icon': Icons.favorite_rounded,
+              'color': 0xFF0284C7,
+              'isScan': false,
+            },
+            {
+              'q': 'ما فائدة فيتامين D وأعراض نقصه؟',
+              'icon': Icons.wb_sunny_rounded,
+              'color': 0xFFF59E0B,
+              'isScan': false,
+            },
+            {
+              'q': 'تحليل صورة فحص مخبري أو دواء',
+              'icon': Icons.document_scanner_rounded,
+              'color': 0xFF10B981,
+              'isScan': true,
+            },
+          ]
+        : [
+            {
+              'q': 'What are anemia symptoms and treatments?',
+              'icon': Icons.bloodtype_rounded,
+              'color': 0xFFE11D48,
+              'isScan': false,
+            },
+            {
+              'q': 'How can I manage high blood pressure?',
+              'icon': Icons.favorite_rounded,
+              'color': 0xFF0284C7,
+              'isScan': false,
+            },
+            {
+              'q': 'Benefits and deficiency signs of Vitamin D',
+              'icon': Icons.wb_sunny_rounded,
+              'color': 0xFFF59E0B,
+              'isScan': false,
+            },
+            {
+              'q': 'Scan a lab report or medication photo',
+              'icon': Icons.document_scanner_rounded,
+              'color': 0xFF10B981,
+              'isScan': true,
+            },
+          ];
 
     return Center(
       child: SingleChildScrollView(
@@ -430,93 +634,115 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const MediqLogo(size: 74, showText: false),
-            const SizedBox(height: 12),
-            RichText(
-              text: TextSpan(
-                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
-                children: [
-                  TextSpan(
-                    text: 'MEDIQ ',
-                    style: TextStyle(
-                      color: isDark ? Colors.white : const Color(0xFF0A192F),
-                    ),
-                  ),
-                  const TextSpan(
-                    text: 'AI',
-                    style: TextStyle(color: Color(0xFF00B4D8)),
-                  ),
-                ],
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    const Color(0xFF0284C7).withOpacity(0.16),
+                    const Color(0xFF14B8A6).withOpacity(0.08),
+                  ],
+                ),
+              ),
+              child: const MediqLogo(size: 54, showText: false),
+            ),
+            const SizedBox(height: 16),
+            ShaderMask(
+              shaderCallback: (bounds) => const LinearGradient(
+                colors: [Color(0xFF0284C7), Color(0xFF0EA5E9), Color(0xFF14B8A6)],
+              ).createShader(bounds),
+              child: Text(
+                AppStrings.welcomeHeading,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                ),
               ),
             ),
-            const SizedBox(height: 4),
-            const Text(
-              'مساعدك الطبي الذكي',
-              style: TextStyle(
-                fontSize: 13,
-                color: Color(0xFF64748B),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 8),
             Text(
-              'كيف يمكنني مساعدتك اليوم؟',
+              AppStrings.welcomeSub,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: isDark ? Colors.white : const Color(0xFF0A192F),
+                fontSize: 13,
+                height: 1.4,
+                color: isDark ? Colors.white60 : const Color(0xFF64748B),
               ),
             ),
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              alignment: WrapAlignment.center,
-              children: quickCards.map((item) {
-                final c = Color(item['c'] as int);
+            if (appController.healthProfile.isConfigured) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.verified_user_rounded, size: 13, color: Color(0xFF10B981)),
+                    const SizedBox(width: 5),
+                    Text(
+                      AppStrings.t('ملفك الصحي الذكي مُفعّل ✓', 'Smart Health Profile Active ✓'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF10B981),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 22),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1.55,
+              children: suggestions.map((item) {
+                final c = Color(item['color'] as int);
+                final isScan = item['isScan'] == true;
                 return InkWell(
-                  onTap: () => _send(item['t'] as String),
-                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => isScan ? _openScanSheet() : _send(item['q'] as String),
+                  borderRadius: BorderRadius.circular(18),
                   child: Container(
-                    width: 162,
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(16),
+                      color: isDark ? const Color(0xFF111C30) : Colors.white,
+                      borderRadius: BorderRadius.circular(18),
                       border: Border.all(
-                        color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                        color: isDark
+                            ? Colors.white.withOpacity(0.07)
+                            : const Color(0xFFE2E8F0),
                       ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: c.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(item['i'] as IconData, color: c, size: 18),
-                            ),
-                            const Spacer(),
-                            const Icon(
-                              Icons.arrow_outward_rounded,
-                              size: 14,
-                              color: Color(0xFF94A3B8),
-                            ),
-                          ],
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: c.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(item['icon'] as IconData, color: c, size: 18),
                         ),
-                        const SizedBox(height: 10),
                         Text(
-                          item['t'] as String,
+                          item['q'] as String,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            height: 1.35,
-                            color: isDark ? Colors.white : const Color(0xFF0A192F),
+                            fontWeight: FontWeight.w700,
+                            height: 1.3,
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
                           ),
                         ),
                       ],
@@ -525,504 +751,696 @@ class _ChatScreenState extends State<ChatScreen> {
                 );
               }).toList(),
             ),
-            const SizedBox(height: 22),
-            if (appController.chats.isNotEmpty) ...[
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  'أو استكمل إحدى المحادثات الطبية السابقة:',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white70 : const Color(0xFF475569),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: appController.chats.map((c) {
-                    return Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: ActionChip(
-                        avatar: Icon(
-                          c['icon'] as IconData? ?? Icons.chat_bubble_outline,
-                          size: 16,
-                          color: const Color(0xFF0077B6),
-                        ),
-                        label: Text(
-                          c['title'].toString(),
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                        onPressed: () {
-                          if (widget.onSelectChatFromHistory != null) {
-                            widget.onSelectChatFromHistory!(c);
-                          } else {
-                            _send(c['question'].toString());
-                          }
-                        },
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _userBubble(String txt, String time) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.start,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const CircleAvatar(
-          radius: 17,
-          backgroundColor: Color(0xFFDBEAFE),
-          child: Icon(Icons.person_rounded, color: Color(0xFF0284C7), size: 20),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: const BoxDecoration(
-              color: Color(0xFFDCEBFA),
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(18),
-                topRight: Radius.circular(4),
-                bottomLeft: Radius.circular(18),
-                bottomRight: Radius.circular(18),
-              ),
+  Widget _userBubble(String text, String? imagePath, bool isDark) {
+    final hasImage = imagePath != null && imagePath.isNotEmpty && File(imagePath).existsSync();
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.80),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF0284C7), Color(0xFF0369A1)],
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  time,
-                  style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  txt,
-                  style: const TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontWeight: FontWeight.w800,
-                    fontSize: 14.5,
-                    height: 1.4,
+            borderRadius: const BorderRadiusDirectional.only(
+              topStart: Radius.circular(20),
+              topEnd: Radius.circular(6),
+              bottomStart: Radius.circular(20),
+              bottomEnd: Radius.circular(20),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0284C7).withOpacity(0.18),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hasImage) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.file(
+                    File(imagePath),
+                    height: 140,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
                   ),
                 ),
+                const SizedBox(height: 8),
               ],
-            ),
+              Text(
+                text,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _streamingAiBubble(bool isDark) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _aiAvatar(),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _streamingPreview.isEmpty
+              ? Row(
+                  children: [
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFF0EA5E9),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      AppStrings.thinking,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.white70 : const Color(0xFF475569),
+                      ),
+                    ),
+                  ],
+                )
+              : _RichMedicalText(text: _streamingPreview, isDark: isDark),
+        ),
+      ],
+    );
+  }
+
+  Widget _aiGeminiResponse(
+    Map<String, dynamic> data,
+    bool isDark, {
+    bool showFollowUps = false,
+  }) {
+    final fullText = _extractFullAnswerText(data);
+    final isEmergency = data['isEmergency'] == true;
+    final source = data['source']?.toString().trim() ?? '';
+    final labCards = (data['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final followUps = (data['suggestedFollowUps'] as List?)?.cast<String>() ?? const [];
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _aiAvatar(isEmergency: isEmergency),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Visual Color-Coded Lab Cards (when lab report photo scanned)
+              if (labCards.isNotEmpty) ...[
+                ...labCards.map((c) => _VisualLabCard(card: c, isDark: isDark)),
+                const SizedBox(height: 8),
+              ],
+
+              Container(
+                padding: isEmergency ? const EdgeInsets.all(14) : EdgeInsets.zero,
+                decoration: isEmergency
+                    ? BoxDecoration(
+                        color: Colors.red.withOpacity(isDark ? 0.16 : 0.08),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
+                      )
+                    : null,
+                child: _RichMedicalText(text: fullText, isDark: isDark),
+              ),
+              const SizedBox(height: 10),
+
+              // Compact bottom bar: Verified source pill + Copy + PDF Export + Regenerate
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (source.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withOpacity(0.06)
+                            : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.verified_rounded, size: 12, color: Color(0xFF0284C7)),
+                          const SizedBox(width: 4),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 145),
+                            child: Text(
+                              source,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white70 : const Color(0xFF475569),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  _miniAction(
+                    icon: Icons.copy_rounded,
+                    label: AppStrings.copy,
+                    isDark: isDark,
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: fullText));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(AppStrings.copied),
+                          duration: const Duration(seconds: 1),
+                        ),
+                      );
+                    },
+                  ),
+                  _miniAction(
+                    icon: Icons.picture_as_pdf_outlined,
+                    label: 'PDF',
+                    isDark: isDark,
+                    onTap: () => _exportPdf(data),
+                  ),
+                  _miniAction(
+                    icon: Icons.refresh_rounded,
+                    label: AppStrings.regenerate,
+                    isDark: isDark,
+                    onTap: () => _send(data['question'].toString()),
+                  ),
+                ],
+              ),
+
+              // 3 Smart Suggested Follow-up Chips (Gemini-style)
+              if (showFollowUps && followUps.isNotEmpty && !isEmergency) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: followUps.map((f) {
+                    return InkWell(
+                      onTap: () => _send(f),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF111C30) : Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: const Color(0xFF0284C7).withOpacity(0.32),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.subdirectory_arrow_left_rounded,
+                              size: 13,
+                              color: Color(0xFF0284C7),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              f,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _aiBubble(Map<String, dynamic> data, bool isDark) {
-    final sections = data['sections'] as List?;
-    final bullets = (data['bullets'] as List?)?.cast<String>() ?? [];
-    final isEmergency = data['isEmergency'] == true;
-    final importantNote = data['importantNote']?.toString() ?? '';
-    final source =
-        data['source']?.toString() ?? 'المراجع الطبية المعتمدة في قاعدة المعرفة المحلية';
+  Widget _aiAvatar({bool isEmergency = false}) {
+    return Container(
+      width: 30,
+      height: 30,
+      margin: const EdgeInsets.only(top: 2),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          colors: isEmergency
+              ? [const Color(0xFFDC2626), const Color(0xFFEF4444)]
+              : [const Color(0xFF0284C7), const Color(0xFF14B8A6)],
+        ),
+      ),
+      child: Icon(
+        isEmergency ? Icons.warning_amber_rounded : Icons.auto_awesome_rounded,
+        color: Colors.white,
+        size: 16,
+      ),
+    );
+  }
+
+  Widget _miniAction({
+    required IconData icon,
+    required String label,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: isDark ? Colors.white54 : const Color(0xFF64748B)),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: isDark ? Colors.white54 : const Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composerBar(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Staged Photo Preview Chip (allows adding a custom question before sending!)
+          if (_scanningOcr)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    AppStrings.analyzingImage,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            )
+          else if (_stagedImagePath != null && File(_stagedImagePath!).existsSync())
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF111C30) : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF0284C7).withOpacity(0.35)),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(
+                      File(_stagedImagePath!),
+                      width: 46,
+                      height: 46,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.t('صورة فحص / دواء جاهزة للتحليل ✓', 'Medical photo ready ✓'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                        Text(
+                          AppStrings.t(
+                            'اكتب سؤالك عنها أو اضغط إرسال للتحليل الفوري',
+                            'Add your question or tap Send to analyze',
+                          ),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () => setState(() {
+                      _stagedImagePath = null;
+                      _stagedOcrText = null;
+                    }),
+                  ),
+                ],
+              ),
+            ),
+
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF111C30) : Colors.white,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: isDark ? Colors.white.withOpacity(0.08) : const Color(0xFFE2E8F0),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(isDark ? 0.20 : 0.05),
+                  blurRadius: 12,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  tooltip: AppStrings.scanTitle,
+                  onPressed: _loading ? null : _openScanSheet,
+                  icon: const Icon(
+                    Icons.add_a_photo_outlined,
+                    color: Color(0xFF0284C7),
+                    size: 22,
+                  ),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    maxLines: 4,
+                    minLines: 1,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: _stagedImagePath != null
+                          ? AppStrings.t(
+                              'أضف سؤالك عن الصورة (اختياري)...',
+                              'Ask about this photo (optional)...',
+                            )
+                          : AppStrings.inputHint,
+                      hintStyle: TextStyle(
+                        fontSize: 13.5,
+                        color: isDark ? Colors.white38 : const Color(0xFF94A3B8),
+                      ),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: _loading
+                      ? IconButton(
+                          tooltip: AppStrings.stop,
+                          onPressed: () => LocalLlmService.instance.stopGeneration(),
+                          style: IconButton.styleFrom(
+                            backgroundColor: const Color(0xFFDC2626),
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.stop_rounded, size: 20),
+                        )
+                      : IconButton(
+                          onPressed: () => _send(),
+                          style: IconButton.styleFrom(
+                            backgroundColor: const Color(0xFF0284C7),
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            AppStrings.medicalNoticeShort,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: isDark ? Colors.white38 : const Color(0xFF94A3B8),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// بطاقة نتيجة فحص مخبري مرئية ملوّنة مع مؤشر النطاق ومقارنة مع الفحص السابق
+class _VisualLabCard extends StatelessWidget {
+  final Map<String, dynamic> card;
+  final bool isDark;
+
+  const _VisualLabCard({required this.card, required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    final isAr = AppStrings.isAr;
+    final status = card['status']?.toString() ?? 'normal';
+    final statusColor = status == 'normal'
+        ? const Color(0xFF10B981)
+        : status == 'high'
+            ? const Color(0xFFEA580C)
+            : const Color(0xFFDC2626);
+    final statusLabel = status == 'normal'
+        ? (isAr ? 'طبيعي ✓' : 'Normal ✓')
+        : status == 'high'
+            ? (isAr ? 'مرتفع ↑' : 'High ↑')
+            : (isAr ? 'منخفض ↓' : 'Low ↓');
+
+    final ratio = (card['ratio'] as num?)?.toDouble() ?? 0.5;
+    final name = isAr ? '${card['nameAr']} (${card['nameEn']})' : '${card['nameEn']}';
+    final meaning = isAr ? card['meaningAr']?.toString() ?? '' : card['meaningEn']?.toString() ?? '';
+    final prevVal = card['prevValue'];
+    final delta = (card['delta'] as num?)?.toDouble();
 
     return Container(
-      padding: const EdgeInsets.all(18),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isEmergency
-              ? Colors.redAccent
-              : (isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
-          width: isEmergency ? 1.6 : 1.0,
-        ),
+        color: isDark ? const Color(0xFF111C30) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: statusColor.withOpacity(0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const MediqLogo(size: 30, showText: false),
-              const SizedBox(width: 8),
-              Text(
-                'MEDIQ AI',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 13.5,
-                  color: isDark ? Colors.white : const Color(0xFF0A192F),
+              Expanded(
+                child: Text(
+                  name,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                data['time']?.toString() ?? '10:25 م',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-              ),
-              const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0096C7).withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(8),
+                  color: statusColor.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(20),
                 ),
-                child: const Text(
-                  'معلومة موثقة',
+                child: Text(
+                  statusLabel,
                   style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0096C7),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
                   ),
                 ),
               ),
             ],
           ),
-          const Divider(height: 22),
-          Text(
-            data['answerIntro']?.toString() ?? '',
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.6,
-              fontWeight: FontWeight.w700,
-              color: isEmergency
-                  ? Colors.redAccent
-                  : (isDark ? Colors.white : const Color(0xFF1E293B)),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${card['value']} ${card['unit']}',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                  color: statusColor,
+                ),
+              ),
+              Text(
+                '${isAr ? 'الطبيعي' : 'Ref'}: ${card['refRange']}',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 6,
+              backgroundColor: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+              valueColor: AlwaysStoppedAnimation<Color>(statusColor),
             ),
           ),
-          const SizedBox(height: 12),
-          if (sections != null && sections.isNotEmpty)
-            ...sections.map((sec) {
-              final mapSec = sec as Map<String, dynamic>;
-              final secItems = (mapSec['items'] as List).cast<String>();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      mapSec['heading'].toString(),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13.5,
-                        color: isDark
-                            ? const Color(0xFF38BDF8)
-                            : const Color(0xFF0F172A),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    ...secItems.map(
-                      (itm) => Padding(
-                        padding: const EdgeInsets.only(bottom: 5, right: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '• ',
-                              style: TextStyle(
-                                color: Color(0xFF0096C7),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                itm,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  height: 1.45,
-                                  color: isDark
-                                      ? Colors.white.withOpacity(0.9)
-                                      : const Color(0xFF334155),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            })
-          else
-            ...bullets.map(
-              (b) => Padding(
-                padding: const EdgeInsets.only(bottom: 7, right: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Icon(Icons.circle, color: Color(0xFF0096C7), size: 7),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        b,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.5,
-                          color: isDark
-                              ? Colors.white.withOpacity(0.88)
-                              : const Color(0xFF334155),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: 10),
-          if (importantNote.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: isEmergency
-                    ? Colors.red.withOpacity(0.10)
-                    : const Color(0xFF0284C7).withOpacity(0.08),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isEmergency
-                      ? Colors.redAccent.withOpacity(0.4)
-                      : const Color(0xFF0284C7).withOpacity(0.25),
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.info_rounded,
-                    color: isEmergency ? Colors.redAccent : const Color(0xFF0284C7),
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: RichText(
-                      text: TextSpan(
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.5,
-                          color: isDark ? Colors.white : const Color(0xFF1E3A8A),
-                        ),
-                        children: [
-                          const TextSpan(
-                            text: 'مهم: ',
-                            style: TextStyle(fontWeight: FontWeight.w900),
-                          ),
-                          TextSpan(text: importantNote),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (data['footer'] != null && data['footer'].toString().isNotEmpty) ...[
-            const SizedBox(height: 10),
+          if (prevVal != null && delta != null) ...[
+            const SizedBox(height: 6),
             Text(
-              data['footer'].toString(),
+              isAr
+                  ? 'المقارنة بالفحص السابق ($prevVal): ${delta >= 0 ? '+${delta.toStringAsFixed(1)}' : delta.toStringAsFixed(1)}'
+                  : 'Compared to previous ($prevVal): ${delta >= 0 ? '+${delta.toStringAsFixed(1)}' : delta.toStringAsFixed(1)}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF0284C7),
+              ),
+            ),
+          ],
+          if (meaning.isNotEmpty && status != 'normal') ...[
+            const SizedBox(height: 4),
+            Text(
+              meaning,
               style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                fontWeight: FontWeight.w600,
+                fontSize: 11.5,
                 color: isDark ? Colors.white70 : const Color(0xFF475569),
               ),
             ),
           ],
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: isDark ? Colors.white.withOpacity(0.04) : const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.library_books_outlined, size: 14, color: Color(0xFF64748B)),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'المصدر الطبي: $source',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _actionBtn(
-                icon: Icons.thumb_up_alt_outlined,
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('شكراً لتقييمك الإيجابي للإجابة الطبية ✓')),
-                  );
-                },
-              ),
-              _actionBtn(
-                icon: Icons.thumb_down_alt_outlined,
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم تسجيل ملاحظتك لتحسين جودة الإجابات')),
-                  );
-                },
-              ),
-              _actionBtn(
-                icon: Icons.copy_rounded,
-                label: 'نسخ الإجابة',
-                onTap: () {
-                  Clipboard.setData(
-                    ClipboardData(
-                      text:
-                          '${data['answerIntro']}\n${bullets.join("\n")}\n$importantNote\n${data['footer']}',
-                    ),
-                  );
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم نسخ الإجابة الطبية إلى الحافظة ✓')),
-                  );
-                },
-              ),
-              _actionBtn(
-                icon: Icons.refresh_rounded,
-                label: 'إعادة التوليد',
-                onTap: () => _send(data['question'].toString()),
-              ),
-            ],
-          ),
         ],
       ),
     );
   }
+}
 
-  Widget _actionBtn({
-    required IconData icon,
-    String label = '',
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFCBD5E1).withOpacity(0.6)),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: const Color(0xFF64748B)),
-            if (label.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-            ],
-          ],
-        ),
-      ),
+class _RichMedicalText extends StatelessWidget {
+  final String text;
+  final bool isDark;
+
+  const _RichMedicalText({required this.text, required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColor = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B);
+    final lines = text.split('\n');
+    final widgets = <Widget>[];
+
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.isEmpty) {
+        widgets.add(const SizedBox(height: 6));
+        continue;
+      }
+
+      final isBullet = line.startsWith('- ') || line.startsWith('• ') || line.startsWith('* ');
+      final cleanLine = isBullet ? line.substring(2).trim() : line;
+
+      if (isBullet) {
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 7),
+                  child: Icon(Icons.circle, size: 6, color: Color(0xFF0EA5E9)),
+                ),
+                const SizedBox(width: 9),
+                Expanded(child: _parseInlineSpans(cleanLine, baseColor)),
+              ],
+            ),
+          ),
+        );
+      } else {
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 5),
+            child: _parseInlineSpans(
+              cleanLine.replaceFirst(RegExp(r'^#+\s*'), ''),
+              baseColor,
+              isHeading: line.startsWith('#'),
+            ),
+          ),
+        );
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: widgets,
     );
   }
 
-  // شريط الإدخال السفلي (يقتصر على إدخال النص أو قراءة نص طبي مطبوع OCR دون رفع ملفات خارجية لقاعدة المعرفة)
-  Widget _inputBar(bool isDark) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        border: Border(
-          top: BorderSide(color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+  Widget _parseInlineSpans(String input, Color baseColor, {bool isHeading = false}) {
+    final spans = <TextSpan>[];
+    final rx = RegExp(r'\*\*(.+?)\*\*');
+    int lastEnd = 0;
+
+    for (final m in rx.allMatches(input)) {
+      if (m.start > lastEnd) {
+        spans.add(TextSpan(text: input.substring(lastEnd, m.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: m.group(1),
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: isDark ? Colors.white : const Color(0xFF0F172A),
+          ),
         ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF06101E) : const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isDark ? Colors.white12 : const Color(0xFFDCE4F0),
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: _ctrl,
-                      maxLines: 3,
-                      minLines: 1,
-                      onSubmitted: (_) => _send(),
-                      decoration: const InputDecoration(
-                        hintText: 'اكتب سؤالك الطبي هنا...',
-                        hintStyle: TextStyle(fontSize: 13.5, color: Color(0xFF94A3B8)),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 8),
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        InkWell(
-                          onTap: _scanMedicalTextOcr,
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.document_scanner_outlined,
-                                  size: 17,
-                                  color: Color(0xFF64748B),
-                                ),
-                                SizedBox(width: 4),
-                                Text(
-                                  'قراءة نص طبي من صورة (OCR)',
-                                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '$_charCount/4000',
-                          style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            InkWell(
-              onTap: () => _send(),
-              borderRadius: BorderRadius.circular(30),
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF0096C7), Color(0xFF0077B6)],
-                  ),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
-              ),
-            ),
-          ],
+      );
+      lastEnd = m.end;
+    }
+    if (lastEnd < input.length) {
+      spans.add(TextSpan(text: input.substring(lastEnd)));
+    }
+
+    return RichText(
+      text: TextSpan(
+        style: TextStyle(
+          fontSize: isHeading ? 15.5 : 14.5,
+          height: 1.6,
+          fontWeight: isHeading ? FontWeight.w800 : FontWeight.w400,
+          color: baseColor,
         ),
+        children: spans,
       ),
     );
   }
