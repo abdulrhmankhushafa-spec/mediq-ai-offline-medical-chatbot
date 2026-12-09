@@ -18,9 +18,9 @@ enum LlmLoadState {
 }
 
 /// محرك تشغيل النموذج اللغوي المحلي (Qwen2.5-3B-Instruct 4-bit GGUF)
-/// - يتعرف تلقائياً على الملف: qwen2.5-3b-instruct-q4_k_m.gguf في مجلد التنزيلات
-/// - يدعم إفراغ الذاكرة (unloadModel) لتحرير الـ RAM عند الحاجة
-/// - يفرّغ سياق المحادثة بين الجولات ويسقط تلقائياً بين generate(ChatML) و generateChat لضمان توليد مستقر
+/// - مُحسّن للهواتف: 4 أنوية أداء + contextSize 768 (مع سقوط تلقائي لـ 512 عند انخفاض الـ RAM)
+/// - يمنع خطأ "تعذر تحميل النموذج" بتنظيف الـ controller قبل إعادة التحميل
+/// - يمنع الانتظار الطويل (لا يعيد المحاولة 75 ثانية عند انتهاء المهلة)
 class LocalLlmService extends ChangeNotifier {
   LocalLlmService._();
   static final LocalLlmService instance = LocalLlmService._();
@@ -175,14 +175,31 @@ class LocalLlmService extends ChangeNotifier {
       statusMessage = 'جاري تحميل النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
       notifyListeners();
 
-      final cpuCount = Platform.numberOfProcessors;
-      final optimalThreads = (cpuCount - 2).clamp(4, 6);
+      // Safely reset previous native controller to prevent "already loaded" or stale state errors
+      try {
+        await _controller.dispose();
+      } catch (_) {}
+      _controller = LlamaController();
 
-      await _controller.loadModel(
-        modelPath: modelPath,
-        threads: optimalThreads,
-        contextSize: 1536,
-      );
+      // 4 performance threads + 768 ctx is the optimal fast/low-RAM setting on Android ARM64
+      try {
+        await _controller.loadModel(
+          modelPath: modelPath,
+          threads: 4,
+          contextSize: 768,
+        );
+      } catch (_) {
+        // Automatic low-RAM retry with smaller 512 context
+        try {
+          await _controller.dispose();
+        } catch (_) {}
+        _controller = LlamaController();
+        await _controller.loadModel(
+          modelPath: modelPath,
+          threads: 4,
+          contextSize: 512,
+        );
+      }
 
       lastGenerationError = null;
       state = LlmLoadState.ready;
@@ -191,13 +208,13 @@ class LocalLlmService extends ChangeNotifier {
       return true;
     } catch (e) {
       state = LlmLoadState.error;
-      statusMessage = 'تعذر تحميل النموذج المحلي: $e';
+      statusMessage = 'تعذر تحميل النموذج المحلي (تأكد من توفر ذاكرة RAM كافية وأغلق التطبيقات الثقيلة)';
+      lastGenerationError = e.toString();
       notifyListeners();
       return false;
     }
   }
 
-  /// إفراغ النموذج من الذاكرة العشوائية (RAM) على الطلب
   Future<void> unloadModel() async {
     await stopGeneration();
     if (Platform.isAndroid) {
@@ -235,13 +252,13 @@ class LocalLlmService extends ChangeNotifier {
     return sb.toString();
   }
 
-  /// توليد إجابة طبية سريعة مع سقوط تلقائي بين generate(ChatML) و generateChat لضمان عدم الفشل الصامت
+  /// توليد سريع ومستقر دون انتظار مزدوج (مهلة 22 ثانية لأول رمز، و12 ثانية بين الرموز)
   Stream<String> generateChatStream({
     required String systemPrompt,
     required String userPrompt,
     List<Map<String, String>> history = const [],
-    int maxTokens = 280,
-    double temperature = 0.3,
+    int maxTokens = 200,
+    double temperature = 0.25,
   }) async* {
     if (!Platform.isAndroid || state != LlmLoadState.ready) {
       return;
@@ -255,13 +272,14 @@ class LocalLlmService extends ChangeNotifier {
     lastGenerationError = null;
     notifyListeners();
 
+    // Keep ONLY the last 1 turn (max 110 chars each) so prefill stays under ~100 tokens!
     final compactHistory = <Map<String, String>>[];
-    final recent = history.length > 4 ? history.sublist(history.length - 4) : history;
+    final recent = history.length > 2 ? history.sublist(history.length - 2) : history;
     for (final h in recent) {
-      var content = (h['content'] ?? '').trim();
+      var content = (h['content'] ?? '').trim().replaceAll('\n', ' ');
       if (content.isEmpty) continue;
-      if (content.length > 220) {
-        content = '${content.substring(0, 220)}...';
+      if (content.length > 110) {
+        content = '${content.substring(0, 110)}...';
       }
       compactHistory.add({'role': h['role'] ?? 'user', 'content': content});
     }
@@ -270,7 +288,9 @@ class LocalLlmService extends ChangeNotifier {
       await _controller.clearContext();
     } catch (_) {}
 
+    final attemptSw = Stopwatch()..start();
     int emittedCount = 0;
+    bool timedOut = false;
 
     try {
       final rawPrompt = _buildRawChatMlPrompt(
@@ -292,8 +312,9 @@ class LocalLlmService extends ChangeNotifier {
       try {
         while (true) {
           final hasNext = await iterator.moveNext().timeout(
-            Duration(seconds: gotFirstToken ? 18 : 40),
+            Duration(seconds: gotFirstToken ? 12 : 22),
             onTimeout: () {
+              timedOut = true;
               stopGeneration();
               return false;
             },
@@ -323,7 +344,8 @@ class LocalLlmService extends ChangeNotifier {
       lastGenerationError = e.toString();
     }
 
-    if (emittedCount == 0 && state == LlmLoadState.ready) {
+    // Only try generateChat if generate() failed IMMEDIATELY (< 2s) — never double-wait on timeout!
+    if (emittedCount == 0 && !timedOut && attemptSw.elapsedMilliseconds < 2500 && state == LlmLoadState.ready) {
       try {
         final messages = <ChatMessage>[
           ChatMessage(role: 'system', content: systemPrompt),
@@ -345,7 +367,7 @@ class LocalLlmService extends ChangeNotifier {
         try {
           while (true) {
             final hasNext = await iterator.moveNext().timeout(
-              Duration(seconds: gotFirst ? 18 : 35),
+              Duration(seconds: gotFirst ? 12 : 20),
               onTimeout: () {
                 stopGeneration();
                 return false;
@@ -379,8 +401,8 @@ class LocalLlmService extends ChangeNotifier {
   Stream<String> generateGroundedResponse({
     required String systemPrompt,
     required String userPrompt,
-    int maxTokens = 280,
-    double temperature = 0.3,
+    int maxTokens = 200,
+    double temperature = 0.25,
   }) {
     return generateChatStream(
       systemPrompt: systemPrompt,

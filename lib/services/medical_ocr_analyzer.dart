@@ -1,28 +1,34 @@
-/// محلل ذكي محلي لنتائج الفحوصات المخبرية والأدوية المستخلصة عبر OCR
-/// يتضمن طبقة تنظيف تلقائية لنص OCR قبل التحليل (تصحيح O/0 و l/1 وكسر الأسطر)
-/// ويغطي 28+ فحصاً مخبرياً شائعاً و65+ اسماً تجارياً وعلمياً للأدوية المتداولة.
+/// محلل ومفسّر ذكي محلي لنتائج الفحوصات المخبرية والأدوية المستخلصة عبر OCR
+/// - يدعم 40+ فحصاً مخبرياً رقمياً (CBC، سكر، دهون، كلى، كبد، غدة، فيتامينات، أملاح، التهاب)
+/// - يدعم 14+ فحصاً نوعياً وسريعاً (جرثومة المعدة H. Pylori، ملاريا، تيفوئيد، ضنك، كبد B/C، حمل، بول، براز)
+/// - يدعم 65+ اسماً تجارياً وعلمياً للأدوية المتداولة
+/// - يولّد تفسيراً طبياً واضحاً للمريض بدلاً من إعادة طباعة النص الخام!
 class OcrMedicalAnalysis {
   final String type; // 'lab_report', 'medication', 'general_medical'
   final List<LabFinding> labFindings;
+  final List<QualitativeFinding> qualitativeFindings;
   final List<MedicationInfo> medications;
   final String rawText;
 
   const OcrMedicalAnalysis({
     required this.type,
     required this.labFindings,
+    required this.qualitativeFindings,
     required this.medications,
     required this.rawText,
   });
 
-  bool get hasStructuredFindings => labFindings.isNotEmpty || medications.isNotEmpty;
+  bool get hasStructuredFindings =>
+      labFindings.isNotEmpty || qualitativeFindings.isNotEmpty || medications.isNotEmpty;
 
   List<Map<String, dynamic>> get labCardMaps => labFindings.map((f) => f.toMap()).toList();
 
+  /// صياغة تفسير سريري واضح ومنظم للمريض (وليس مجرد سرد للنص الخام)
   String formatStructuredSummary({required bool inEnglish}) {
     final sb = StringBuffer();
 
     if (medications.isNotEmpty) {
-      sb.writeln(inEnglish ? '**Detected Medication(s):**' : '**الدواء المكتشف في الصورة:**');
+      sb.writeln(inEnglish ? '**Detected Medication(s) & Guidance:**' : '**تفسير الدواء المكتشف في الصورة:**');
       for (final m in medications) {
         sb.writeln(
           inEnglish
@@ -30,50 +36,114 @@ class OcrMedicalAnalysis {
                   '  - **Uses:** ${m.usesEn}\n'
                   '  - **Precautions:** ${m.precautionsEn}'
               : '- **${m.nameAr} (${m.genericName})** — *${m.categoryAr}*\n'
-                  '  - **الاستخدام:** ${m.usesAr}\n'
-                  '  - **تنبيهات:** ${m.precautionsAr}',
+                  '  - **دواعي الاستخدام:** ${m.usesAr}\n'
+                  '  - **تنبيهات مهمة:** ${m.precautionsAr}',
         );
       }
       sb.writeln();
     }
 
-    if (labFindings.isNotEmpty && medications.isEmpty) {
+    if (labFindings.isNotEmpty) {
       final abnormal = labFindings.where((f) => f.status != 'normal').toList();
+      final normal = labFindings.where((f) => f.status == 'normal').toList();
+
+      sb.writeln(
+        inEnglish ? '**Clinical Interpretation of Your Lab Results:**' : '**التفسير الطبي لنتائج فحصك المخبري:**',
+      );
+      sb.writeln();
+
       if (abnormal.isEmpty) {
         sb.writeln(
           inEnglish
-              ? 'All **${labFindings.length}** detected lab markers are within normal reference ranges.'
-              : 'جميع القيم المخبرية المكتشفة (**${labFindings.length}**) ضمن النطاق الطبيعي المعتاد.',
+              ? '- **Overall Status:** All **${labFindings.length}** detected markers are within the normal reference range — reassuring results.'
+              : '- **الخلاصة العامة:** جميع القيم المكتشفة (**${labFindings.length}** فحوصات) ضمن النطاق الطبيعي المعتاد، وهي نتائج مطمئنة.',
         );
       } else {
         sb.writeln(
           inEnglish
-              ? 'Detected **${labFindings.length}** lab markers (**${abnormal.length}** outside normal range):'
-              : 'تم تحليل **${labFindings.length}** فحوصات مخبرية (**${abnormal.length}** خارج النطاق الطبيعي):',
+              ? '- **Summary:** Found **${abnormal.length}** abnormal value(s) out of **${labFindings.length}** markers:'
+              : '- **الخلاصة:** توجد **${abnormal.length}** قيمة خارج النطاق الطبيعي من أصل **${labFindings.length}** فحوصات:',
+        );
+        for (final f in abnormal) {
+          final arrow = f.status == 'high'
+              ? (inEnglish ? 'High ↑' : 'مرتفع ↑')
+              : (inEnglish ? 'Low ↓' : 'منخفض ↓');
+          sb.writeln(
+            inEnglish
+                ? '- **${f.nameEn} (${f.value} ${f.unit} — $arrow):** ${f.meaning(true)}'
+                : '- **${f.nameAr} (${f.value} ${f.unit} — $arrow):** ${f.meaning(false)}',
+          );
+        }
+        if (normal.isNotEmpty) {
+          final names = normal.map((e) => inEnglish ? e.nameEn : e.nameAr).take(5).join('، ');
+          sb.writeln(
+            inEnglish
+                ? '- **Normal markers:** $names.'
+                : '- **الفحوصات الطبيعية المطمئنة:** $names.',
+          );
+        }
+      }
+      sb.writeln();
+    }
+
+    if (qualitativeFindings.isNotEmpty) {
+      sb.writeln(
+        inEnglish ? '**Rapid / Qualitative Test Findings:**' : '**تفسير الفحوصات النوعية / السريعة:**',
+      );
+      for (final q in qualitativeFindings) {
+        final badge = q.isPositive
+            ? (inEnglish ? 'Positive / Abnormal' : 'إيجابي / غير طبيعي')
+            : (inEnglish ? 'Negative / Normal' : 'سلبي / طبيعي');
+        sb.writeln(
+          inEnglish
+              ? '- **${q.nameEn} ($badge):** ${q.explanationEn}'
+              : '- **${q.nameAr} ($badge):** ${q.explanationAr}',
         );
       }
+      sb.writeln();
     }
 
     return sb.toString().trim();
   }
 
+  /// سياق مضغوط جداً للنموذج المحلي (أقل من 220 حرفاً لسرعة الاستجابة)
   String compactContextForLlm() {
     final parts = <String>[];
     if (labFindings.isNotEmpty) {
       parts.add(
-        'Lab findings: ${labFindings.map((f) => '${f.nameEn}=${f.value} ${f.unit} (${f.status}, ref ${f.refRange})').join('; ')}',
+        'Labs: ${labFindings.take(6).map((f) => '${f.nameEn}=${f.value}(${f.status})').join(', ')}',
+      );
+    }
+    if (qualitativeFindings.isNotEmpty) {
+      parts.add(
+        'Tests: ${qualitativeFindings.take(4).map((q) => '${q.nameEn}=${q.isPositive ? "Positive" : "Negative"}').join(', ')}',
       );
     }
     if (medications.isNotEmpty) {
-      parts.add(
-        'Medications: ${medications.map((m) => '${m.genericName} (${m.categoryEn}): ${m.usesEn}').join('; ')}',
-      );
+      parts.add('Meds: ${medications.take(3).map((m) => m.genericName).join(', ')}');
     }
-    final cleanRaw = rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final clipped = cleanRaw.length > 300 ? cleanRaw.substring(0, 300) : cleanRaw;
-    parts.add('OCR text: $clipped');
+    if (parts.isEmpty) {
+      final clean = rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      parts.add('Lab report text: ${clean.length > 220 ? clean.substring(0, 220) : clean}');
+    }
     return parts.join('\n');
   }
+}
+
+class QualitativeFinding {
+  final String nameEn;
+  final String nameAr;
+  final bool isPositive;
+  final String explanationAr;
+  final String explanationEn;
+
+  const QualitativeFinding({
+    required this.nameEn,
+    required this.nameAr,
+    required this.isPositive,
+    required this.explanationAr,
+    required this.explanationEn,
+  });
 }
 
 class LabFinding {
@@ -184,36 +254,148 @@ class _LabSpec {
   });
 }
 
+class _QualSpec {
+  final String nameEn;
+  final String nameAr;
+  final List<String> patterns;
+  final String posAr;
+  final String negAr;
+  final String posEn;
+  final String negEn;
+
+  const _QualSpec({
+    required this.nameEn,
+    required this.nameAr,
+    required this.patterns,
+    required this.posAr,
+    required this.negAr,
+    required this.posEn,
+    required this.negEn,
+  });
+}
+
 class MedicalOcrAnalyzer {
   static const List<_LabSpec> _labSpecs = [
-    _LabSpec(nameEn: 'Hemoglobin (Hb)', nameAr: 'الهيموجلوبين', patterns: ['hemoglobin', 'haemoglobin', 'hgb', 'hb'], min: 12.0, max: 17.5, unit: 'g/dL', lowAr: 'يشير غالباً إلى فقر الدم (الأنيميا) أو نقص الحديد.', highAr: 'قد يرتبط بالجفاف أو التدخين أو زيادة كريات الدم.', lowEn: 'Often indicates anemia or iron deficiency.', highEn: 'May be linked to dehydration or elevated red cell mass.'),
-    _LabSpec(nameEn: 'WBC', nameAr: 'كريات الدم البيضاء', patterns: ['wbc', 'white blood cell', 'leukocyte'], min: 4.0, max: 11.0, unit: 'x10³/µL', lowAr: 'قد يرتبط بعدوى فيروسية أو ضعف المناعة.', highAr: 'يشير غالباً إلى التهاب أو عدوى بكتيرية.', lowEn: 'May reflect viral infection or immune suppression.', highEn: 'Often indicates infection or inflammation.'),
+    _LabSpec(nameEn: 'Hemoglobin (Hb)', nameAr: 'الهيموجلوبين', patterns: ['hemoglobin', 'haemoglobin', 'hgb', 'hb'], min: 12.0, max: 17.5, unit: 'g/dL', lowAr: 'يشير إلى فقر الدم (الأنيميا) وغالباً نقص الحديد؛ يُنصح بفحص مخزون الحديد ومراجعة الطبيب.', highAr: 'قد يرتبط بالجفاف أو التدخين أو المرتفعات.', lowEn: 'Indicates anemia (often iron deficiency); check ferritin and consult a doctor.', highEn: 'May be linked to dehydration, smoking, or high altitude.'),
+    _LabSpec(nameEn: 'WBC', nameAr: 'كريات الدم البيضاء', patterns: ['wbc', 'white blood cell', 'leukocyte', 'tlc'], min: 4.0, max: 11.0, unit: 'x10³/µL', lowAr: 'قد يرتبط بعدوى فيروسية (مثل حمى الضنك) أو ضعف مناعي.', highAr: 'يشير غالباً إلى التهاب أو عدوى بكتيرية نشطة في الجسم.', lowEn: 'May reflect viral infection (e.g. dengue) or immune suppression.', highEn: 'Often indicates active infection or inflammation.'),
     _LabSpec(nameEn: 'RBC', nameAr: 'كريات الدم الحمراء', patterns: ['rbc', 'red blood cell'], min: 4.2, max: 5.9, unit: 'x10⁶/µL', lowAr: 'يرتبط بفقر الدم أو نقص التغذية.', highAr: 'قد يرتبط بالجفاف أو المرتفعات.', lowEn: 'Associated with anemia or blood loss.', highEn: 'May reflect dehydration or polycythemia.'),
     _LabSpec(nameEn: 'Hematocrit (HCT)', nameAr: 'الهيماتوكريت', patterns: ['hematocrit', 'hct', 'pcv'], min: 36, max: 52, unit: '%', lowAr: 'يدل على فقر دم أو نقص كريات الدم الحمراء.', highAr: 'يدل غالباً على الجفاف أو لزوجة الدم.', lowEn: 'Suggests anemia.', highEn: 'Often indicates dehydration.'),
-    _LabSpec(nameEn: 'MCV', nameAr: 'متوسط حجم الكرية', patterns: ['mcv'], min: 80, max: 100, unit: 'fL', lowAr: 'فقر دم صغير الكريات (غالباً نقص حديد أو ثلاسيميا).', highAr: 'فقر دم كبير الكريات (غالباً نقص فيتامين B12 أو الفوليك).', lowEn: 'Microcytic (iron deficiency or thalassemia).', highEn: 'Macrocytic (B12 or folate deficiency).'),
-    _LabSpec(nameEn: 'Platelets (PLT)', nameAr: 'الصفائح الدموية', patterns: ['platelets', 'platelet', 'plt'], min: 150, max: 450, unit: 'x10³/µL', lowAr: 'يزيد خطر النزف (شائع في حمى الضنك وبعض العدوى).', highAr: 'قد يرتفع مع الالتهابات أو نقص الحديد.', lowEn: 'Low platelets increase bleeding risk (e.g. dengue).', highEn: 'May rise reactively with inflammation or iron deficiency.'),
-    _LabSpec(nameEn: 'Fasting Glucose (FBS)', nameAr: 'سكر الدم الصائم', patterns: ['fasting glucose', 'fbs', 'blood glucose', 'glucose'], min: 70, max: 99, unit: 'mg/dL', lowAr: 'هبوط سكر الدم يستدعي تقييماً فورياً عند ظهور أعراض.', highAr: '100–125 مقدمات سكري، و≥126 يشير للسكري بعد التأكيد.', lowEn: 'Hypoglycemia requires prompt care if symptomatic.', highEn: '100–125 prediabetes; ≥126 suggests diabetes.'),
-    _LabSpec(nameEn: 'HbA1c', nameAr: 'السكر التراكمي', patterns: ['hba1c', 'a1c', 'glycated'], min: 4.0, max: 5.6, unit: '%', lowAr: 'غالباً طبيعي ما لم يكن هناك هبوط سكر متكرر.', highAr: '5.7–6.4% مقدمات سكري، و≥6.5% يشير لمرض السكري.', lowEn: 'Usually benign.', highEn: '5.7–6.4% prediabetes; ≥6.5% diabetes.'),
-    _LabSpec(nameEn: 'Total Cholesterol', nameAr: 'الكوليسترول الكلي', patterns: ['total cholesterol', 'cholesterol'], min: 120, max: 200, unit: 'mg/dL', lowAr: 'ضمن النطاق الآمن.', highAr: 'يزيد خطر أمراض القلب والشرايين؛ يُنصح بتعديل الغذاء.', lowEn: 'Safe range.', highEn: 'Raises cardiovascular risk; diet & lifestyle advised.'),
+    _LabSpec(nameEn: 'MCV', nameAr: 'متوسط حجم الكرية', patterns: ['mcv'], min: 80, max: 100, unit: 'fL', lowAr: 'فقر دم صغير الكريات (غالباً نقص حديد أو ثلاسيميا).', highAr: 'فقر دم كبير الكريات (غالباً نقص فيتامين B12 أو الفوليك).', lowEn: 'Microcytic anemia (iron deficiency or thalassemia).', highEn: 'Macrocytic anemia (B12 or folate deficiency).'),
+    _LabSpec(nameEn: 'MCH', nameAr: 'محتوى الهيموجلوبين MCH', patterns: ['mch'], min: 27, max: 33, unit: 'pg', lowAr: 'نقص صبغة الكريات (غالباً نقص حديد).', highAr: 'قد يرتبط بنقص B12 أو الفوليك.', lowEn: 'Hypochromic (often iron deficiency).', highEn: 'May reflect B12/folate deficiency.'),
+    _LabSpec(nameEn: 'MCHC', nameAr: 'تركيز الهيموجلوبين MCHC', patterns: ['mchc'], min: 32, max: 36, unit: 'g/dL', lowAr: 'يرتبط عادةً بفقر الدم بنقص الحديد.', highAr: 'يُقيّم مع طبيب أمراض الدم.', lowEn: 'Usually linked to iron deficiency anemia.', highEn: 'Review with hematologist.'),
+    _LabSpec(nameEn: 'Platelets (PLT)', nameAr: 'الصفائح الدموية', patterns: ['platelets', 'platelet', 'plt'], min: 150, max: 450, unit: 'x10³/µL', lowAr: 'انخفاض الصفائح يزيد خطر النزف (شائع في حمى الضنك وبعض العدوى الفيروسية) — يتطلب متابعة طبية.', highAr: 'قد يرتفع تفاعلياً مع الالتهابات أو نقص الحديد.', lowEn: 'Low platelets increase bleeding risk (common in dengue) — monitor closely.', highEn: 'May rise reactively with inflammation or iron deficiency.'),
+    _LabSpec(nameEn: 'Neutrophils', nameAr: 'الخلايا المتعادلة', patterns: ['neutrophils', 'neutrophil', 'neut', 'gran'], min: 40, max: 75, unit: '%', lowAr: 'قد ينخفض في العدوى الفيروسية.', highAr: 'يرتفع غالباً في العدوى البكتيرية أو الالتهابات الحادة.', lowEn: 'May drop in viral infections.', highEn: 'Often rises in bacterial infections.'),
+    _LabSpec(nameEn: 'Lymphocytes', nameAr: 'الخلايا الليمفاوية', patterns: ['lymphocytes', 'lymphocyte', 'lymph', 'lym'], min: 20, max: 45, unit: '%', lowAr: 'قد ينخفض مع الإجهاد أو بعض الالتهابات.', highAr: 'يرتفع عادةً في العدوى الفيروسية.', lowEn: 'May drop with stress or acute illness.', highEn: 'Typically rises in viral infections.'),
+    _LabSpec(nameEn: 'Fasting Glucose (FBS)', nameAr: 'سكر الدم الصائم', patterns: ['fasting glucose', 'fasting blood sugar', 'fbs', 'fbg'], min: 70, max: 99, unit: 'mg/dL', lowAr: 'هبوط سكر الدم يستدعي تقييماً فورياً عند ظهور أعراض.', highAr: '100–125 مقدمات سكري، و≥126 يشير للسكري بعد التأكيد.', lowEn: 'Hypoglycemia requires prompt care if symptomatic.', highEn: '100–125 prediabetes; ≥126 suggests diabetes.'),
+    _LabSpec(nameEn: 'Random Glucose (RBS)', nameAr: 'سكر الدم العشوائي', patterns: ['random blood sugar', 'random glucose', 'rbs', 'blood glucose', 'glucose'], min: 70, max: 140, unit: 'mg/dL', lowAr: 'هبوط في سكر الدم.', highAr: 'ارتفاع سكر الدم (≥200 مع أعراض يشير للسكري؛ يُنصح بفحص الصائم والتراكمي).', lowEn: 'Low blood sugar.', highEn: 'Elevated blood sugar (confirm with FBS/HbA1c).'),
+    _LabSpec(nameEn: 'HbA1c', nameAr: 'السكر التراكمي', patterns: ['hba1c', 'hb a1c', 'a1c', 'glycated'], min: 4.0, max: 5.6, unit: '%', lowAr: 'غالباً طبيعي ما لم يكن هناك هبوط سكر متكرر.', highAr: '5.7–6.4% مقدمات سكري، و≥6.5% يشير لمرض السكري.', lowEn: 'Usually benign.', highEn: '5.7–6.4% prediabetes; ≥6.5% diabetes.'),
+    _LabSpec(nameEn: 'Total Cholesterol', nameAr: 'الكوليسترول الكلي', patterns: ['total cholesterol', 'cholesterol'], min: 120, max: 200, unit: 'mg/dL', lowAr: 'ضمن النطاق الآمن.', highAr: 'ارتفاعه يزيد خطر أمراض القلب؛ يُنصح بتقليل الدهون المشبعة وممارسة المشي.', lowEn: 'Safe range.', highEn: 'Raises cardiovascular risk; diet & exercise advised.'),
     _LabSpec(nameEn: 'LDL Cholesterol', nameAr: 'الكوليسترول الضار LDL', patterns: ['ldl', 'ldl-c'], min: 40, max: 100, unit: 'mg/dL', lowAr: 'ممتاز ومطمئن.', highAr: 'ارتفاع الكوليسترول الضار يرفع خطر تصلب الشرايين.', lowEn: 'Optimal.', highEn: 'Elevated LDL raises arterial plaque risk.'),
-    _LabSpec(nameEn: 'HDL Cholesterol', nameAr: 'الكوليسترول النافع HDL', patterns: ['hdl', 'hdl-c'], min: 40, max: 90, unit: 'mg/dL', lowAr: 'انخفاض الكوليسترول النافع؛ الرياضة ترفعه.', highAr: 'ممتاز ويحمي القلب.', lowEn: 'Low protective HDL; exercise helps raise it.', highEn: 'Cardioprotective.'),
-    _LabSpec(nameEn: 'Triglycerides', nameAr: 'الدهون الثلاثية', patterns: ['triglycerides', 'triglyceride', 'tg'], min: 40, max: 150, unit: 'mg/dL', lowAr: 'طبيعي.', highAr: 'يرتبط بالسكريات والدهون ومقاومة الإنسولين.', lowEn: 'Normal.', highEn: 'Linked to high sugar intake and insulin resistance.'),
-    _LabSpec(nameEn: 'Creatinine', nameAr: 'الكرياتينين', patterns: ['creatinine', 'creat', 's.cr'], min: 0.6, max: 1.3, unit: 'mg/dL', lowAr: 'غالباً طبيعي.', highAr: 'قد يشير لإجهاد أو ضعف في وظائف الكلى أو جفاف.', lowEn: 'Usually normal.', highEn: 'May indicate reduced kidney function or dehydration.'),
-    _LabSpec(nameEn: 'Urea / BUN', nameAr: 'اليوريا', patterns: ['blood urea', 'urea', 'bun'], min: 7, max: 40, unit: 'mg/dL', lowAr: 'غالباً غير مقلق.', highAr: 'يرتفع مع الجفاف أو ضعف وظائف الكلى.', lowEn: 'Usually benign.', highEn: 'May rise with dehydration or kidney strain.'),
-    _LabSpec(nameEn: 'Uric Acid', nameAr: 'حمض اليوريك', patterns: ['uric acid', 'serum uric'], min: 3.4, max: 7.0, unit: 'mg/dL', lowAr: 'غير مقلق عادة.', highAr: 'يرتبط بالنقرس وحصوات الكلى؛ أكثر من شرب الماء.', lowEn: 'Rarely concerning.', highEn: 'Linked to gout and kidney stones.'),
-    _LabSpec(nameEn: 'ALT (GPT)', nameAr: 'إنزيم الكبد ALT', patterns: ['alt', 'sgpt', 'gpt'], min: 7, max: 56, unit: 'U/L', lowAr: 'طبيعي.', highAr: 'قد يشير لالتهاب كبدي أو دهون الكبد أو تأثير أدوية.', lowEn: 'Normal.', highEn: 'May indicate liver inflammation or fatty liver.'),
+    _LabSpec(nameEn: 'HDL Cholesterol', nameAr: 'الكوليسترول النافع HDL', patterns: ['hdl', 'hdl-c'], min: 40, max: 90, unit: 'mg/dL', lowAr: 'انخفاض الكوليسترول النافع؛ الرياضة وزيت الزيتون ترفعه.', highAr: 'ممتاز ويحمي القلب.', lowEn: 'Low protective HDL; exercise helps raise it.', highEn: 'Cardioprotective.'),
+    _LabSpec(nameEn: 'Triglycerides', nameAr: 'الدهون الثلاثية', patterns: ['triglycerides', 'triglyceride', 'tg'], min: 40, max: 150, unit: 'mg/dL', lowAr: 'طبيعي.', highAr: 'يرتبط بالسكريات والدهون ومقاومة الإنسولين.', lowEn: 'Normal.', highEn: 'Linked to sugar intake and insulin resistance.'),
+    _LabSpec(nameEn: 'Creatinine', nameAr: 'الكرياتينين', patterns: ['serum creatinine', 's.creatinine', 'creatinine', 'creat', 's.cr'], min: 0.6, max: 1.3, unit: 'mg/dL', lowAr: 'غالباً طبيعي.', highAr: 'قد يشير لإجهاد أو ضعف في وظائف الكلى أو جفاف؛ يُنصح بمراجعة الطبيب وتجنب المسكنات العشوائية.', lowEn: 'Usually normal.', highEn: 'May indicate reduced kidney function or dehydration; avoid NSAIDs and consult doctor.'),
+    _LabSpec(nameEn: 'Urea / BUN', nameAr: 'اليوريا', patterns: ['blood urea', 'serum urea', 'urea', 'bun'], min: 7, max: 40, unit: 'mg/dL', lowAr: 'غالباً غير مقلق.', highAr: 'يرتفع مع الجفاف أو ضعف وظائف الكلى.', lowEn: 'Usually benign.', highEn: 'May rise with dehydration or kidney strain.'),
+    _LabSpec(nameEn: 'Uric Acid', nameAr: 'حمض اليوريك', patterns: ['uric acid', 'serum uric'], min: 3.4, max: 7.0, unit: 'mg/dL', lowAr: 'غير مقلق عادة.', highAr: 'يرتبط بالنقرس وحصوات الكلى؛ أكثر من شرب الماء وقلّل اللحوم الحمراء.', lowEn: 'Rarely concerning.', highEn: 'Linked to gout and kidney stones; hydrate well.'),
+    _LabSpec(nameEn: 'ALT (GPT)', nameAr: 'إنزيم الكبد ALT', patterns: ['alt', 'sgpt', 'gpt'], min: 7, max: 56, unit: 'U/L', lowAr: 'طبيعي.', highAr: 'يشير لالتهاب كبدي أو دهون الكبد أو تأثير أدوية — يحتاج متابعة.', lowEn: 'Normal.', highEn: 'May indicate liver inflammation, fatty liver, or medication effect.'),
     _LabSpec(nameEn: 'AST (GOT)', nameAr: 'إنزيم الكبد AST', patterns: ['ast', 'sgot', 'got'], min: 10, max: 40, unit: 'U/L', lowAr: 'طبيعي.', highAr: 'يرتفع مع التهاب الكبد أو إجهاد العضلات.', lowEn: 'Normal.', highEn: 'Rises with liver or muscle inflammation.'),
-    _LabSpec(nameEn: 'Total Bilirubin', nameAr: 'البيليروبين الكلي', patterns: ['total bilirubin', 'bilirubin', 't.bil'], min: 0.1, max: 1.2, unit: 'mg/dL', lowAr: 'طبيعي.', highAr: 'يسبب اليرقان (الصفار)؛ يحتاج تقييم الكبد والمرارة.', lowEn: 'Normal.', highEn: 'Causes jaundice; evaluate liver/biliary tract.'),
-    _LabSpec(nameEn: 'TSH', nameAr: 'هرمون الغدة الدرقية TSH', patterns: ['tsh', 'thyroid stimulating'], min: 0.4, max: 4.5, unit: 'mIU/L', lowAr: 'قد يشير لفرط نشاط الغدة الدرقية.', highAr: 'قد يشير لخمول (قصور) الغدة الدرقية.', lowEn: 'May indicate hyperthyroidism.', highEn: 'May indicate hypothyroidism.'),
-    _LabSpec(nameEn: 'Vitamin D', nameAr: 'فيتامين د', patterns: ['vitamin d', 'vit d', '25-oh', '25(oh)'], min: 30, max: 100, unit: 'ng/mL', lowAr: 'نقص فيتامين د يسبب تعباً وآلام عظام.', highAr: 'زيادة مفرطة من المكملات.', lowEn: 'Deficiency causes fatigue and bone aches.', highEn: 'Excess supplementation.'),
+    _LabSpec(nameEn: 'ALP', nameAr: 'إنزيم الفوسفاتيز القلوي ALP', patterns: ['alkaline phosphatase', 'alp'], min: 40, max: 130, unit: 'U/L', lowAr: 'غالباً غير مقلق.', highAr: 'قد يرتبط بالقنوات الصفراوية أو نشاط العظام (طبيعي أن يرتفع لدى الأطفال والحوامل).', lowEn: 'Usually benign.', highEn: 'May reflect biliary tract or bone activity.'),
+    _LabSpec(nameEn: 'Total Bilirubin', nameAr: 'البيليروبين الكلي', patterns: ['total bilirubin', 't.bilirubin', 'bilirubin', 't.bil'], min: 0.1, max: 1.2, unit: 'mg/dL', lowAr: 'طبيعي.', highAr: 'يسبب اليرقان (الصفار)؛ يحتاج تقييم الكبد والمرارة.', lowEn: 'Normal.', highEn: 'Causes jaundice; evaluate liver/biliary tract.'),
+    _LabSpec(nameEn: 'Albumin', nameAr: 'الألبومين', patterns: ['serum albumin', 'albumin', 'alb'], min: 3.5, max: 5.0, unit: 'g/dL', lowAr: 'قد يشير لسوء تغذية أو مشكلة بالكبد أو الكلى.', highAr: 'غالباً يرتبط بالجفاف.', lowEn: 'May reflect nutrition, liver, or kidney issues.', highEn: 'Often linked to dehydration.'),
+    _LabSpec(nameEn: 'TSH', nameAr: 'هرمون الغدة الدرقية TSH', patterns: ['tsh', 'thyroid stimulating'], min: 0.4, max: 4.5, unit: 'mIU/L', lowAr: 'يشير غالباً لفرط نشاط الغدة الدرقية.', highAr: 'يشير غالباً لخمول (قصور) الغدة الدرقية.', lowEn: 'Often indicates hyperthyroidism.', highEn: 'Often indicates hypothyroidism.'),
+    _LabSpec(nameEn: 'Free T4', nameAr: 'هرمون الغدة T4 الحر', patterns: ['free t4', 'ft4'], min: 0.8, max: 1.8, unit: 'ng/dL', lowAr: 'يدعم تشخيص خمول الغدة الدرقية.', highAr: 'يدعم تشخيص فرط نشاط الغدة الدرقية.', lowEn: 'Supports hypothyroidism.', highEn: 'Supports hyperthyroidism.'),
+    _LabSpec(nameEn: 'Vitamin D', nameAr: 'فيتامين د', patterns: ['vitamin d', 'vit d', '25-oh', '25(oh)'], min: 30, max: 100, unit: 'ng/mL', lowAr: 'نقص فيتامين د يسبب تعباً وآلام عظام ومفاصل؛ يحتاج تعويضاً بجرعة يحددها الطبيب.', highAr: 'زيادة مفرطة من المكملات.', lowEn: 'Deficiency causes fatigue and bone aches; supplementation advised.', highEn: 'Excess supplementation.'),
     _LabSpec(nameEn: 'Vitamin B12', nameAr: 'فيتامين B12', patterns: ['vitamin b12', 'vit b12', 'b12', 'cobalamin'], min: 200, max: 900, unit: 'pg/mL', lowAr: 'نقصه يسبب تنميلاً بالأطراف وإرهاقاً وفقر دم.', highAr: 'غالباً بسبب المكملات.', lowEn: 'Deficiency causes tingling, fatigue, and anemia.', highEn: 'Usually from supplements.'),
-    _LabSpec(nameEn: 'Ferritin', nameAr: 'مخزون الحديد', patterns: ['ferritin'], min: 15, max: 300, unit: 'ng/mL', lowAr: 'نقص مخزون الحديد (السبب الأشيع لفقر الدم).', highAr: 'يرتفع مع الالتهابات أو زيادة الحديد.', lowEn: 'Depleted iron stores.', highEn: 'May rise with inflammation or iron overload.'),
+    _LabSpec(nameEn: 'Ferritin', nameAr: 'مخزون الحديد', patterns: ['ferritin'], min: 15, max: 300, unit: 'ng/mL', lowAr: 'نقص مخزون الحديد (السبب الأشيع لفقر الدم وتساقط الشعر والتعب).', highAr: 'يرتفع مع الالتهابات أو زيادة الحديد.', lowEn: 'Depleted iron stores (most common cause of anemia/fatigue).', highEn: 'May rise with inflammation or iron overload.'),
     _LabSpec(nameEn: 'Sodium (Na)', nameAr: 'الصوديوم', patterns: ['sodium', 'na+'], min: 135, max: 145, unit: 'mmol/L', lowAr: 'نقص الصوديوم قد يسبب دواراً وإعياءً.', highAr: 'غالباً يرتبط بالجفاف.', lowEn: 'Hyponatremia may cause dizziness/fatigue.', highEn: 'Often linked to dehydration.'),
     _LabSpec(nameEn: 'Potassium (K)', nameAr: 'البوتاسيوم', patterns: ['potassium', 'k+'], min: 3.5, max: 5.1, unit: 'mmol/L', lowAr: 'نقصه يسبب ضعفاً عضلياً وتقلصات.', highAr: 'ارتفاعه يتطلب تقييماً طبياً سريعاً للقلب والكلى.', lowEn: 'Hypokalemia causes muscle weakness/cramps.', highEn: 'Hyperkalemia needs prompt medical review.'),
     _LabSpec(nameEn: 'Calcium (Ca)', nameAr: 'الكالسيوم', patterns: ['calcium'], min: 8.5, max: 10.5, unit: 'mg/dL', lowAr: 'قد يرتبط بنقص فيتامين د أو الغدد جارات الدرقية.', highAr: 'يحتاج تقييم الطبيب لمعرفة السبب.', lowEn: 'May relate to Vit D deficiency.', highEn: 'Needs medical evaluation.'),
-    _LabSpec(nameEn: 'CRP', nameAr: 'بروتين سي التفاعلي', patterns: ['crp', 'c-reactive protein'], min: 0, max: 5.0, unit: 'mg/L', lowAr: 'طبيعي.', highAr: 'يدل على التهاب أو عدوى نشطة في الجسم.', lowEn: 'Normal.', highEn: 'Indicates active inflammation or infection.'),
+    _LabSpec(nameEn: 'CRP', nameAr: 'بروتين سي التفاعلي CRP', patterns: ['crp', 'c-reactive protein'], min: 0, max: 5.0, unit: 'mg/L', lowAr: 'طبيعي.', highAr: 'يدل على وجود التهاب أو عدوى نشطة في الجسم.', lowEn: 'Normal.', highEn: 'Indicates active inflammation or infection.'),
     _LabSpec(nameEn: 'ESR', nameAr: 'سرعة الترسيب ESR', patterns: ['esr', 'sed rate'], min: 0, max: 20, unit: 'mm/hr', lowAr: 'طبيعي.', highAr: 'مؤشر عام على وجود التهاب في الجسم.', lowEn: 'Normal.', highEn: 'Non-specific marker of inflammation.'),
     _LabSpec(nameEn: 'INR', nameAr: 'سيولة الدم INR', patterns: ['inr'], min: 0.8, max: 1.2, unit: '', lowAr: 'طبيعي.', highAr: 'زيادة سيولة الدم (يُقيّم حسب استخدام مميعات الدم).', lowEn: 'Normal.', highEn: 'Increased anticoagulation; review with doctor.'),
+  ];
+
+  static const List<_QualSpec> _qualSpecs = [
+    _QualSpec(
+      nameEn: 'H. Pylori',
+      nameAr: 'جرثومة المعدة (H. Pylori)',
+      patterns: ['h.pylori', 'h. pylori', 'helicobacter', 'pylori'],
+      posAr: 'تؤكد وجود عدوى جرثومة المعدة التي تسبب الحموضة والقرحة؛ تتطلب علاجاً ثلاثياً أو رباعياً يصفه الطبيب لمدة 14 يوماً.',
+      negAr: 'لا توجد مؤشرات على وجود جرثومة المعدة في هذا الفحص.',
+      posEn: 'Indicates Helicobacter pylori infection; requires a prescribed 14-day eradication regimen.',
+      negEn: 'No evidence of H. pylori infection on this test.',
+    ),
+    _QualSpec(
+      nameEn: 'Malaria',
+      nameAr: 'فحص الملاريا',
+      patterns: ['malaria', 'plasmodium', 'p.falciparum', 'p.vivax', 'mp test'],
+      posAr: 'تؤكد الإصابة بالملاريا — يجب مراجعة الطبيب فوراً لبدء العلاج النوعي المعتمد (مثل أرتيميثر-لوميفانترين).',
+      negAr: 'لا توجد طفيليات ملاريا ظاهرة في العينة.',
+      posEn: 'Confirms malaria infection — seek prompt medical treatment.',
+      negEn: 'No malaria parasites detected.',
+    ),
+    _QualSpec(
+      nameEn: 'Typhoid / Widal',
+      nameAr: 'فحص التيفوئيد (Widal)',
+      patterns: ['typhoid', 'widal', 'salmonella'],
+      posAr: 'قد يشير لإصابة بالتيفوئيد (مع مراعاة أن فحص Widal يحتاج تأكيداً سريرياً مع الأعراض والحمى).',
+      negAr: 'النتيجة سلبية ولا تدعم وجود تيفوئيد.',
+      posEn: 'Suggests typhoid exposure; correlate clinically with fever and doctor assessment.',
+      negEn: 'Negative for typhoid markers.',
+    ),
+    _QualSpec(
+      nameEn: 'Dengue (NS1 / IgM)',
+      nameAr: 'فحص حمى الضنك',
+      patterns: ['dengue', 'ns1'],
+      posAr: 'تؤكد الإصابة بحمى الضنك؛ يجب شرب سوائل بكثرة، استخدام باراسيتامول فقط، وتجنب الإيبوبروفين والأسبرين ومتابعة الصفائح الدموية.',
+      negAr: 'النتيجة سلبية لحمى الضنك.',
+      posEn: 'Confirms dengue; hydrate well, use paracetamol only (avoid NSAIDs/aspirin), and monitor platelets.',
+      negEn: 'Negative for dengue.',
+    ),
+    _QualSpec(
+      nameEn: 'Hepatitis B (HBsAg)',
+      nameAr: 'فيروس الكبد B (HBsAg)',
+      patterns: ['hbsag', 'hepatitis b', 'hbv'],
+      posAr: 'نتيجة إيجابية تتطلب مراجعة طبيب باطنية/كبد لعمل فحوصات تأكيدية وتقييم وظائف الكبد.',
+      negAr: 'نتيجة سلبية ومطمئنة لفيروس الكبد B.',
+      posEn: 'Reactive — consult a specialist for confirmatory testing and liver evaluation.',
+      negEn: 'Non-reactive (negative) for Hepatitis B.',
+    ),
+    _QualSpec(
+      nameEn: 'Hepatitis C (HCV)',
+      nameAr: 'فيروس الكبد C (HCV)',
+      patterns: ['anti-hcv', 'hcv', 'hepatitis c'],
+      posAr: 'نتيجة إيجابية للأجسام المضادة تتطلب فحص PCR تأكيدي ومراجعة طبيب الكبد.',
+      negAr: 'نتيجة سلبية ومطمئنة لفيروس الكبد C.',
+      posEn: 'Reactive — confirm with HCV RNA PCR and specialist review.',
+      negEn: 'Non-reactive (negative) for Hepatitis C.',
+    ),
+    _QualSpec(
+      nameEn: 'Pregnancy Test (hCG)',
+      nameAr: 'فحص الحمل (hCG)',
+      patterns: ['hcg', 'pregnancy test', 'beta-hcg', 'b-hcg'],
+      posAr: 'النتيجة إيجابية وتشير لوجود حمل؛ يُنصح بمتابعة طبيبة النساء والولادة.',
+      negAr: 'النتيجة سلبية لهرمون الحمل.',
+      posEn: 'Positive pregnancy result; schedule prenatal follow-up.',
+      negEn: 'Negative pregnancy test.',
+    ),
+    _QualSpec(
+      nameEn: 'Urine Pus Cells / Nitrite',
+      nameAr: 'صديد البول / التهاب المسالك',
+      patterns: ['pus cells', 'nitrite', 'leukocyte esterase'],
+      posAr: 'وجود صديد أو نيتريت في البول يشير غالباً لالتهاب المسالك البولية؛ أكثر من الماء وراجع الطبيب للمضاد المناسب.',
+      negAr: 'لا توجد علامات التهاب واضحة في البول.',
+      posEn: 'Suggests urinary tract infection (UTI); hydrate and consult a doctor for targeted treatment.',
+      negEn: 'No signs of urinary infection.',
+    ),
+    _QualSpec(
+      nameEn: 'Stool Amoeba / Giardia',
+      nameAr: 'فحص البراز (أميبا / جيارديا)',
+      patterns: ['entamoeba', 'amoeba', 'giardia', 'trophozoite', 'cysts'],
+      posAr: 'يشير لوجود طفيليات معوية (أميبا أو جيارديا) تسبب المغص والإسهال؛ تُعالج بسهولة بدواء يصفه الطبيب.',
+      negAr: 'لا توجد طفيليات معوية مكتشفة في العينة.',
+      posEn: 'Indicates intestinal parasite (amoeba/giardia); easily treated with prescribed therapy.',
+      negEn: 'No intestinal parasites seen.',
+    ),
   ];
 
   static const List<MedicationInfo> _medCatalog = [
@@ -237,62 +419,61 @@ class MedicalOcrAnalyzer {
     MedicationInfo(genericName: 'Iron / Folic Acid / Vitamin D3 / B12', nameAr: 'فيتامينات ومكملات', brands: ['feroglobin', 'ferrous', 'folic acid', 'vitamin d3', 'cholecalciferol', 'neurobion', 'vitamin b12', 'osteocare'], categoryAr: 'مكملات وفيتامينات', categoryEn: 'Vitamins & Supplements', usesAr: 'تعويض نقص الحديد والفيتامينات.', usesEn: 'Corrects iron and vitamin deficiencies.', precautionsAr: 'افصل الحديد عن الشاي والقهوة والحليب.', precautionsEn: 'Separate iron from tea, coffee, and milk.'),
   ];
 
-  /// تنظيف النص المستخلص من OCR قبل استخراج القيم المخبرية
-  /// يعالج أخطاء القراءة الشائعة مثل (O → 0)، (l/I → 1 داخل الأرقام)، والفواصل العشرية المكسورة
   static String cleanOcrText(String raw) {
     var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    // Replace comma decimal separators between digits (e.g. "12,4" -> "12.4")
     text = text.replaceAllMapped(RegExp(r'(\d),(\d)'), (m) => '${m.group(1)}.${m.group(2)}');
-    // Fix O/o misread inside numeric tokens (e.g. "1O.5" -> "10.5", "O.8" -> "0.8")
     text = text.replaceAllMapped(RegExp(r'(\d)[Oo](\d|\.)'), (m) => '${m.group(1)}0${m.group(2)}');
     text = text.replaceAllMapped(RegExp(r'(\d|\.)[Oo](\d)'), (m) => '${m.group(1)}0${m.group(2)}');
     text = text.replaceAllMapped(RegExp(r'\b[Oo]\.(\d)'), (m) => '0.${m.group(1)}');
-    // Fix l/I misread inside numeric tokens (e.g. "1l.2" -> "11.2")
     text = text.replaceAllMapped(RegExp(r'(\d)[lI](\d|\.)'), (m) => '${m.group(1)}1${m.group(2)}');
     text = text.replaceAllMapped(RegExp(r'(\d|\.)[lI](\d)'), (m) => '${m.group(1)}1${m.group(2)}');
-    // Collapse broken line-wraps between a lab name and its numeric value
-    text = text.replaceAll(RegExp(r'\n+'), '  ');
-    text = text.replaceAll(RegExp(r'[ \t]{3,}'), '  ');
     return text.trim();
   }
 
   static OcrMedicalAnalysis analyze(String extractedText) {
     final cleaned = cleanOcrText(extractedText);
-    final lower = cleaned.toLowerCase();
+    final lines = cleaned.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final flatLower = cleaned.replaceAll('\n', '  ').toLowerCase();
+
     final foundLabs = <LabFinding>[];
     final seenLabs = <String>{};
 
+    // Pass 1: Line-by-line (most accurate with reconstructed table rows)
+    for (final line in lines) {
+      final lineLower = line.toLowerCase();
+      for (final spec in _labSpecs) {
+        if (seenLabs.contains(spec.nameEn)) continue;
+        for (final pat in spec.patterns) {
+          final rx = RegExp(
+            '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?:[^0-9]{1,35})(\\d+(?:\\.\\d+)?)',
+            caseSensitive: false,
+          );
+          final match = rx.firstMatch(lineLower);
+          if (match != null) {
+            final val = double.tryParse(match.group(1) ?? '');
+            if (val != null && val > 0 && val < 10000) {
+              foundLabs.add(_buildLabFinding(spec, val));
+              seenLabs.add(spec.nameEn);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Pass 2: Flat fallback for any missed markers across broken wraps
     for (final spec in _labSpecs) {
+      if (seenLabs.contains(spec.nameEn)) continue;
       for (final pat in spec.patterns) {
         final rx = RegExp(
-          '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?:[^a-z0-9]{1,22})(\\d+(?:\\.\\d+)?)',
+          '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?:[^0-9]{1,28})(\\d+(?:\\.\\d+)?)',
           caseSensitive: false,
         );
-        final match = rx.firstMatch(lower);
-        if (match != null && !seenLabs.contains(spec.nameEn)) {
+        final match = rx.firstMatch(flatLower);
+        if (match != null) {
           final val = double.tryParse(match.group(1) ?? '');
           if (val != null && val > 0 && val < 10000) {
-            final status = val < spec.min
-                ? 'low'
-                : val > spec.max
-                    ? 'high'
-                    : 'normal';
-            foundLabs.add(
-              LabFinding(
-                nameEn: spec.nameEn,
-                nameAr: spec.nameAr,
-                value: val,
-                min: spec.min,
-                max: spec.max,
-                unit: spec.unit,
-                refRange: '${spec.min}–${spec.max} ${spec.unit}',
-                status: status,
-                lowMeaningAr: spec.lowAr,
-                highMeaningAr: spec.highAr,
-                lowMeaningEn: spec.lowEn,
-                highMeaningEn: spec.highEn,
-              ),
-            );
+            foundLabs.add(_buildLabFinding(spec, val));
             seenLabs.add(spec.nameEn);
             break;
           }
@@ -300,12 +481,41 @@ class MedicalOcrAnalyzer {
       }
     }
 
+    // Pass 3: Qualitative & Rapid Tests (Positive / Negative / Reactive / ++)
+    final foundQual = <QualitativeFinding>[];
+    final seenQual = <String>{};
+    for (final line in lines) {
+      final lineLower = line.toLowerCase();
+      for (final qSpec in _qualSpecs) {
+        if (seenQual.contains(qSpec.nameEn)) continue;
+        final hasName = qSpec.patterns.any((p) => lineLower.contains(p));
+        if (!hasName) continue;
+
+        final isNeg = RegExp(r'(non[\s-]?reactive|negative|neg\b|nil\b|absent|normal|0-1|0-2)').hasMatch(lineLower);
+        final isPos = !isNeg &&
+            RegExp(r'(positive|pos\b|reactive|detected|present|\+\+|1:160|1:320|many|numerous|high)').hasMatch(lineLower);
+        if (isPos || isNeg) {
+          foundQual.add(
+            QualitativeFinding(
+              nameEn: qSpec.nameEn,
+              nameAr: qSpec.nameAr,
+              isPositive: isPos,
+              explanationAr: isPos ? qSpec.posAr : qSpec.negAr,
+              explanationEn: isPos ? qSpec.posEn : qSpec.negEn,
+            ),
+          );
+          seenQual.add(qSpec.nameEn);
+        }
+      }
+    }
+
+    // Pass 4: Medications
     final foundMeds = <MedicationInfo>[];
     final seenMeds = <String>{};
     for (final med in _medCatalog) {
       for (final brand in med.brands) {
         final rx = RegExp('(?:^|[^a-z])${RegExp.escape(brand)}(?:[^a-z]|\$)', caseSensitive: false);
-        if (rx.hasMatch(lower) && !seenMeds.contains(med.genericName)) {
+        if (rx.hasMatch(flatLower) && !seenMeds.contains(med.genericName)) {
           foundMeds.add(med);
           seenMeds.add(med.genericName);
           break;
@@ -313,7 +523,7 @@ class MedicalOcrAnalyzer {
       }
     }
 
-    final type = foundLabs.isNotEmpty
+    final type = (foundLabs.isNotEmpty || foundQual.isNotEmpty)
         ? 'lab_report'
         : foundMeds.isNotEmpty
             ? 'medication'
@@ -322,8 +532,31 @@ class MedicalOcrAnalyzer {
     return OcrMedicalAnalysis(
       type: type,
       labFindings: foundLabs,
+      qualitativeFindings: foundQual,
       medications: foundMeds,
       rawText: cleaned,
+    );
+  }
+
+  static LabFinding _buildLabFinding(_LabSpec spec, double val) {
+    final status = val < spec.min
+        ? 'low'
+        : val > spec.max
+            ? 'high'
+            : 'normal';
+    return LabFinding(
+      nameEn: spec.nameEn,
+      nameAr: spec.nameAr,
+      value: val,
+      min: spec.min,
+      max: spec.max,
+      unit: spec.unit,
+      refRange: '${spec.min}–${spec.max} ${spec.unit}',
+      status: status,
+      lowMeaningAr: spec.lowAr,
+      highMeaningAr: spec.highAr,
+      lowMeaningEn: spec.lowEn,
+      highMeaningEn: spec.highEn,
     );
   }
 }

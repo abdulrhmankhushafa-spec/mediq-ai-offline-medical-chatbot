@@ -21,14 +21,57 @@ class OcrExtractionResult {
 }
 
 /// خدمة استخلاص النصوص من الصور والتقارير الطبية المطبوعة (OCR)
-/// - Android: Google ML Kit Text Recognition (يعمل محلياً دون إنترنت)
-/// - Desktop: Tesseract OCR CLI المحلي (إن كان مثبتاً)
-/// - يحفظ النص المستخلص تلقائياً في جدول Attachments بقاعدة البيانات المحلية.
+/// - تعيد بناء صفوف الجداول المخبرية اعتماداً على إحداثيات (BoundingBox) لربط اسم كل فحص بقيمته بدقة!
+/// - Android: Google ML Kit Text Recognition (محلي بدون إنترنت)
+/// - Desktop: Tesseract OCR CLI المحلي
 class OcrService {
   OcrService._();
   static final OcrService instance = OcrService._();
 
   final ImagePicker _picker = ImagePicker();
+
+  /// إعادة ترتيب سطور التقرير المخبري أفقياً (صف بصف) حسب إحداثي Y ثم من اليسار لليمين حسب X
+  /// يحل مشكلة قراءة الأعمدة المنفصلة في تقارير المختبرات المطبوعة
+  String _reconstructTableRows(RecognizedText recognized) {
+    final allLines = <TextLine>[];
+    for (final block in recognized.blocks) {
+      allLines.addAll(block.lines);
+    }
+    if (allLines.isEmpty) return recognized.text.trim();
+
+    // Sort top-to-bottom by vertical center
+    allLines.sort((a, b) => a.boundingBox.center.dy.compareTo(b.boundingBox.center.dy));
+
+    final rows = <List<TextLine>>[];
+    for (final line in allLines) {
+      final cy = line.boundingBox.center.dy;
+      final h = line.boundingBox.height.clamp(12.0, 60.0);
+      final tolerance = h * 0.65;
+
+      bool placed = false;
+      for (final row in rows) {
+        final rowCy = row.first.boundingBox.center.dy;
+        if ((cy - rowCy).abs() <= tolerance) {
+          row.add(line);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        rows.add([line]);
+      }
+    }
+
+    final sb = StringBuffer();
+    for (final row in rows) {
+      row.sort((a, b) => a.boundingBox.left.compareTo(b.boundingBox.left));
+      final rowText = row.map((l) => l.text.trim()).where((t) => t.isNotEmpty).join('   ');
+      if (rowText.isNotEmpty) {
+        sb.writeln(rowText);
+      }
+    }
+    return sb.toString().trim();
+  }
 
   Future<OcrExtractionResult> extractFromImage({
     required bool fromCamera,
@@ -39,7 +82,7 @@ class OcrService {
       if (Platform.isAndroid || Platform.isIOS) {
         final XFile? file = await _picker.pickImage(
           source: fromCamera ? ImageSource.camera : ImageSource.gallery,
-          imageQuality: 90,
+          imageQuality: 92,
         );
         if (file == null) {
           return const OcrExtractionResult(
@@ -56,7 +99,7 @@ class OcrService {
         final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
         try {
           final recognized = await recognizer.processImage(inputImage);
-          final extracted = recognized.text.trim();
+          final extracted = _reconstructTableRows(recognized);
           if (extracted.isEmpty) {
             return OcrExtractionResult(
               success: false,
@@ -84,7 +127,6 @@ class OcrService {
           await recognizer.close();
         }
       } else {
-        // Desktop: FilePicker + local Tesseract CLI
         final picked = await FilePicker.platform.pickFiles(type: FileType.image);
         if (picked == null || picked.files.single.path == null) {
           return const OcrExtractionResult(

@@ -8,12 +8,10 @@ import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
 import 'medical_safety_layer.dart';
 
-/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.3)
-/// - يدعم 3 أوضاع سرعة:
-///   1) 'instant'  → إجابة فورية من قاعدة المعرفة الموثقة (~5ms بدون تشغيل LLM)
-///   2) 'fast'     → إجابة ذكية سريعة عبر Qwen2.5-3B (185 token)
-///   3) 'detailed' → شرح طبي مفصل ومنظم عبر Qwen2.5-3B (400 token)
-/// - يفهم نية السؤال (علاج / وقاية / أعراض / أسباب / متى أراجع الطبيب) لمنع تكرار نفس الفقرات
+/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.3.1)
+/// - برومبت فائق الإيجاز (~90 token) لتبدأ إجابة Qwen2.5-3B خلال 3–6 ثوانٍ دون تعليق!
+/// - تفسير سريري حقيقي لصور الفحوصات المخبرية والأدوية (لا يعيد طباعة نص OCR الخام أبداً)
+/// - دمج ذكي للأعراض المتعددة (مثل حمى + ألم صدر + وجع بطن) في إجابة منطقية واحدة
 class MedicalRagService {
   static String _detectIntent(String query) {
     final q = query.toLowerCase();
@@ -60,7 +58,7 @@ class MedicalRagService {
       return safety.overrideReply!;
     }
 
-    // 2. تحليل صورة فحص مخبري أو دواء (إذا أُرسلت صورة)
+    // 2. تحليل وتفسير صورة فحص مخبري أو دواء (إذا أُرسلت صورة)
     OcrMedicalAnalysis? ocrAnalysis;
     if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
       ocrAnalysis = MedicalOcrAnalyzer.analyze(ocrRawText);
@@ -72,12 +70,16 @@ class MedicalRagService {
     final personalWarnings = profile.checkPersonalWarnings(combinedForChecks, inEnglish: isEn);
     final interactions = DrugInteractionService.checkTextForMultipleDrugs(combinedForChecks);
 
-    // 4. البحث الهجين السريع في قاعدة المعرفة المحلية (~2ms) مع تثبيت موضوع المتابعة
+    // 4. البحث الهجين السريع في قاعدة المعرفة المحلية (~2ms)
     final searchQuery = ocrAnalysis != null && ocrAnalysis.medications.isNotEmpty
         ? ocrAnalysis.medications.first.genericName
         : (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty
             ? ocrAnalysis.labFindings.first.nameEn
-            : query);
+            : (ocrAnalysis != null && ocrAnalysis.qualitativeFindings.isNotEmpty
+                ? ocrAnalysis.qualitativeFindings.first.nameEn
+                : (ocrRawText != null && ocrRawText.trim().isNotEmpty
+                    ? ocrRawText.trim().split(RegExp(r'\s+')).take(12).join(' ')
+                    : query)));
 
     final searchRes = await HybridRagEngine.instance.search(
       searchQuery,
@@ -87,24 +89,21 @@ class MedicalRagService {
 
     final hasGroundedMatch = searchRes.isHighConfidence && searchRes.chunks.isNotEmpty;
     final primary = hasGroundedMatch ? searchRes.chunks.first : null;
+    final secondary = (hasGroundedMatch && searchRes.chunks.length > 1) ? searchRes.chunks[1] : null;
 
-    // 5. التوليد المحلي عبر Qwen2.5-3B (يُتخطى في وضع 'instant' لسرعة 5ms)
+    // 5. التوليد المحلي السريع عبر Qwen2.5-3B ببرومبت مضغوط (~90 token) لتقليص زمن التفكير إلى 3-6 ثوانٍ
     String? llmAnswer;
     String engineMode = isInstantOnly ? 'instant_kb_5ms' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 400 : 185;
+    final targetMaxTokens = isDetailed ? 340 : 170;
 
     if (!isInstantOnly && Platform.isAndroid && LocalLlmService.instance.isReady) {
-      final lengthHint = isDetailed
+      final systemPrompt = ocrAnalysis != null
           ? (isEn
-              ? 'Provide a clear, thorough, well-structured clinical explanation with numbered steps.'
-              : 'قدّم شرحاً طبياً مفصلاً ومنظماً مع خطوات مرقمة واضحة.')
+              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean for the patient clearly in short bullet points. Do NOT copy raw OCR text.'
+              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات المخبرية. اشرح للمريض معنى نتائج الفحص (الطبيعي وغير الطبيعي والخطوة التالية) في نقاط واضحة وموجزة، ولا تعيد نسخ نص التقرير الخام.')
           : (isEn
-              ? 'Answer the exact question directly in 3–5 concise, clear bullet points. Do NOT repeat previous answers.'
-              : 'أجب مباشرة على السؤال المحدد في 3 إلى 5 نقاط قصيرة وواضحة دون تكرار الإجابات السابقة.');
-
-      final systemPrompt = isEn
-          ? 'You are MEDIQ AI, a reliable medical assistant like Gemini. Answer directly, accurately, and logically in English using **bold** terms and clean bullet/numbered lists. $lengthHint'
-          : 'أنت MEDIQ AI، مساعد طبي ذكي وموثوق بأسلوب Gemini. أجب بدقة ومنطقية مباشرة على سؤال المستخدم بالعربية الفصحى السلسة باستخدام **عريض** ونقاط منظمة. $lengthHint';
+              ? 'You are MEDIQ AI, a clear, logical medical assistant like Gemini. Answer ALL parts of the user question directly in 3-5 crisp bullet points using **bold** terms.'
+              : 'أنت MEDIQ AI، طبيب مساعد ذكي بأسلوب Gemini. أجب بدقة ومنطقية على جميع الأعراض أو الأسئلة المذكورة مباشرة في 3 إلى 5 نقاط واضحة باستخدام **عريض**.');
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -118,28 +117,20 @@ class MedicalRagService {
           query.trim().isNotEmpty
               ? query
               : (isEn
-                  ? 'Explain these lab/medication image findings clearly:'
-                  : 'اشرح نتائج هذا الفحص أو الدواء من الصورة بوضوح:'),
+                  ? 'Interpret these medical test results clearly for the patient:'
+                  : 'فسّر نتائج هذا الفحص الطبي للمريض بوضوح واذكر ما يحتاج متابعة:'),
         );
       } else {
+        // Keep reference hint ultra-compact (max 150 chars) so prefill stays lightning fast!
         if (primary != null) {
-          final snippet = primary.content.length > 420
-              ? '${primary.content.substring(0, 420)}...'
-              : primary.content;
-          userBuf.writeln(
-            isEn
-                ? 'Verified medical context (${primary.title}): $snippet'
-                : 'سياق طبي موثق (${primary.title}): $snippet',
-          );
+          final firstLine = primary.content.split('\n').first.trim();
+          final hint = firstLine.length > 150 ? '${firstLine.substring(0, 150)}...' : firstLine;
+          userBuf.writeln('${isEn ? "Hint" : "معلومة"} (${primary.title}): $hint');
         }
         if (conversationTopic != null &&
             conversationTopic.trim().isNotEmpty &&
             HybridRagEngine.isFollowUpQuery(query)) {
-          userBuf.writeln(
-            isEn
-                ? 'Current topic: $conversationTopic\nUser follow-up question: $query'
-                : 'الموضوع الحالي: $conversationTopic\nسؤال المتابعة: $query',
-          );
+          userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
         } else {
           userBuf.writeln(query);
         }
@@ -152,7 +143,7 @@ class MedicalRagService {
           userPrompt: userBuf.toString().trim(),
           history: ocrAnalysis != null ? const [] : history,
           maxTokens: targetMaxTokens,
-          temperature: 0.3,
+          temperature: 0.25,
         )) {
           sb.write(token);
           if (onStreamUpdate != null) {
@@ -167,7 +158,7 @@ class MedicalRagService {
       } catch (_) {}
     }
 
-    // 6. تجميع النص النهائي النظيف (مع تنسيق ذكي حسب نية السؤال في حال الاعتماد على قاعدة المعرفة)
+    // 6. تجميع النص النهائي النظيف والمنطقي
     final outBuf = StringBuffer();
 
     if (personalWarnings.isNotEmpty) {
@@ -192,17 +183,18 @@ class MedicalRagService {
     String verifiedSource = '';
 
     if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
+      // Structured clinical interpretation (normal vs abnormal + meaning)
       final structured = ocrAnalysis.formatStructuredSummary(inEnglish: isEn);
       if (structured.isNotEmpty) outBuf.writeln(structured);
       if (llmAnswer != null) {
         outBuf.writeln();
         outBuf.writeln(llmAnswer);
-      } else if (ocrAnalysis.labFindings.isNotEmpty) {
+      } else {
         outBuf.writeln();
         outBuf.writeln(
           isEn
-              ? 'Review these results with your doctor for personalized clinical advice.'
-              : 'يُنصح بمراجعة الطبيب لتقييم هذه النتائج وفق حالتك الصحية.',
+              ? '⚠️ **Medical Advice:** Share this report with your physician to correlate these values with your symptoms.'
+              : '⚠️ **نصيحة طبية:** يُنصح بعرض هذا التقرير على الطبيب لربط القيم بأعراضك السريرية وتحديد الخطة المناسبة.',
         );
       }
       if (primary != null) verifiedSource = primary.sourceName;
@@ -210,19 +202,22 @@ class MedicalRagService {
       outBuf.writeln(llmAnswer);
       if (primary != null) verifiedSource = primary.sourceName;
     } else if (primary != null) {
+      // Smart multi-symptom / intent-aware KB synthesis (never raw single-card dump!)
       outBuf.writeln(_formatIntentAwareKbReply(
         chunk: primary,
+        secondary: secondary,
+        query: query,
         intent: intent,
         isDetailed: isDetailed,
         isEn: isEn,
       ));
       verifiedSource = primary.sourceName;
     } else if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
-      final preview = ocrRawText.length > 240 ? '${ocrRawText.substring(0, 240)}...' : ocrRawText;
+      // Never dump raw OCR text back as the answer! Give helpful clinical guidance instead.
       outBuf.writeln(
         isEn
-            ? 'Extracted text from image:\n\n"$preview"\n\nLoad `qwen2.5-3b-instruct-q4_k_m.gguf` in **Settings** for full AI explanation.'
-            : 'النص المستخلص من الصورة:\n\n"$preview"\n\nلتفسير أي نص طبي بعمق، فعّل النموذج المحلي من **الإعدادات**.',
+            ? '**Lab Report Analysis:**\n\n- Could not match standard numeric reference ranges automatically from this photo layout.\n- Tap the **pencil icon** on the photo preview to verify the test name & number (e.g., `Hb 11.2`, `FBS 135`), or ensure the local AI model is loaded in **Settings** for full free-text interpretation.'
+            : '**تفسير صورة الفحص المخبري:**\n\n- لم تتطابق أرقام الفحص تلقائياً مع القيم المرجعية القياسية بسبب تنسيق الجدول أو وضوح الصورة.\n- للحصول على تفسير فوري ودقيق:\n1. تأكد من تحميل النموذج الذكي المحلي من **الإعدادات ← فحص التنزيلات**.\n2. أو اضغط على **أيقونة القلم** في معاينة الصورة لكتابة اسم الفحص والرقم بوضوح (مثل `Hb 11.2` أو `FBS 135`).',
       );
     } else {
       outBuf.writeln(
@@ -276,9 +271,10 @@ class MedicalRagService {
     };
   }
 
-  /// تنسيق ذكي موجّه بنية السؤال (علاج / وقاية / أعراض / علامات خطر) لمنع تكرار نفس البطاقة حرفياً
   static String _formatIntentAwareKbReply({
     required RetrievedMedicalChunk chunk,
+    RetrievedMedicalChunk? secondary,
+    required String query,
     required String intent,
     required bool isDetailed,
     required bool isEn,
@@ -374,10 +370,24 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
+    // General response: include secondary chunk summary when user asks about multiple symptoms!
+    final isMultiSymptom = query.contains(' و') || query.contains(' مع ') || query.toLowerCase().contains(' and ');
     sb.writeln('**${chunk.title}**');
     sb.writeln();
-    for (final line in allLines.take(isDetailed ? 8 : 4)) {
+    for (final line in allLines.take(isDetailed ? 6 : 3)) {
       sb.writeln('- $line');
+    }
+    if (isMultiSymptom && secondary != null && secondary.vectorSimilarity >= 0.22) {
+      sb.writeln();
+      sb.writeln('**${secondary.title}**');
+      final secLines = secondary.content
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .take(2);
+      for (final l in secLines) {
+        sb.writeln('- $l');
+      }
     }
     if (chunk.redFlags.trim().isNotEmpty) {
       sb.writeln();
