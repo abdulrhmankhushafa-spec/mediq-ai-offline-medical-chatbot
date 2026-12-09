@@ -26,19 +26,6 @@ class LocalLlmService extends ChangeNotifier {
   static final LocalLlmService instance = LocalLlmService._();
 
   static const String targetModelFilename = 'qwen2.5-3b-instruct-q4_k_m.gguf';
-  static const List<String> supportedModelFilenames = [
-    'qwen2.5-1.5b-instruct-q4_k_m.gguf',
-    'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
-    'qwen2.5-3b-instruct-q4_k_m.gguf',
-    'Qwen2.5-3B-Instruct-Q4_K_M.gguf',
-  ];
-
-  int _optimalThreads() {
-    final cores = Platform.numberOfProcessors;
-    if (cores >= 8) return 6;
-    if (cores >= 6) return 4;
-    return cores > 2 ? cores - 1 : 2;
-  }
 
   LlamaController _controller = LlamaController();
 
@@ -62,39 +49,31 @@ class LocalLlmService extends ChangeNotifier {
     }
 
     if (Platform.isAndroid) {
-      for (final fname in supportedModelFilenames) {
-        paths.addAll([
-          '/storage/emulated/0/Download/$fname',
-          '/sdcard/Download/$fname',
-          '/storage/emulated/0/Downloads/$fname',
-          '/sdcard/Downloads/$fname',
-        ]);
-      }
+      paths.addAll([
+        '/storage/emulated/0/Download/$targetModelFilename',
+        '/sdcard/Download/$targetModelFilename',
+        '/storage/emulated/0/Downloads/$targetModelFilename',
+        '/sdcard/Downloads/$targetModelFilename',
+      ]);
       try {
         final extDir = await getExternalStorageDirectory();
-        final docsDir = await getApplicationDocumentsDirectory();
-        for (final fname in supportedModelFilenames) {
-          if (extDir != null) {
-            paths.add(p.join(extDir.path, fname));
-          }
-          paths.add(p.join(docsDir.path, fname));
+        if (extDir != null) {
+          paths.add(p.join(extDir.path, targetModelFilename));
         }
+        final docsDir = await getApplicationDocumentsDirectory();
+        paths.add(p.join(docsDir.path, targetModelFilename));
       } catch (_) {}
     } else if (Platform.isWindows) {
       final userProfile = Platform.environment['USERPROFILE'] ?? '';
-      final docsDir = await getApplicationDocumentsDirectory();
-      for (final fname in supportedModelFilenames) {
-        if (userProfile.isNotEmpty) {
-          paths.add(p.join(userProfile, 'Downloads', fname));
-        }
-        paths.add(p.join(docsDir.path, fname));
+      if (userProfile.isNotEmpty) {
+        paths.add(p.join(userProfile, 'Downloads', targetModelFilename));
       }
+      final docsDir = await getApplicationDocumentsDirectory();
+      paths.add(p.join(docsDir.path, targetModelFilename));
     } else if (Platform.isLinux || Platform.isMacOS) {
       final home = Platform.environment['HOME'] ?? '';
       if (home.isNotEmpty) {
-        for (final fname in supportedModelFilenames) {
-          paths.add(p.join(home, 'Downloads', fname));
-        }
+        paths.add(p.join(home, 'Downloads', targetModelFilename));
       }
     }
 
@@ -222,12 +201,11 @@ class LocalLlmService extends ChangeNotifier {
         _hasLoadedOnce = false;
       }
 
-      // Dynamic performance threads (4-6) + 768 ctx for fast/low-RAM inference on Android ARM64
-      final perfThreads = _optimalThreads();
+      // 4 performance threads + 768 ctx is the optimal fast/low-RAM setting on Android ARM64
       try {
         await _controller.loadModel(
           modelPath: modelPath,
-          threads: perfThreads,
+          threads: 4,
           contextSize: 768,
         );
       } catch (_) {
@@ -236,7 +214,7 @@ class LocalLlmService extends ChangeNotifier {
         _controller = LlamaController();
         await _controller.loadModel(
           modelPath: modelPath,
-          threads: perfThreads,
+          threads: 4,
           contextSize: 512,
         );
       }
@@ -300,7 +278,7 @@ class LocalLlmService extends ChangeNotifier {
     required String userPrompt,
     List<Map<String, String>> history = const [],
     int maxTokens = 200,
-    double temperature = 0.18,
+    double temperature = 0.25,
   }) async* {
     if (!Platform.isAndroid || state != LlmLoadState.ready) {
       return;
@@ -344,7 +322,7 @@ class LocalLlmService extends ChangeNotifier {
       final rawStream = _controller.generate(
         prompt: rawPrompt,
         temperature: temperature,
-        topP: 0.75,
+        topP: 0.85,
         repeatPenalty: 1.06,
         maxTokens: maxTokens,
       );
@@ -400,7 +378,7 @@ class LocalLlmService extends ChangeNotifier {
           messages: messages,
           template: 'chatml',
           temperature: temperature,
-          topP: 0.75,
+          topP: 0.85,
           repeatPenalty: 1.06,
           maxTokens: maxTokens,
         );
