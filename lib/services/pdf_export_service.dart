@@ -13,6 +13,8 @@ class PdfExportService {
   static String _sanitizeForPdf(String text) {
     return text
         .replaceAll('**', '')
+        .replaceAll('*', '')
+        .replaceAll('#', '')
         .replaceAll('⚠️', '[!]')
         .replaceAll('🚨', '[!!]')
         .replaceAll('✓', '[OK]')
@@ -76,11 +78,17 @@ class PdfExportService {
   }) async {
     final regularData = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
     final boldData = await rootBundle.load('assets/fonts/NotoSansArabic-Bold.ttf');
+    final fallbackData = await rootBundle.load('assets/fonts/DejaVuSans.ttf');
     final fontReg = pw.Font.ttf(regularData);
     final fontBold = pw.Font.ttf(boldData);
+    final fontFallback = pw.Font.ttf(fallbackData);
 
     final doc = pw.Document(
-      theme: pw.ThemeData.withFont(base: fontReg, bold: fontBold),
+      theme: pw.ThemeData.withFont(
+        base: fontReg,
+        bold: fontBold,
+        fontFallback: [fontFallback],
+      ),
     );
 
     final now = DateTime.now();
@@ -107,7 +115,7 @@ class PdfExportService {
           'nameAr': h.nameAr,
           'value': h.value,
           'unit': h.unit,
-          'range': h.date,
+          'refRange': h.date,
           'status': h.status,
         });
       }
@@ -134,7 +142,8 @@ class PdfExportService {
                     pw.Text(
                       'MEDIQ AI',
                       style: pw.TextStyle(
-                        font: fontBold,
+                        font: fontFallback,
+                        fontWeight: pw.FontWeight.bold,
                         fontSize: 18,
                         color: PdfColors.white,
                       ),
@@ -189,7 +198,7 @@ class PdfExportService {
               data: allLabs.map((c) {
                 final name = isArabic ? '${c['nameAr']} (${c['nameEn']})' : '${c['nameEn']}';
                 final val = '${c['value']} ${c['unit']}';
-                final ref = '${c['refRange']}';
+                final ref = (c['refRange'] ?? c['range'] ?? '-').toString();
                 final st = c['status'] == 'high'
                     ? (isArabic ? 'مرتفع' : 'High')
                     : c['status'] == 'low'

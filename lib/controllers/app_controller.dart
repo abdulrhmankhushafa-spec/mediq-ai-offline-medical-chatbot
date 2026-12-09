@@ -266,6 +266,8 @@ class AppController extends ChangeNotifier {
     String? conversationTopic,
     String? ocrRawText,
     String? imagePath,
+    bool bypassCache = false,
+    List<Map<String, dynamic>> recentLabCards = const [],
     void Function(String partialText)? onStreamUpdate,
   }) async {
     final reply = await MedicalRagService.generateReplyAsync(
@@ -276,6 +278,8 @@ class AppController extends ChangeNotifier {
       ocrRawText: ocrRawText,
       imagePath: imagePath,
       responseMode: responseMode,
+      bypassCache: bypassCache,
+      recentLabCards: recentLabCards,
       onStreamUpdate: onStreamUpdate,
     );
 

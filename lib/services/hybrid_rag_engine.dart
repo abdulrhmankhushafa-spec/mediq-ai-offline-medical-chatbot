@@ -333,33 +333,79 @@ class HybridRagEngine {
         .replaceAll('ى', 'ي');
   }
 
+  /// كشف المتابعة الشامل بالقواعد اللغوية (الضمائر العائدة + أسماء الإشارة + مؤشرات المتابعة)
   static bool isFollowUpQuery(String q) {
     final trimmed = stripDiacritics(q)
         .trim()
         .toLowerCase()
-        .replaceAll('؟', '')
-        .replaceAll('?', '');
+        .replaceAll(RegExp(r'[؟?!.,،]'), '');
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.length <= 7) {
-      const followUpMarkers = [
-        'علاجه', 'علاجها', 'اعراضه', 'اعراضها', 'اسبابه', 'اسبابها',
-        'الوقايه منه', 'الوقايه منها', 'كيف اقي نفسي منه', 'كيف اقي نفسي منها',
-        'اقي نفسي منه', 'اقي نفسي منها', 'وقايته', 'وقايتها',
-        'هل هو خطير', 'هل هي خطيره', 'ماهو علاجه', 'ما هو علاجه',
-        'كيف يعالج', 'كيف اعالجه', 'كيف اتعامل معه', 'كيف اتعامل معها',
-        'جرعته', 'جرعتها', 'مضاعفاته', 'مضاعفاتها', 'فحوصاته', 'فحوصاتها',
-        'تشخيصه', 'تشخيصها', 'كيف يشخص', 'الاثار الجانبيه', 'اعراض جانبيه',
-        'تداخلات', 'تفاعلات', 'يتعارض', 'افضل وقت لتناوله', 'وقت لتناوله',
-        'كيف يوخذ', 'قبل ام بعد الاكل', 'الاكل المسموح', 'الاكل الممنوع',
-        'كم يستمر', 'كم يدوم', 'متي يشفي', 'متي اراجع الطبيب', 'متي ازور الطبيب',
-        'كيف احسن هذه النتائج', 'ما الفحوصات المكمله', 'الفحوصات المكمله',
-        'treatment', 'its treatment', 'symptoms', 'causes', 'prevention', 'prevent it',
-        'how to prevent', 'side effects', 'how to treat', 'is it dangerous', 'cure',
-        'when to visit a doctor', 'when should i see a doctor', 'drug interactions',
-        'any drug interactions', 'best time to take', 'improve these levels',
-        'follow-up tests', 'how is it diagnosed', 'how long does it last', 'allowed foods',
-      ];
-      if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
+    if (words.isEmpty || words.length > 9) return false;
+
+    const followUpMarkers = [
+      'علاجه', 'علاجها', 'اعراضه', 'اعراضها', 'اسبابه', 'اسبابها',
+      'الوقايه منه', 'الوقايه منها', 'كيف اقي نفسي منه', 'كيف اقي نفسي منها',
+      'اقي نفسي منه', 'اقي نفسي منها', 'وقايته', 'وقايتها',
+      'هل هو خطير', 'هل هي خطيره', 'ماهو علاجه', 'ما هو علاجه',
+      'كيف يعالج', 'كيف اعالجه', 'كيف اتعامل معه', 'كيف اتعامل معها',
+      'جرعته', 'جرعتها', 'مضاعفاته', 'مضاعفاتها', 'فحوصاته', 'فحوصاتها',
+      'تشخيصه', 'تشخيصها', 'كيف يشخص', 'الاثار الجانبيه', 'اثار جانبيه', 'اعراض جانبيه',
+      'تداخلات', 'تفاعلات', 'يتعارض', 'افضل وقت لتناوله', 'وقت لتناوله',
+      'طريقه استخدام', 'كيف يستخدم', 'كيف استعمل', 'كيف يوخذ', 'قبل ام بعد الاكل',
+      'الاكل المسموح', 'الاكل الممنوع', 'كم يستمر', 'كم يدوم', 'متي يشفي',
+      'متي اراجع الطبيب', 'متي ازور الطبيب', 'كيف احسن هذه النتائج',
+      'ما الفحوصات المكمله', 'الفحوصات المكمله', 'هل يناسب الحامل', 'هل ينفع للحامل',
+      'هل ينفع للاطفال', 'ما بديله', 'ما البديل',
+      'treatment', 'its treatment', 'symptoms', 'causes', 'prevention', 'prevent it',
+      'how to prevent', 'side effects', 'how to treat', 'how to use', 'is it dangerous', 'cure',
+      'when to visit a doctor', 'when should i see a doctor', 'drug interactions',
+      'any drug interactions', 'best time to take', 'improve these levels',
+      'follow-up tests', 'how is it diagnosed', 'how long does it last', 'allowed foods',
+      'safe in pregnancy', 'alternatives',
+    ];
+    if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
+
+    // Linguistic Rule 1: Standalone Arabic/English anaphoric pronouns & demonstratives
+    const standaloneAnaphora = {
+      'منه', 'منها', 'له', 'لها', 'معه', 'معها', 'عنه', 'عنها',
+      'فيه', 'فيها', 'عليه', 'عليها', 'اليه', 'اليها', 'به', 'بها',
+      'هو', 'هي', 'هذا', 'هذه', 'ذلك', 'تلك',
+      'it', 'its', 'this', 'that', 'them', 'these',
+    };
+    if (words.any((w) => standaloneAnaphora.contains(w))) return true;
+
+    // Linguistic Rule 2: Arabic noun/verb with attached 3rd-person pronoun suffix (ـه / ـها)
+    // e.g. استخدامه، استعماله، تناوله، بديله، فوائده، أضراره، مكوناته، تأثيره، سعره
+    const nonPronounEndingHe = {
+      'معده', 'كحه', 'سخونه', 'دوخه', 'حكه', 'كتمه', 'قرحه', 'جلطه',
+      'حرقه', 'حموضه', 'حساسيه', 'صحه', 'وصفه', 'رعشه', 'غده', 'كليه',
+      'رئه', 'بشره', 'ذاكره', 'فتره', 'مره', 'نظره', 'خبره', 'جرعه',
+      'طريقه', 'حاله', 'نتيجه', 'فائده', 'مشكله', 'نوبه', 'سكته',
+    };
+    for (final w in words) {
+      if (w.length >= 4 && !nonPronounEndingHe.contains(w)) {
+        if (w.endsWith('ها') ||
+            (w.endsWith('ه') &&
+                (w.startsWith('استخدام') ||
+                    w.startsWith('استعمال') ||
+                    w.startsWith('تناول') ||
+                    w.startsWith('بديل') ||
+                    w.startsWith('اضرار') ||
+                    w.startsWith('فوائد') ||
+                    w.startsWith('تاثير') ||
+                    w.startsWith('مكونات') ||
+                    w.startsWith('فعاليت') ||
+                    w.startsWith('مفعول') ||
+                    w.startsWith('علاج') ||
+                    w.startsWith('دوائ') ||
+                    w.startsWith('سعر') ||
+                    w.startsWith('خطورت') ||
+                    w.startsWith('مخاطر') ||
+                    w.startsWith('تخزين') ||
+                    w.startsWith('حفظ')))) {
+          return true;
+        }
+      }
     }
     return false;
   }
@@ -414,7 +460,24 @@ class HybridRagEngine {
 
     final clauses = extractSymptomClauses(query);
     if (clauses.length <= 1) {
-      return search(query, topK: 3, conversationTopic: conversationTopic);
+      final res = await search(query, topK: 3, conversationTopic: conversationTopic);
+      // Strict Single-Entity Precision: if user asked about 1 specific topic/drug/disease
+      // and top result is a strong direct match, return ONLY that 1 record (no unrelated 2nd record!)
+      if (res.chunks.isNotEmpty) {
+        final top = res.chunks.first;
+        final second = res.chunks.length > 1 ? res.chunks[1] : null;
+        final strongSingleHit = top.rrfScore >= 0.028 ||
+            top.vectorSimilarity >= 0.38 ||
+            (second != null && (top.rrfScore - second.rrfScore) >= 0.008);
+        if (strongSingleHit) {
+          return HybridSearchResult(
+            chunks: [top],
+            retrievalLatencyMs: res.retrievalLatencyMs,
+            isHighConfidence: res.isHighConfidence,
+          );
+        }
+      }
+      return res;
     }
 
     final seenIds = <String>{};

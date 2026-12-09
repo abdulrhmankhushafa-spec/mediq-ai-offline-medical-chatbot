@@ -131,7 +131,22 @@ class _ChatScreenState extends State<ChatScreen> {
     return sb.toString().trim();
   }
 
-  Future<void> _send([String? preset]) async {
+  List<Map<String, dynamic>> _collectRecentLabCards() {
+    for (int i = _exchanges.length - 1; i >= 0; i--) {
+      final cards = (_exchanges[i]['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      if (cards.isNotEmpty) return cards;
+    }
+    return const [];
+  }
+
+  String _cleanDisplayTopic(String raw) {
+    var t = raw.trim();
+    t = t.replaceAll(RegExp(r'\s*-\s*(معلومات وتحذيرات السلامة|معلومات دوائية عامة)'), '');
+    if (t.length > 28) t = '${t.substring(0, 28)}…';
+    return t;
+  }
+
+  Future<void> _send([String? preset, bool bypassCache = false]) async {
     final typed = (preset ?? _ctrl.text).trim();
     final hasStagedImage = preset == null && _stagedImagePath != null;
 
@@ -172,6 +187,8 @@ class _ChatScreenState extends State<ChatScreen> {
       conversationTopic: currentTopic,
       ocrRawText: ocrText,
       imagePath: imgPath,
+      bypassCache: bypassCache,
+      recentLabCards: _collectRecentLabCards(),
       onStreamUpdate: (partial) {
         final now = DateTime.now();
         if (mounted && now.difference(_lastStreamUiUpdate).inMilliseconds >= 60) {
@@ -1005,7 +1022,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     label: AppStrings.copy,
                     isDark: isDark,
                     onTap: () {
-                      Clipboard.setData(ClipboardData(text: fullText));
+                      Clipboard.setData(ClipboardData(text: fullText.replaceAll('**', '').replaceAll('*', '')));
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(AppStrings.copied),
@@ -1024,7 +1041,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     icon: Icons.refresh_rounded,
                     label: AppStrings.regenerate,
                     isDark: isDark,
-                    onTap: () => _send(data['question'].toString()),
+                    onTap: () => _send(data['question'].toString(), true),
                   ),
                 ],
               ),
@@ -1207,6 +1224,51 @@ class _ChatScreenState extends State<ChatScreen> {
                       _stagedImagePath = null;
                       _stagedOcrText = null;
                     }),
+                  ),
+                ],
+              ),
+            ),
+
+          if (_activeTopic != null && _activeTopic!.trim().isNotEmpty && _exchanges.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF0284C7).withOpacity(0.18)
+                          : const Color(0xFFE0F2FE),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFF0284C7).withOpacity(0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.link_rounded, size: 13, color: Color(0xFF0284C7)),
+                        const SizedBox(width: 5),
+                        Text(
+                          '${AppStrings.t("الموضوع النشط", "Active topic")}: ${_cleanDisplayTopic(_activeTopic!)}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => setState(() => _activeTopic = null),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 14,
+                            color: isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -1546,22 +1608,34 @@ class _RichMedicalText extends StatelessWidget {
 
   Widget _parseInlineSpans(String input, Color baseColor, {bool isHeading = false}) {
     final spans = <TextSpan>[];
-    final rx = RegExp(r'\*\*(.+?)\*\*');
+    final rx = RegExp(r'\*\*(.+?)\*\*|\*(.+?)\*');
     int lastEnd = 0;
 
     for (final m in rx.allMatches(input)) {
       if (m.start > lastEnd) {
         spans.add(TextSpan(text: input.substring(lastEnd, m.start)));
       }
-      spans.add(
-        TextSpan(
-          text: m.group(1),
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            color: isDark ? Colors.white : const Color(0xFF0F172A),
+      if (m.group(1) != null) {
+        spans.add(
+          TextSpan(
+            text: m.group(1),
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: isDark ? Colors.white : const Color(0xFF0F172A),
+            ),
           ),
-        ),
-      );
+        );
+      } else if (m.group(2) != null) {
+        spans.add(
+          TextSpan(
+            text: m.group(2),
+            style: TextStyle(
+              fontStyle: FontStyle.italic,
+              color: isDark ? Colors.white70 : const Color(0xFF475569),
+            ),
+          ),
+        );
+      }
       lastEnd = m.end;
     }
     if (lastEnd < input.length) {

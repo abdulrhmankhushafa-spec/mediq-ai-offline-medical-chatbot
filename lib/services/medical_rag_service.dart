@@ -39,16 +39,31 @@ class MedicalRagService {
         .replaceAll(RegExp(r'\s+'), ' ');
   }
 
-  /// مصنف النوايا الشامل (12 نية طبية تغطي جميع المحادثات: أدوية، أمراض، أعراض، فحوصات، إسعافات)
+  /// تنظيف واختصار عنوان السجل ومنع انقلاب الأقواس الإنجليزية داخل النص العربي (RTL Bidi Fix)
+  static String _cleanShortTitle(String title) {
+    var t = title.trim();
+    t = t.replaceAll(RegExp(r'\s*-\s*(معلومات وتحذيرات السلامة|معلومات دوائية عامة|إرشادات السلامة)'), '');
+    // Wrap Latin parentheticals like (Aspirin) or (Eczema / Atopic Dermatitis) in LRE/PDF markers
+    t = t.replaceAllMapped(RegExp(r'\(([A-Za-z][^)]*)\)'), (m) => '‎(${m.group(1)})‎');
+    return t.trim();
+  }
+
+  /// مصنف النوايا الشامل (14 نية طبية — يتجاهل التشكيل و"ال" التعريف)
   static String _detectIntent(String query) {
     final q = _normAr(query);
     if (RegExp(r'(تداخل|تفاعل|يتعارض|تعارض|مع ادويه|interact)').hasMatch(q)) {
       return 'interactions';
     }
-    if (RegExp(r'(اثار جانبي|اعراض جانبي|اضرار|مخاطر الدواء|side effect|adverse)').hasMatch(q)) {
+    if (RegExp(r'((?:ال)?اثار\s+(?:ال)?جانبي|(?:ال)?اعراض\s+(?:ال)?جانبي|اضرار|مخاطر الدواء|side effect|adverse)').hasMatch(q)) {
       return 'side_effects';
     }
-    if (RegExp(r'(افضل وقت|وقت تناول|وقت لتناول|قبل الاكل|بعد الاكل|جرعه|جرعته|جرعتها|كيف يوخذ|كم حبه|best time|dosage|dose|how to take|before food|after food)').hasMatch(q)) {
+    if (RegExp(r'(حامل|الحمل|رضاع|مرضع|اطفال|طفل|رضيع|pregnant|pregnancy|breastfeed|child|kids)').hasMatch(q)) {
+      return 'pregnancy_kids';
+    }
+    if (RegExp(r'(بديل|بدائل|دواء اخر|غيره|alternative|substitute)').hasMatch(q)) {
+      return 'alternatives';
+    }
+    if (RegExp(r'(افضل وقت|وقت تناول|وقت لتناول|طريقه استخدام|طريقه استعمال|كيف يستخدم|كيف استعمل|كيف اتناول|قبل الاكل|بعد الاكل|جرعه|جرعته|جرعتها|كيف يوخذ|كم حبه|best time|dosage|dose|how to take|how to use|before food|after food)').hasMatch(q)) {
       return 'timing_dosage';
     }
     if (RegExp(r'(فحوصات|فحص|تشخيص|كيف يشخص|تحليل|تحاليل|diagnos|test|lab|workup)').hasMatch(q)) {
@@ -76,6 +91,90 @@ class MedicalRagService {
       return 'causes';
     }
     return 'general';
+  }
+
+  /// توليد نصائح مخصصة بناءً على الفحوصات غير الطبيعية الفعلية في آخر صورة ممسوحة
+  static String? _buildPersonalizedLabTips(List<Map<String, dynamic>> labCards, bool isEn, {bool isTests = false}) {
+    final abnormal = labCards.where((c) => c['status'] == 'high' || c['status'] == 'low').toList();
+    if (abnormal.isEmpty) return null;
+
+    final sb = StringBuffer();
+    sb.writeln(
+      isTests
+          ? (isEn ? '**Follow-Up Tests Tailored to Your Abnormal Results:**' : '**الفحوصات المكملة المخصصة لقيمك غير الطبيعية:**')
+          : (isEn ? '**How to Improve Your Specific Abnormal Results:**' : '**كيف تحسّن قيم فحوصاتك غير الطبيعية تحديداً؟**'),
+    );
+    sb.writeln();
+
+    for (final c in abnormal.take(5)) {
+      final nameEn = (c['nameEn'] ?? '').toString().toLowerCase();
+      final nameDisp = isEn ? (c['nameEn'] ?? '').toString() : '${c['nameAr']} ‎(${c['nameEn']})‎';
+      final isHigh = c['status'] == 'high';
+      final valStr = '${c['value']} ${c['unit'] ?? ''}'.trim();
+
+      if (nameEn.contains('hb') || nameEn.contains('hemog') || nameEn.contains('mcv') || nameEn.contains('mch')) {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Check **Serum Ferritin**, **Iron/TIBC**, and **Vitamin B12**.'
+                  : '- **$nameDisp ($valStr):** يُنصح بفحص **مخزون الحديد (Ferritin)** وفيتامين **B12** وحمض الفوليك.')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** Focus on iron-rich foods (red meat, liver, lentils, spinach) with Vitamin C, and avoid tea/coffee right after meals.'
+                  : '- **$nameDisp ($valStr):** ركّز على الأغذية الغنية بالحديد (الكبد، اللحوم الحمراء، العدس، السبانخ) مع فيتامين C، وتجنّب الشاي والقهوة بعد الأكل مباشرة.'),
+        );
+      } else if (nameEn.contains('rbc') || nameEn.contains('hct')) {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Repeat **CBC** after good hydration and check **Oxygen Saturation / Ferritin**.'
+                  : '- **$nameDisp ($valStr):** إعادة **صورة الدم (CBC)** بعد ترطيب جيد بالماء ومراجعة الطبيب لتقييم السبب.')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** ${isHigh ? "Drink 2.5L water daily to rule out dehydration and avoid smoking." : "Evaluate for anemia (iron/B12) with your physician."}'
+                  : '- **$nameDisp ($valStr):** ${isHigh ? "الإكثار من شرب الماء (2.5 لتر يومياً) لاستبعاد الجفاف، وتجنب التدخين." : "يُنصح بتقييم مخزون الحديد وفيتامين B12 مع الطبيب."}'),
+        );
+      } else if (nameEn.contains('wbc') || nameEn.contains('lymph') || nameEn.contains('neut')) {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Check **CRP / ESR** and a **Blood Smear** (or Urinalysis/Chest exam if fever is present).'
+                  : '- **$nameDisp ($valStr):** فحص مؤشر الالتهاب **CRP** و**شريحة دم** (وفحص بول أو تقييم للعدوى إذا وجدت حمى).')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** Usually reflects infection or inflammation; treat the root cause with your doctor and avoid random antibiotics.'
+                  : '- **$nameDisp ($valStr):** يعكس غالباً عدوى أو التهاباً؛ يتحسن تلقائياً بعلاج السبب الأساسي تحت إشراف الطبيب دون مضادات عشوائية.'),
+        );
+      } else if (nameEn.contains('fbs') || nameEn.contains('glu') || nameEn.contains('hba1c')) {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Order **HbA1c** (3-month average), **Lipid Profile**, and **Kidney Function**.'
+                  : '- **$nameDisp ($valStr):** فحص **السكر التراكمي (HbA1c)** ودهون الدم ووظائف الكلى.')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** Cut sugary drinks and refined carbs, walk 30 minutes daily, and review diabetes control with your doctor.'
+                  : '- **$nameDisp ($valStr):** تقليل السكريات والخبز الأبيض والمشروبات الغازية، والمشي 30 دقيقة يومياً مع متابعة الطبيب.'),
+        );
+      } else if (nameEn.contains('creat') || nameEn.contains('urea') || nameEn.contains('uric')) {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Do a **Urinalysis**, **Electrolytes (K/Na)**, and **Renal Ultrasound**.'
+                  : '- **$nameDisp ($valStr):** عمل **فحص بول عام** والأملاح وسونار للكلى.')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** Stay well hydrated, reduce excess salt/red meat, and **avoid NSAID painkillers** (Ibuprofen/Diclofenac).'
+                  : '- **$nameDisp ($valStr):** شرب كمية كافية من الماء، تقليل الملح واللحوم الحمراء، و**تجنب المسكنات (إيبوبروفين/ديكلوفيناك)** تماماً.'),
+        );
+      } else {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Repeat test in 2–4 weeks and share with your doctor for targeted correlation.'
+                  : '- **$nameDisp ($valStr):** يُنصح بمناقشته مع الطبيب وإعادته بعد 2–4 أسابيع للمتابعة.')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** Maintain hydration, balanced diet, and follow your doctor’s tailored plan.'
+                  : '- **$nameDisp ($valStr):** حافظ على شرب الماء والغذاء المتوازن وراجع الطبيب لربط القيمة بأعراضك.'),
+        );
+      }
+    }
+    return sb.toString().trim();
   }
 
   static bool _isGreeting(String query) {
@@ -330,6 +429,8 @@ class MedicalRagService {
     String? ocrRawText,
     String? imagePath,
     String responseMode = 'fast', // 'instant' | 'fast' | 'detailed'
+    bool bypassCache = false,
+    List<Map<String, dynamic>> recentLabCards = const [],
     void Function(String partialText)? onStreamUpdate,
   }) async {
     final totalSw = Stopwatch()..start();
@@ -378,7 +479,8 @@ class MedicalRagService {
             qClean.contains('تحسين هذه النتائج') ||
             qClean.contains('improve these levels'))) {
       totalSw.stop();
-      final labImproveAns = isEn
+      final tailoredLabImprove = _buildPersonalizedLabTips(recentLabCards, isEn, isTests: false);
+      final labImproveAns = tailoredLabImprove ?? (isEn
           ? '**How to Improve Your Lab Results Safely:**\n\n'
               '1. **Hydration & Nutrition:** Drink 2–2.5L of water daily (especially important if RBC/Hematocrit or Creatinine is mildly elevated) and focus on balanced iron-rich and leafy foods if Hemoglobin is low.\n'
               '2. **Address Root Causes:** Elevated WBC or CRP usually normalizes once the underlying infection or inflammation is treated by your doctor.\n'
@@ -390,7 +492,7 @@ class MedicalRagService {
               '2. **معالجة السبب الأساسي:** ارتفاع كريات الدم البيضاء أو مؤشرات الالتهاب يعود للطبيعي تلقائياً بعد علاج الالتهاب أو العدوى تحت إشراف الطبيب.\n'
               '3. **تعديل نمط الحياة:** تقليل السكريات والنشويات (لتحسين السكر والتراكمي)، وتقليل الدهون المشبعة (للكوليسترول)، وتجنّب المسكنات العشوائية لحماية الكلى والكبد.\n'
               '4. **إعادة الفحص للمتابعة:** أعد الفحص غير الطبيعي بعد 2–4 أسابيع حسب توجيه الطبيب وسجّله في **سجل الفحوصات** لمتابعة التحسن بالرسم البياني.\n\n'
-              '⚠️ **تنبيه:** لا تتناول مكملات الحديد أو أدوية دون تأكيد السبب مع الطبيب المختص.';
+              '⚠️ **تنبيه:** لا تتناول مكملات الحديد أو أدوية دون تأكيد السبب مع الطبيب المختص.');
       return {
         'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
         'category': 'الفحوصات',
@@ -429,7 +531,8 @@ class MedicalRagService {
             qClean.contains('الفحوصات المكمله') ||
             qClean.contains('follow-up tests'))) {
       totalSw.stop();
-      final labFollowAns = isEn
+      final tailoredLabTests = _buildPersonalizedLabTips(recentLabCards, isEn, isTests: true);
+      final labFollowAns = tailoredLabTests ?? (isEn
           ? '**Recommended Follow-Up Tests (Depending on Which Value Was Abnormal):**\n\n'
               '- **If Hemoglobin / MCV / MCH is low:** Serum **Ferritin**, Iron/TIBC, and Vitamin B12.\n'
               '- **If WBC is high or low:** **CRP / ESR** and a blood smear (or Dengue/Malaria test if fever is present).\n'
@@ -441,7 +544,7 @@ class MedicalRagService {
               '- **في حال ارتفاع أو انخفاض كريات الدم البيضاء:** فحص **CRP** (مؤشر الالتهاب) أو فحص الضنك/الملاريا عند وجود حمى.\n'
               '- **في حال ارتفاع السكر الصائم:** فحص **السكر التراكمي (HbA1c)** ودهون الدم.\n'
               '- **في حال ارتفاع الكرياتينين أو اليوريا:** **فحص بول عام** وسونار للكلى.\n'
-              '- **في حال ارتفاع إنزيمات الكبد (ALT/AST):** فحص **الصفراء (Bilirubin)** وفيروسات الكبد وسونار للبطن.';
+              '- **في حال ارتفاع إنزيمات الكبد (ALT/AST):** فحص **الصفراء (Bilirubin)** وفيروسات الكبد وسونار للبطن.');
       return {
         'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
         'category': 'الفحوصات',
@@ -531,7 +634,7 @@ class MedicalRagService {
 
     // 0.5 Smart LRU Answer Cache lookup (< 5ms for repeated questions without image)
     final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${conversationTopic ?? ""}_${intent}_${_normAr(query)}';
-    if (ocrRawText == null && _answerCache.containsKey(cacheKey)) {
+    if (!bypassCache && ocrRawText == null && _answerCache.containsKey(cacheKey)) {
       final cached = Map<String, dynamic>.from(_answerCache[cacheKey]!);
       cached['id'] = 'chat_${DateTime.now().millisecondsSinceEpoch}';
       cached['time'] = isEn ? 'Now' : 'الآن';
@@ -590,10 +693,15 @@ class MedicalRagService {
         syndromeIntro != null ||
         hasGroundedMatch;
 
+    final isFreeFormFollowUp = conversationTopic != null &&
+        conversationTopic.trim().isNotEmpty &&
+        HybridRagEngine.isFollowUpQuery(query) &&
+        intent == 'general';
+
     final shouldInvokeLocalLlm = !isInstantOnly &&
         Platform.isAndroid &&
         LocalLlmService.instance.isReady &&
-        (isDetailed || !hasInstantVerifiedAnswer);
+        (isDetailed || !hasInstantVerifiedAnswer || isFreeFormFollowUp || bypassCache);
 
     String? llmAnswer;
     String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
@@ -643,7 +751,7 @@ class MedicalRagService {
         await for (final token in LocalLlmService.instance.generateChatStream(
           systemPrompt: systemPrompt,
           userPrompt: userBuf.toString().trim(),
-          history: ocrAnalysis != null ? const [] : history,
+          history: ocrAnalysis != null ? const [] : (history.length > 6 ? history.sublist(history.length - 6) : history),
           maxTokens: targetMaxTokens,
           temperature: 0.2,
         )) {
@@ -720,9 +828,9 @@ class MedicalRagService {
         ));
         verifiedSource = searchRes.chunks.first.sourceName;
       }
-      if (llmAnswer != null && isDetailed) {
+      if (llmAnswer != null && (isDetailed || isFreeFormFollowUp || bypassCache)) {
         outBuf.writeln();
-        outBuf.writeln(isEn ? '**Extended Local AI Insight:**' : '**توضيح إضافي من الذكاء المحلي:**');
+        outBuf.writeln(isEn ? '**Local AI Insight:**' : '**توضيح مخصص من الذكاء المحلي:**');
         outBuf.writeln(llmAnswer);
       }
     } else if (llmAnswer != null) {
@@ -811,15 +919,6 @@ class MedicalRagService {
     return inter / denom;
   }
 
-  static String _lastAssistantMessage(List<Map<String, String>> history) {
-    for (int i = history.length - 1; i >= 0; i--) {
-      final role = history[i]['role'] ?? '';
-      if (role == 'assistant' || role == 'model') {
-        return history[i]['content'] ?? '';
-      }
-    }
-    return '';
-  }
 
   /// إرشادات ذكية لأفضل وقت لتناول الأدوية الشائعة
   static String? _smartDrugTimingTip(String drugText, bool isEn) {
@@ -883,25 +982,73 @@ class MedicalRagService {
     List<Map<String, String>> history = const [],
   }) {
     final primary = chunks.first;
+    final shortTitle = _cleanShortTitle(primary.title);
     final allLines = primary.content
         .split('\n')
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
-    final lastReply = _lastAssistantMessage(history);
+    final allPrevAssistant = history
+        .where((m) => (m['role'] ?? '') == 'assistant' || (m['role'] ?? '') == 'model')
+        .map((m) => m['content'] ?? '')
+        .where((c) => c.isNotEmpty)
+        .toList();
+    final lastReply = allPrevAssistant.isNotEmpty ? allPrevAssistant.last : '';
 
     final sb = StringBuffer();
+
+    // 0A. Pregnancy & Children safety intent
+    if (intent == 'pregnancy_kids') {
+      sb.writeln(
+        isEn
+            ? '**Safety in Pregnancy, Breastfeeding & Children for $shortTitle:**'
+            : '**أمان $shortTitle للحامل والمرضع والأطفال:**',
+      );
+      sb.writeln();
+      final matched = allLines
+          .where((l) => RegExp(r'(حامل|حمل|رضاع|اطفال|طفل|راي|مراهق|pregnan|breast|child|pediatr)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      if (matched.isNotEmpty) {
+        for (final line in matched) {
+          sb.writeln('- $line');
+        }
+      } else {
+        sb.writeln(
+          isEn
+              ? '- Always consult an obstetrician or pediatrician before using **$shortTitle** during pregnancy, breastfeeding, or in young children.'
+              : '- يجب استشارة الطبيب المختص (النسائية أو الأطفال) قبل استخدام **$shortTitle** أثناء الحمل أو الرضاعة أو للأطفال لتحديد الأمان والجرعة المناسبة للوزن.',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    // 0B. Alternatives intent
+    if (intent == 'alternatives') {
+      sb.writeln(
+        isEn
+            ? '**Safe Alternatives to $shortTitle:**'
+            : '**البدائل الآمنة لـ $shortTitle:**',
+      );
+      sb.writeln();
+      sb.writeln(
+        isEn
+            ? '- Selecting an alternative to **$shortTitle** depends on the exact diagnosis, your other medications, and kidney/liver/stomach health.\n- Ask your doctor or pharmacist for an equivalent option within the same therapeutic class (never switch prescription medicines abruptly on your own).'
+            : '- اختيار البديل المناسب لـ **$shortTitle** يعتمد على سبب الاستخدام الدقيق وأدويتك الأخرى وحالة المعدة والكلى والكبد.\n- استشر الطبيب أو الصيدلي لاختيار بديل مكافئ وآمن، ولا توقف أو تغيّر الأدوية المزمنة فجأة من تلقاء نفسك.',
+      );
+      return sb.toString().trim();
+    }
 
     // 1. Drug Interactions (live cross-check with DrugInteractionService!)
     if (intent == 'interactions') {
       sb.writeln(
         isEn
-            ? '**Drug Interactions for ${primary.title}:**'
-            : '**التداخلات الدوائية المحتملة لـ ${primary.title}:**',
+            ? '**Drug Interactions for $shortTitle:**'
+            : '**التداخلات الدوائية المحتملة لـ $shortTitle:**',
       );
       sb.writeln();
       final matches = DrugInteractionService.findInteractionsForSingleDrug(
-        '${primary.title} ${primary.englishTerm} ${primary.content}',
+        '$shortTitle ${primary.englishTerm}',
       );
       if (matches.isNotEmpty) {
         for (final m in matches) {
@@ -925,8 +1072,8 @@ class MedicalRagService {
       if (matches.isEmpty && kbInterLines.isEmpty) {
         sb.writeln(
           isEn
-              ? '- Always inform your doctor or pharmacist about **all prescription drugs, OTC painkillers, and herbal supplements** you take before combining them with **${primary.title}**.\n- You can also test any exact drug pair directly in the **Tools → Drug Interaction Checker** tab.'
-              : '- أخبر الطبيب أو الصيدلي بجميع الأدوية والمسكنات والمكملات العشبية التي تتناولها قبل الجمع بينها وبين **${primary.title}**.\n- يمكنك أيضاً فحص أي دواءين معاً بدقة عبر تبويب **الحاسبات ← فاحص التداخلات الدوائية**.',
+              ? '- Always inform your doctor or pharmacist about **all prescription drugs, OTC painkillers, and herbal supplements** you take before combining them with **$shortTitle**.\n- You can also test any exact drug pair directly in the **Tools → Drug Interaction Checker** tab.'
+              : '- أخبر الطبيب أو الصيدلي بجميع الأدوية والمسكنات والمكملات العشبية التي تتناولها قبل الجمع بينها وبين **$shortTitle**.\n- يمكنك أيضاً فحص أي دواءين معاً بدقة عبر تبويب **الحاسبات ← فاحص التداخلات الدوائية**.',
         );
       }
       return sb.toString().trim();
@@ -936,8 +1083,8 @@ class MedicalRagService {
     if (intent == 'side_effects') {
       sb.writeln(
         isEn
-            ? '**Side Effects & Safety Precautions for ${primary.title}:**'
-            : '**الآثار الجانبية وتحذيرات السلامة لـ ${primary.title}:**',
+            ? '**Side Effects & Safety Precautions for $shortTitle:**'
+            : '**الآثار الجانبية وتحذيرات السلامة لـ $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -970,11 +1117,11 @@ class MedicalRagService {
     if (intent == 'timing_dosage') {
       sb.writeln(
         isEn
-            ? '**Best Time & How to Take ${primary.title}:**'
-            : '**أفضل وقت وطريقة تناول ${primary.title}:**',
+            ? '**Best Time & How to Take $shortTitle:**'
+            : '**أفضل وقت وطريقة تناول $shortTitle:**',
       );
       sb.writeln();
-      final smartTip = _smartDrugTimingTip('${primary.title} ${primary.englishTerm}', isEn);
+      final smartTip = _smartDrugTimingTip('$shortTitle ${primary.englishTerm}', isEn);
       if (smartTip != null) {
         sb.writeln(smartTip);
       }
@@ -1004,8 +1151,8 @@ class MedicalRagService {
     if (intent == 'diagnosis') {
       sb.writeln(
         isEn
-            ? '**Diagnosis & Recommended Tests for ${primary.title}:**'
-            : '**التشخيص والفحوصات المطلوبة لـ ${primary.title}:**',
+            ? '**Diagnosis & Recommended Tests for $shortTitle:**'
+            : '**التشخيص والفحوصات المطلوبة لـ $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1030,8 +1177,8 @@ class MedicalRagService {
     if (intent == 'diet_lifestyle') {
       sb.writeln(
         isEn
-            ? '**Diet & Lifestyle Guidance for ${primary.title}:**'
-            : '**التغذية ونمط الحياة المناسب لـ ${primary.title}:**',
+            ? '**Diet & Lifestyle Guidance for $shortTitle:**'
+            : '**التغذية ونمط الحياة المناسب لـ $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1056,8 +1203,8 @@ class MedicalRagService {
     if (intent == 'duration_prognosis') {
       sb.writeln(
         isEn
-            ? '**Expected Duration & Recovery for ${primary.title}:**'
-            : '**المدة المتوقعة ومسار التعافي لـ ${primary.title}:**',
+            ? '**Expected Duration & Recovery for $shortTitle:**'
+            : '**المدة المتوقعة ومسار التعافي لـ $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1082,8 +1229,8 @@ class MedicalRagService {
     if (intent == 'causes') {
       sb.writeln(
         isEn
-            ? '**Main Causes & Risk Factors of ${primary.title}:**'
-            : '**أبرز أسباب وعوامل خطر ${primary.title}:**',
+            ? '**Main Causes & Risk Factors of $shortTitle:**'
+            : '**أبرز أسباب وعوامل خطر $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1101,8 +1248,8 @@ class MedicalRagService {
     if (intent == 'red_flags') {
       sb.writeln(
         isEn
-            ? '**When to see a doctor for ${primary.title}:**'
-            : '**متى يجب مراجعة الطبيب بخصوص ${primary.title}؟**',
+            ? '**When to see a doctor for $shortTitle:**'
+            : '**متى يجب مراجعة الطبيب بخصوص $shortTitle؟**',
       );
       sb.writeln();
       if (primary.redFlags.trim().isNotEmpty) {
@@ -1124,7 +1271,7 @@ class MedicalRagService {
     // 9. Treatment
     if (intent == 'treatment') {
       sb.writeln(
-        isEn ? '**Management & Care for ${primary.title}:**' : '**العلاج والتعامل الطبي مع ${primary.title}:**',
+        isEn ? '**Management & Care for $shortTitle:**' : '**العلاج والتعامل الطبي مع $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1154,7 +1301,7 @@ class MedicalRagService {
     // 10. Prevention
     if (intent == 'prevention') {
       sb.writeln(
-        isEn ? '**How to Prevent ${primary.title}:**' : '**طرق الوقاية من ${primary.title}:**',
+        isEn ? '**How to Prevent $shortTitle:**' : '**طرق الوقاية من $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1171,7 +1318,7 @@ class MedicalRagService {
     // 11. Symptoms
     if (intent == 'symptoms') {
       sb.writeln(
-        isEn ? '**Key Symptoms of ${primary.title}:**' : '**أبرز أعراض ${primary.title}:**',
+        isEn ? '**Key Symptoms of $shortTitle:**' : '**أبرز أعراض $shortTitle:**',
       );
       sb.writeln();
       final matched = allLines
@@ -1200,7 +1347,7 @@ class MedicalRagService {
     for (int idx = 0; idx < chunksToShow.length; idx++) {
       final c = chunksToShow[idx];
       if (idx > 0) sb.writeln();
-      sb.writeln('**${c.title}**');
+      sb.writeln('**${_cleanShortTitle(c.title)}**');
       final lines = c.content
           .split('\n')
           .map((l) => l.trim())
@@ -1229,11 +1376,12 @@ class MedicalRagService {
 
     // Anti-Repetition Guard: if a follow-up produced nearly identical text to the previous assistant turn,
     // surface remaining unseen details from the record instead of repeating!
-    if (isFollowUp && lastReply.isNotEmpty && _textOverlapRatio(candidate, lastReply) > 0.78) {
-      final unseenLines = allLines.where((l) => _textOverlapRatio(l, lastReply) < 0.65).toList();
+    final isRepeatedInSession = allPrevAssistant.any((prev) => _textOverlapRatio(candidate, prev) > 0.75);
+    if (isFollowUp && isRepeatedInSession) {
+      final unseenLines = allLines.where((l) => allPrevAssistant.every((prev) => _textOverlapRatio(l, prev) < 0.60)).toList();
       if (unseenLines.isNotEmpty) {
         final fresh = StringBuffer();
-        fresh.writeln(isEn ? '**Additional Details on ${primary.title}:**' : '**تفاصيل إضافية حول ${primary.title}:**');
+        fresh.writeln(isEn ? '**Additional Details on $shortTitle:**' : '**تفاصيل إضافية حول $shortTitle:**');
         fresh.writeln();
         for (final l in unseenLines.take(3)) {
           fresh.writeln('- $l');
@@ -1247,6 +1395,10 @@ class MedicalRagService {
           );
         }
         return fresh.toString().trim();
+      } else if (lastReply.isNotEmpty) {
+        return isEn
+            ? 'All built-in reference details for **$shortTitle** have already been shown above. For a custom answer to your specific question, switch to **Detailed AI** mode (with the local model loaded).'
+            : 'تم عرض جميع المعلومات المتوفرة في السجل المدمج حول **$shortTitle** أعلاه. للحصول على إجابة مخصصة لسؤالك التفصيلي، يمكنك تفعيل وضع **مفصّل** (مع تحميل النموذج الذكي المحلي من الإعدادات).';
       }
     }
 
