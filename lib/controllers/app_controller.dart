@@ -90,7 +90,7 @@ class AppController extends ChangeNotifier {
         chats.addAll(InitialMedicalData.defaultChats);
       }
 
-      LocalLlmService.instance.autoDetectAndLoad(requestPermission: true);
+      LocalLlmService.instance.detectOnlyOnStartup();
 
       isInitialized = true;
       initStatusText = isArabic ? 'جاهز للعمل دون إنترنت ✓' : 'Ready Offline ✓';

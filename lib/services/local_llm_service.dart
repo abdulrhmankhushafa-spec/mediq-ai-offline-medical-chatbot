@@ -35,6 +35,7 @@ class LocalLlmService extends ChangeNotifier {
   String? lastGenerationError;
   double? modelSizeGb;
   bool _isGenerating = false;
+  bool _hasLoadedOnce = false;
 
   bool get isReady => state == LlmLoadState.ready;
   bool get isGenerating => _isGenerating;
@@ -98,6 +99,21 @@ class LocalLlmService extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  /// فحص خفيف عند الإقلاع بدون حجز 2.5GB رام تلقائياً (يمنع الإغلاق الإجباري OOM)
+  Future<void> detectOnlyOnStartup() async {
+    try {
+      final foundPath = await _findExistingModelFile();
+      if (foundPath != null) {
+        detectedModelPath = foundPath;
+        final bytes = await File(foundPath).length();
+        modelSizeGb = bytes / (1024 * 1024 * 1024);
+        state = LlmLoadState.idle;
+        statusMessage = 'تم العثور على النموذج (${modelSizeGb!.toStringAsFixed(2)} GB) — اضغط «فحص التنزيلات» لتحميله عند الحاجة';
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   Future<bool> autoDetectAndLoad({bool requestPermission = false}) async {
@@ -175,11 +191,15 @@ class LocalLlmService extends ChangeNotifier {
       statusMessage = 'جاري تحميل النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
       notifyListeners();
 
-      // Safely reset previous native controller to prevent "already loaded" or stale state errors
-      try {
-        await _controller.dispose();
-      } catch (_) {}
-      _controller = LlamaController();
+      // Only dispose previous native controller if a model was actually loaded before
+      // (calling dispose() on an unloaded LlamaController can cause a native JNI crash on Android!)
+      if (_hasLoadedOnce) {
+        try {
+          await _controller.dispose();
+        } catch (_) {}
+        _controller = LlamaController();
+        _hasLoadedOnce = false;
+      }
 
       // 4 performance threads + 768 ctx is the optimal fast/low-RAM setting on Android ARM64
       try {
@@ -201,6 +221,7 @@ class LocalLlmService extends ChangeNotifier {
         );
       }
 
+      _hasLoadedOnce = true;
       lastGenerationError = null;
       state = LlmLoadState.ready;
       statusMessage = 'النموذج المحلي جاهز ويعمل بسرعة عالية ✓';
@@ -217,11 +238,12 @@ class LocalLlmService extends ChangeNotifier {
 
   Future<void> unloadModel() async {
     await stopGeneration();
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid && _hasLoadedOnce) {
       try {
         await _controller.dispose();
       } catch (_) {}
       _controller = LlamaController();
+      _hasLoadedOnce = false;
     }
     state = LlmLoadState.idle;
     statusMessage = 'تم إفراغ النموذج من الذاكرة (RAM) — يمكنك إعادة تحميله في أي وقت';

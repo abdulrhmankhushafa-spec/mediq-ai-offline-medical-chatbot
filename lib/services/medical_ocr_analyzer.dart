@@ -540,13 +540,13 @@ class MedicalOcrAnalyzer {
 
   static double _correctMissedDecimal(_LabSpec spec, double val) {
     // If OCR missed a faint decimal dot (e.g. RBC 4.90 read as 49.0, Hb 13.5 read as 135, HbA1c 6.5 as 65)
-    if (val > spec.maxNormal * 3.0) {
+    if (val > spec.max * 3.0) {
       final div10 = val / 10.0;
-      if (div10 >= spec.minNormal * 0.45 && div10 <= spec.maxNormal * 2.2) {
+      if (div10 >= spec.min * 0.45 && div10 <= spec.max * 2.2) {
         return double.parse(div10.toStringAsFixed(2));
       }
       final div100 = val / 100.0;
-      if (div100 >= spec.minNormal * 0.45 && div100 <= spec.maxNormal * 2.2) {
+      if (div100 >= spec.min * 0.45 && div100 <= spec.max * 2.2) {
         return double.parse(div100.toStringAsFixed(2));
       }
     }
