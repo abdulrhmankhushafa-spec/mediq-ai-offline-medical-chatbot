@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../controllers/app_controller.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../widgets/mediq_logo.dart';
 import '../../widgets/animated_ecg_wave.dart';
 import '../shell/main_shell.dart';
@@ -21,7 +22,7 @@ class _SplashScreenState extends State<SplashScreen> {
   Future<void> _boot() async {
     await Future.wait([
       appController.initialize(),
-      Future.delayed(const Duration(milliseconds: 1800)),
+      Future.delayed(const Duration(milliseconds: 450)),
     ]);
     if (mounted) {
       Navigator.pushReplacement(
@@ -86,19 +87,19 @@ class _SplashScreenState extends State<SplashScreen> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
-                    'Your Offline Medical AI Assistant',
-                    style: TextStyle(
+                  Text(
+                    AppStrings.appSubtitle,
+                    style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 14,
-                      letterSpacing: 0.8,
+                      letterSpacing: 0.4,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Text(
-                    'اسأل ... افهم ... تعلّم',
-                    style: TextStyle(
+                  Text(
+                    AppStrings.t('اسأل ... افهم ... تعلّم', 'Ask ... Understand ... Learn'),
+                    style: const TextStyle(
                       color: Color(0xFF00E5FF),
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
@@ -108,14 +109,14 @@ class _SplashScreenState extends State<SplashScreen> {
                   const AnimatedEcgWave(width: 240, height: 48),
                   const Spacer(flex: 2),
                   const SizedBox(
-                    width: 26,
-                    height: 26,
+                    width: 24,
+                    height: 24,
                     child: CircularProgressIndicator(
-                      strokeWidth: 2.4,
+                      strokeWidth: 2.2,
                       color: Color(0xFF00E5FF),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Text(

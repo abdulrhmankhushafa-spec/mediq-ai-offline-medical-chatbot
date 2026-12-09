@@ -8,9 +8,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
 /// مدير قاعدة البيانات المحلية (SQLite 3 + FTS5 + 384d Embeddings)
-/// ينفذ جميع الكيانات العشرة الموضحة في جدول (3.2) من خطة البحث:
-/// Users, Conversations, Messages, Attachments, MedicalKnowledge,
-/// Sources, KnowledgeVersions, Embeddings, Settings, SecurityData.
+/// يدعم حفظ واسترجاع المحادثات المتعددة الأدوار تحت نفس conversation_id
 class MediqDatabase {
   MediqDatabase._();
   static final MediqDatabase instance = MediqDatabase._();
@@ -94,7 +92,6 @@ class MediqDatabase {
     ''', args);
   }
 
-  /// البحث النصي الكامل عبر SQLite FTS5
   Future<List<Map<String, dynamic>>> searchFts5(String normalizedQuery, {int limit = 15}) async {
     final db = await database;
     final tokens = normalizedQuery
@@ -107,7 +104,6 @@ class MediqDatabase {
 
     if (tokens.isEmpty) return [];
 
-    // Prefix OR query for high recall on Arabic & English medical terms
     final ftsMatch = tokens.map((t) => '"$t"*').join(' OR ');
 
     try {
@@ -122,7 +118,6 @@ class MediqDatabase {
         LIMIT ?
       ''', [ftsMatch, limit]);
     } catch (_) {
-      // Safe fallback using LIKE if FTS syntax encounters edge characters
       final likePattern = '%${tokens.first}%';
       return db.rawQuery('''
         SELECT mk.*, s.name AS source_name, s.document_title AS source_doc,
@@ -135,7 +130,6 @@ class MediqDatabase {
     }
   }
 
-  /// استرجاع جميع المتجهات الدلالية (384d float32) مع بياناتها الوصفية للبحث الدلالي
   Future<List<Map<String, dynamic>>> getAllEmbeddingsWithMeta() async {
     final db = await database;
     return db.rawQuery('''
@@ -149,7 +143,7 @@ class MediqDatabase {
     ''');
   }
 
-  // ==================== Conversations & Messages ====================
+  // ==================== Multi-Turn Conversations & Messages ====================
 
   Future<List<Map<String, dynamic>>> loadSavedConversations() async {
     final db = await database;
@@ -163,99 +157,142 @@ class MediqDatabase {
         whereArgs: [c['id']],
         orderBy: 'created_at ASC',
       );
-      String question = '';
-      Map<String, dynamic>? assistantMsg;
+
+      final exchanges = <Map<String, dynamic>>[];
+      String pendingQ = '';
       for (final m in msgs) {
-        if (m['role'] == 'user' && question.isEmpty) {
-          question = m['content']?.toString() ?? '';
+        if (m['role'] == 'user') {
+          pendingQ = m['content']?.toString() ?? '';
         } else if (m['role'] == 'assistant') {
-          assistantMsg = m;
+          List<String> bullets = [];
+          if (m['bullets_json'] != null) {
+            try {
+              final decoded = jsonDecode(m['bullets_json'].toString());
+              if (decoded is List) {
+                bullets = decoded.map((e) => e.toString()).toList();
+              }
+            } catch (_) {}
+          }
+          final ansText = m['answer_intro']?.toString() ?? m['content']?.toString() ?? '';
+          exchanges.add({
+            'id': m['id'],
+            'question': pendingQ,
+            'answerText': ansText,
+            'answerIntro': ansText,
+            'bullets': bullets,
+            'importantNote': m['important_note']?.toString() ?? '',
+            'footer': m['footer']?.toString() ?? '',
+            'source': m['source_citation']?.toString() ?? '',
+            'engineMode': m['engine_mode']?.toString() ?? 'hybrid_rag',
+            'latencyMs': m['latency_ms'] ?? 0,
+          });
+          pendingQ = '';
         }
       }
 
-      List<String> bullets = [];
-      if (assistantMsg != null && assistantMsg['bullets_json'] != null) {
-        try {
-          final decoded = jsonDecode(assistantMsg['bullets_json'].toString());
-          if (decoded is List) {
-            bullets = decoded.map((e) => e.toString()).toList();
-          }
-        } catch (_) {}
-      }
+      final firstEx = exchanges.isNotEmpty ? exchanges.first : null;
 
       result.add({
         'id': c['id'],
         'category': c['category'] ?? 'استفسار طبي موثق',
         'title': c['title'] ?? 'استفسار طبي',
         'subtitle': c['subtitle'] ?? '',
+        'topic': c['subtitle'] ?? c['title'] ?? '',
         'time': _formatRelativeTime(c['updated_at']?.toString()),
-        'color': c['color_hex'] ?? 0xFF0077B6,
+        'color': c['color_hex'] ?? 0xFF0284C7,
         'isFavorite': (c['is_favorite'] ?? 0) == 1,
         'isEmergency': (c['is_emergency'] ?? 0) == 1,
-        'source': assistantMsg?['source_citation'] ?? 'المراجع الطبية المعتمدة',
-        'question': question,
-        'answerIntro': assistantMsg?['answer_intro'] ?? assistantMsg?['content'] ?? '',
-        'bullets': bullets,
-        'importantNote': assistantMsg?['important_note'] ?? '',
-        'footer': assistantMsg?['footer'] ?? '',
-        'engineMode': assistantMsg?['engine_mode'] ?? 'hybrid_rag',
-        'latencyMs': assistantMsg?['latency_ms'] ?? 0,
+        'source': firstEx?['source'] ?? 'المراجع الطبية المعتمدة',
+        'question': firstEx?['question'] ?? '',
+        'answerText': firstEx?['answerText'] ?? '',
+        'answerIntro': firstEx?['answerIntro'] ?? '',
+        'bullets': firstEx?['bullets'] ?? <String>[],
+        'importantNote': firstEx?['importantNote'] ?? '',
+        'footer': firstEx?['footer'] ?? '',
+        'engineMode': firstEx?['engineMode'] ?? 'hybrid_rag',
+        'latencyMs': firstEx?['latencyMs'] ?? 0,
+        'exchanges': exchanges,
       });
     }
     return result;
   }
 
-  Future<void> saveConversationExchange(Map<String, dynamic> reply) async {
+  Future<void> saveConversationExchange(
+    Map<String, dynamic> reply, {
+    String? conversationId,
+  }) async {
     final db = await database;
-    final now = DateTime.now().toUtc().toIso8601String();
-    final convId = reply['id']?.toString() ?? 'chat_${DateTime.now().millisecondsSinceEpoch}';
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
+    final assistantIso = now.add(const Duration(milliseconds: 1)).toIso8601String();
+    final ts = now.millisecondsSinceEpoch;
+    final convId = (conversationId != null && conversationId.isNotEmpty)
+        ? conversationId
+        : (reply['id']?.toString() ?? 'chat_$ts');
 
     await db.transaction((txn) async {
-      await txn.insert(
+      final existing = await txn.query(
         'conversations',
-        {
-          'id': convId,
-          'user_id': 'local_user',
-          'title': reply['title']?.toString() ?? 'استفسار طبي',
-          'category': reply['category']?.toString() ?? 'استفسار طبي موثق',
-          'subtitle': reply['subtitle']?.toString() ?? '',
-          'is_favorite': (reply['isFavorite'] == true) ? 1 : 0,
-          'is_emergency': (reply['isEmergency'] == true) ? 1 : 0,
-          'color_hex': reply['color'] is int ? reply['color'] : 0xFF0077B6,
-          'created_at': now,
-          'updated_at': now,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        where: 'id = ?',
+        whereArgs: [convId],
+        limit: 1,
       );
+
+      if (existing.isEmpty) {
+        await txn.insert(
+          'conversations',
+          {
+            'id': convId,
+            'user_id': 'local_user',
+            'title': reply['title']?.toString() ?? 'استفسار طبي',
+            'category': reply['category']?.toString() ?? 'استفسار طبي موثق',
+            'subtitle': reply['topic']?.toString() ?? reply['subtitle']?.toString() ?? '',
+            'is_favorite': (reply['isFavorite'] == true) ? 1 : 0,
+            'is_emergency': (reply['isEmergency'] == true) ? 1 : 0,
+            'color_hex': reply['color'] is int ? reply['color'] : 0xFF0284C7,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        await txn.update(
+          'conversations',
+          {'updated_at': nowIso},
+          where: 'id = ?',
+          whereArgs: [convId],
+        );
+      }
 
       await txn.insert(
         'messages',
         {
-          'id': '${convId}_u',
+          'id': '${convId}_u_$ts',
           'conversation_id': convId,
           'role': 'user',
           'content': reply['question']?.toString() ?? '',
-          'created_at': now,
+          'created_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
 
       final bulletsList = (reply['bullets'] as List?)?.map((e) => e.toString()).toList() ?? [];
+      final answerContent = reply['answerText']?.toString() ?? reply['answerIntro']?.toString() ?? '';
       await txn.insert(
         'messages',
         {
-          'id': '${convId}_a',
+          'id': '${convId}_a_$ts',
           'conversation_id': convId,
           'role': 'assistant',
-          'content': reply['answerIntro']?.toString() ?? '',
-          'answer_intro': reply['answerIntro']?.toString() ?? '',
+          'content': answerContent,
+          'answer_intro': answerContent,
           'bullets_json': jsonEncode(bulletsList),
           'important_note': reply['importantNote']?.toString() ?? '',
           'footer': reply['footer']?.toString() ?? '',
           'source_citation': reply['source']?.toString() ?? '',
           'engine_mode': reply['engineMode']?.toString() ?? 'hybrid_rag',
           'latency_ms': reply['latencyMs'] is int ? reply['latencyMs'] : 0,
-          'created_at': now,
+          'created_at': assistantIso,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
@@ -284,8 +321,6 @@ class MediqDatabase {
     await db.delete('conversations');
   }
 
-  // ==================== OCR Attachments ====================
-
   Future<void> saveOcrAttachment({
     String? conversationId,
     required String filePath,
@@ -304,8 +339,6 @@ class MediqDatabase {
       'created_at': now,
     });
   }
-
-  // ==================== Settings & SecurityData ====================
 
   Future<String?> getSetting(String key) async {
     final db = await database;
@@ -340,8 +373,6 @@ class MediqDatabase {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
-
-  // ==================== Signed Knowledge Update Merger ====================
 
   Future<int> applyVerifiedKnowledgeUpdate({
     required String version,

@@ -18,19 +18,21 @@ enum LlmLoadState {
 }
 
 /// محرك تشغيل النموذج اللغوي المحلي (Qwen2.5-3B-Instruct 4-bit GGUF)
-/// يتعرف تلقائياً على الملف: qwen2.5-3b-instruct-q4_k_m.gguf في مجلد التنزيلات (Downloads)
-/// مُحسّن للسرعة القصوى على الهواتف دون تعليق، مع دعم المحادثة متعددة الجولات والبث المباشر.
+/// - يتعرف تلقائياً على الملف: qwen2.5-3b-instruct-q4_k_m.gguf في مجلد التنزيلات
+/// - يدعم إفراغ الذاكرة (unloadModel) لتحرير الـ RAM عند الحاجة
+/// - يفرّغ سياق المحادثة بين الجولات ويسقط تلقائياً بين generate(ChatML) و generateChat لضمان توليد مستقر
 class LocalLlmService extends ChangeNotifier {
   LocalLlmService._();
   static final LocalLlmService instance = LocalLlmService._();
 
   static const String targetModelFilename = 'qwen2.5-3b-instruct-q4_k_m.gguf';
 
-  final LlamaController _controller = LlamaController();
+  LlamaController _controller = LlamaController();
 
   LlmLoadState state = LlmLoadState.idle;
   String? detectedModelPath;
   String statusMessage = 'لم يتم فحص النموذج المحلي بعد';
+  String? lastGenerationError;
   double? modelSizeGb;
   bool _isGenerating = false;
 
@@ -173,17 +175,16 @@ class LocalLlmService extends ChangeNotifier {
       statusMessage = 'جاري تحميل النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
       notifyListeners();
 
-      // Optimal thread count: keep 2 cores free for Flutter UI so it never freezes
       final cpuCount = Platform.numberOfProcessors;
       final optimalThreads = (cpuCount - 2).clamp(4, 6);
 
-      // contextSize 1024 cuts KV-cache RAM & prefill latency dramatically on mobile
       await _controller.loadModel(
         modelPath: modelPath,
         threads: optimalThreads,
-        contextSize: 1024,
+        contextSize: 1536,
       );
 
+      lastGenerationError = null;
       state = LlmLoadState.ready;
       statusMessage = 'النموذج المحلي جاهز ويعمل بسرعة عالية ✓';
       notifyListeners();
@@ -196,7 +197,45 @@ class LocalLlmService extends ChangeNotifier {
     }
   }
 
-  /// توليد إجابة طبية سريعة مع دعم سياق المحادثة وحماية ضد التعليق (Watchdog Timeout)
+  /// إفراغ النموذج من الذاكرة العشوائية (RAM) على الطلب
+  Future<void> unloadModel() async {
+    await stopGeneration();
+    if (Platform.isAndroid) {
+      try {
+        await _controller.dispose();
+      } catch (_) {}
+      _controller = LlamaController();
+    }
+    state = LlmLoadState.idle;
+    statusMessage = 'تم إفراغ النموذج من الذاكرة (RAM) — يمكنك إعادة تحميله في أي وقت';
+    notifyListeners();
+  }
+
+  String _buildRawChatMlPrompt({
+    required String systemPrompt,
+    required List<Map<String, String>> history,
+    required String userPrompt,
+  }) {
+    final sb = StringBuffer();
+    sb.writeln('<|im_start|>system');
+    sb.writeln(systemPrompt);
+    sb.writeln('<|im_end|>');
+    for (final h in history) {
+      final role = h['role'] == 'assistant' ? 'assistant' : 'user';
+      final content = (h['content'] ?? '').trim();
+      if (content.isEmpty) continue;
+      sb.writeln('<|im_start|>$role');
+      sb.writeln(content);
+      sb.writeln('<|im_end|>');
+    }
+    sb.writeln('<|im_start|>user');
+    sb.writeln(userPrompt);
+    sb.writeln('<|im_end|>');
+    sb.writeln('<|im_start|>assistant');
+    return sb.toString();
+  }
+
+  /// توليد إجابة طبية سريعة مع سقوط تلقائي بين generate(ChatML) و generateChat لضمان عدم الفشل الصامت
   Stream<String> generateChatStream({
     required String systemPrompt,
     required String userPrompt,
@@ -208,48 +247,52 @@ class LocalLlmService extends ChangeNotifier {
       return;
     }
 
-    // Ensure any previous generation is cleanly stopped before starting a new one
     if (_isGenerating) {
       await stopGeneration();
     }
 
     _isGenerating = true;
+    lastGenerationError = null;
     notifyListeners();
 
-    final messages = <ChatMessage>[
-      ChatMessage(role: 'system', content: systemPrompt),
-    ];
-
-    // Keep last 2 turns max (compact) so prompt prefill stays blazing fast
+    final compactHistory = <Map<String, String>>[];
     final recent = history.length > 4 ? history.sublist(history.length - 4) : history;
     for (final h in recent) {
-      final role = h['role'] ?? 'user';
       var content = (h['content'] ?? '').trim();
       if (content.isEmpty) continue;
       if (content.length > 220) {
         content = '${content.substring(0, 220)}...';
       }
-      messages.add(ChatMessage(role: role, content: content));
+      compactHistory.add({'role': h['role'] ?? 'user', 'content': content});
     }
-    messages.add(ChatMessage(role: 'user', content: userPrompt));
 
     try {
-      final rawStream = _controller.generateChat(
-        messages: messages,
-        template: 'chatml',
+      await _controller.clearContext();
+    } catch (_) {}
+
+    int emittedCount = 0;
+
+    try {
+      final rawPrompt = _buildRawChatMlPrompt(
+        systemPrompt: systemPrompt,
+        history: compactHistory,
+        userPrompt: userPrompt,
+      );
+
+      final rawStream = _controller.generate(
+        prompt: rawPrompt,
         temperature: temperature,
         topP: 0.85,
         repeatPenalty: 1.12,
         maxTokens: maxTokens,
       );
 
-      // Guard against native hangs: 35s max for first token, 15s between subsequent tokens
       bool gotFirstToken = false;
       final iterator = StreamIterator<String>(rawStream);
       try {
         while (true) {
           final hasNext = await iterator.moveNext().timeout(
-            Duration(seconds: gotFirstToken ? 15 : 35),
+            Duration(seconds: gotFirstToken ? 18 : 40),
             onTimeout: () {
               stopGeneration();
               return false;
@@ -264,23 +307,75 @@ class LocalLlmService extends ChangeNotifier {
                 .replaceAll('<|im_end|>', '')
                 .replaceAll('<|endoftext|>', '')
                 .replaceAll('<|im_start|>', '');
-            if (clean.isNotEmpty) yield clean;
+            if (clean.isNotEmpty) {
+              emittedCount++;
+              yield clean;
+            }
             break;
           }
+          emittedCount++;
           yield token;
         }
       } finally {
         await iterator.cancel();
       }
-    } catch (_) {
-      // Safe fallback handled by MedicalRagService
-    } finally {
-      _isGenerating = false;
-      notifyListeners();
+    } catch (e) {
+      lastGenerationError = e.toString();
     }
+
+    if (emittedCount == 0 && state == LlmLoadState.ready) {
+      try {
+        final messages = <ChatMessage>[
+          ChatMessage(role: 'system', content: systemPrompt),
+          ...compactHistory.map(
+            (h) => ChatMessage(role: h['role'] ?? 'user', content: h['content'] ?? ''),
+          ),
+          ChatMessage(role: 'user', content: userPrompt),
+        ];
+        final chatStream = _controller.generateChat(
+          messages: messages,
+          template: 'chatml',
+          temperature: temperature,
+          topP: 0.85,
+          repeatPenalty: 1.12,
+          maxTokens: maxTokens,
+        );
+        bool gotFirst = false;
+        final iterator = StreamIterator<String>(chatStream);
+        try {
+          while (true) {
+            final hasNext = await iterator.moveNext().timeout(
+              Duration(seconds: gotFirst ? 18 : 35),
+              onTimeout: () {
+                stopGeneration();
+                return false;
+              },
+            );
+            if (!hasNext) break;
+            gotFirst = true;
+            final token = iterator.current;
+            if (token.contains('<|im_end|>') || token.contains('<|endoftext|>')) {
+              final clean = token
+                  .replaceAll('<|im_end|>', '')
+                  .replaceAll('<|endoftext|>', '')
+                  .replaceAll('<|im_start|>', '');
+              if (clean.isNotEmpty) yield clean;
+              break;
+            }
+            yield token;
+          }
+        } finally {
+          await iterator.cancel();
+        }
+      } catch (e) {
+        lastGenerationError = e.toString();
+      }
+    }
+
+    _isGenerating = false;
+    notifyListeners();
   }
 
-  /// واجهة توافق مع الإصدار السابق
   Stream<String> generateGroundedResponse({
     required String systemPrompt,
     required String userPrompt,

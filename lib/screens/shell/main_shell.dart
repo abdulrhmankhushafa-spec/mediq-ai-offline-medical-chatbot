@@ -20,12 +20,9 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  // Logical page indices:
-  // 0: Home/History (accessible from Drawer), 1: Explore, 2: Chat (Default), 3: Tools, 4: Students, 5: Settings
   late int _navIndex;
   Map<String, dynamic>? _activeChatData;
 
-  // Map 5 clean bottom bar tabs -> logical page index
   static const List<int> _bottomTabToPage = [2, 1, 3, 4, 5];
 
   @override
@@ -71,163 +68,172 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = MediaQuery.of(context).size.width >= 960;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ListenableBuilder(
+      listenable: appController,
+      builder: (context, _) {
+        final media = MediaQuery.of(context);
+        final isDesktop = media.size.width >= 960;
+        final keyboardOpen = media.viewInsets.bottom > 80;
+        final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final currentChat = _activeChatData ??
-        {
-          'id': 'new',
-          'isNewSession': true,
-          'title': 'MEDIQ AI',
-          'question': '',
-          'answerIntro': '',
-          'bullets': <String>[],
-          'footer': '',
-        };
+        final currentChat = _activeChatData ??
+            {
+              'id': 'new',
+              'isNewSession': true,
+              'title': 'MEDIQ AI',
+              'question': '',
+              'answerIntro': '',
+              'bullets': <String>[],
+              'footer': '',
+            };
 
-    final pages = [
-      HomeScreen(
-        onOpenChat: _openSpecificChat,
-        onNewChat: () => _startNewChat(),
-        onOpenDrawer: _openDrawer,
-      ),
-      ExploreScreen(
-        onAskQuestion: (q) => _startNewChat(q),
-        onOpenDrawer: _openDrawer,
-      ),
-      ChatScreen(
-        key: ValueKey(currentChat['id']),
-        chatData: currentChat,
-        embedded: true,
-        onOpenDrawer: _openDrawer,
-        onOpenSettings: () => setState(() => _navIndex = 5),
-        onSelectChatFromHistory: _openSpecificChat,
-        onStartNewChat: () => _startNewChat(),
-      ),
-      MedicalToolsScreen(
-        embedded: true,
-        onOpenDrawer: _openDrawer,
-        onAskAi: (q) => _startNewChat(q),
-      ),
-      MedicalStudentHubScreen(
-        embedded: true,
-        onOpenDrawer: _openDrawer,
-      ),
-      SettingsScreen(
-        embedded: true,
-        onOpenDrawer: _openDrawer,
-      ),
-    ];
+        final pages = [
+          HomeScreen(
+            onOpenChat: _openSpecificChat,
+            onNewChat: () => _startNewChat(),
+            onOpenDrawer: _openDrawer,
+          ),
+          ExploreScreen(
+            onAskQuestion: (q) => _startNewChat(q),
+            onOpenDrawer: _openDrawer,
+          ),
+          ChatScreen(
+            key: ValueKey(currentChat['id']),
+            chatData: currentChat,
+            embedded: true,
+            onOpenDrawer: _openDrawer,
+            onOpenSettings: () => setState(() => _navIndex = 5),
+            onSelectChatFromHistory: _openSpecificChat,
+            onStartNewChat: () => _startNewChat(),
+          ),
+          MedicalToolsScreen(
+            embedded: true,
+            onOpenDrawer: _openDrawer,
+            onAskAi: (q) => _startNewChat(q),
+          ),
+          MedicalStudentHubScreen(
+            embedded: true,
+            onOpenDrawer: _openDrawer,
+          ),
+          SettingsScreen(
+            embedded: true,
+            onOpenDrawer: _openDrawer,
+          ),
+        ];
 
-    if (isDesktop) {
-      return Scaffold(
-        key: mainScaffoldKey,
-        body: Row(
-          children: [
-            SizedBox(
-              width: 280,
-              child: SidebarDrawer(
-                selectedIndex: _navIndex,
-                onNewChat: () => _startNewChat(),
-                onSelectNav: (idx) => setState(() => _navIndex = idx),
-                onSelectChat: _openSpecificChat,
-              ),
-            ),
-            Expanded(
-              flex: 3,
-              child: pages[_navIndex],
-            ),
-            Container(
-              width: 310,
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF091524) : Colors.white,
-                border: Border(
-                  right: BorderSide(
-                    color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+        if (isDesktop) {
+          return Scaffold(
+            key: mainScaffoldKey,
+            body: Row(
+              children: [
+                SizedBox(
+                  width: 280,
+                  child: SidebarDrawer(
+                    selectedIndex: _navIndex,
+                    onNewChat: () => _startNewChat(),
+                    onSelectNav: (idx) => setState(() => _navIndex = idx),
+                    onSelectChat: _openSpecificChat,
                   ),
                 ),
-              ),
-              child: const InfoPanel(),
+                Expanded(
+                  flex: 3,
+                  child: pages[_navIndex],
+                ),
+                Container(
+                  width: 310,
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF091524) : Colors.white,
+                    border: Border(
+                      right: BorderSide(
+                        color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                  ),
+                  child: const InfoPanel(),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
+          );
+        }
 
-    final selectedBottomIdx = _bottomTabToPage.indexOf(_navIndex);
-    final safeBottomIdx = selectedBottomIdx == -1 ? 0 : selectedBottomIdx;
+        final selectedBottomIdx = _bottomTabToPage.indexOf(_navIndex);
+        final safeBottomIdx = selectedBottomIdx == -1 ? 0 : selectedBottomIdx;
 
-    return Scaffold(
-      key: mainScaffoldKey,
-      drawer: Drawer(
-        width: 295,
-        backgroundColor: const Color(0xFF0B1120),
-        child: SidebarDrawer(
-          selectedIndex: _navIndex,
-          onNewChat: () {
-            Navigator.pop(context);
-            _startNewChat();
-          },
-          onSelectNav: (idx) {
-            Navigator.pop(context);
-            setState(() => _navIndex = idx);
-          },
-          onSelectChat: (chat) {
-            Navigator.pop(context);
-            _openSpecificChat(chat);
-          },
-        ),
-      ),
-      body: IndexedStack(
-        index: _navIndex,
-        children: pages,
-      ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF0D1526) : Colors.white,
-          border: Border(
-            top: BorderSide(
-              color: isDark ? Colors.white.withOpacity(0.06) : const Color(0xFFE2E8F0),
+        return Scaffold(
+          key: mainScaffoldKey,
+          drawer: Drawer(
+            width: 295,
+            backgroundColor: const Color(0xFF0B1120),
+            child: SidebarDrawer(
+              selectedIndex: _navIndex,
+              onNewChat: () {
+                Navigator.pop(context);
+                _startNewChat();
+              },
+              onSelectNav: (idx) {
+                Navigator.pop(context);
+                setState(() => _navIndex = idx);
+              },
+              onSelectChat: (chat) {
+                Navigator.pop(context);
+                _openSpecificChat(chat);
+              },
             ),
           ),
-        ),
-        child: NavigationBar(
-          selectedIndex: safeBottomIdx,
-          onDestinationSelected: (i) => setState(() => _navIndex = _bottomTabToPage[i]),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          height: 64,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          indicatorColor: const Color(0xFF0284C7).withOpacity(isDark ? 0.25 : 0.12),
-          destinations: [
-            NavigationDestination(
-              icon: const Icon(Icons.auto_awesome_outlined, size: 22),
-              selectedIcon: const Icon(Icons.auto_awesome_rounded, color: Color(0xFF0284C7), size: 22),
-              label: AppStrings.navChat,
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.explore_outlined, size: 22),
-              selectedIcon: const Icon(Icons.explore_rounded, color: Color(0xFF0284C7), size: 22),
-              label: AppStrings.navExplore,
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.calculate_outlined, size: 22),
-              selectedIcon: const Icon(Icons.calculate_rounded, color: Color(0xFF0284C7), size: 22),
-              label: AppStrings.navTools,
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.school_outlined, size: 22),
-              selectedIcon: const Icon(Icons.school_rounded, color: Color(0xFF0284C7), size: 22),
-              label: AppStrings.navStudents,
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.tune_rounded, size: 22),
-              selectedIcon: const Icon(Icons.tune_rounded, color: Color(0xFF0284C7), size: 22),
-              label: AppStrings.navSettings,
-            ),
-          ],
-        ),
-      ),
+          body: IndexedStack(
+            index: _navIndex,
+            children: pages,
+          ),
+          bottomNavigationBar: keyboardOpen
+              ? null
+              : Container(
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF0D1526) : Colors.white,
+                    border: Border(
+                      top: BorderSide(
+                        color: isDark ? Colors.white.withOpacity(0.06) : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                  ),
+                  child: NavigationBar(
+                    selectedIndex: safeBottomIdx,
+                    onDestinationSelected: (i) => setState(() => _navIndex = _bottomTabToPage[i]),
+                    backgroundColor: Colors.transparent,
+                    elevation: 0,
+                    height: 64,
+                    labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                    indicatorColor: const Color(0xFF0284C7).withOpacity(isDark ? 0.25 : 0.12),
+                    destinations: [
+                      NavigationDestination(
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 22),
+                        selectedIcon: const Icon(Icons.auto_awesome_rounded, color: Color(0xFF0284C7), size: 22),
+                        label: AppStrings.navChat,
+                      ),
+                      NavigationDestination(
+                        icon: const Icon(Icons.explore_outlined, size: 22),
+                        selectedIcon: const Icon(Icons.explore_rounded, color: Color(0xFF0284C7), size: 22),
+                        label: AppStrings.navExplore,
+                      ),
+                      NavigationDestination(
+                        icon: const Icon(Icons.calculate_outlined, size: 22),
+                        selectedIcon: const Icon(Icons.calculate_rounded, color: Color(0xFF0284C7), size: 22),
+                        label: AppStrings.navTools,
+                      ),
+                      NavigationDestination(
+                        icon: const Icon(Icons.school_outlined, size: 22),
+                        selectedIcon: const Icon(Icons.school_rounded, color: Color(0xFF0284C7), size: 22),
+                        label: AppStrings.navStudents,
+                      ),
+                      NavigationDestination(
+                        icon: const Icon(Icons.tune_rounded, size: 22),
+                        selectedIcon: const Icon(Icons.tune_rounded, color: Color(0xFF0284C7), size: 22),
+                        label: AppStrings.navSettings,
+                      ),
+                    ],
+                  ),
+                ),
+        );
+      },
     );
   }
 }

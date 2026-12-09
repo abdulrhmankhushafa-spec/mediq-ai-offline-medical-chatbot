@@ -8,12 +8,33 @@ import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
 import 'medical_safety_layer.dart';
 
-/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.2)
-/// - يدعم وضع الرد السريع (160 token) ووضع الرد المفصّل (400 token)
-/// - يدمج الملف الصحي الشخصي الذكي وتنبيهات الحساسية والأمراض المزمنة تلقائياً
-/// - يفحص التداخلات الدوائية تلقائياً عند ذكر أو تصوير أكثر من دواء
-/// - يولّد 3 أسئلة متابعة ذكية تلقائية بعد كل إجابة (مثل Gemini)
+/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.3)
+/// - يدعم 3 أوضاع سرعة:
+///   1) 'instant'  → إجابة فورية من قاعدة المعرفة الموثقة (~5ms بدون تشغيل LLM)
+///   2) 'fast'     → إجابة ذكية سريعة عبر Qwen2.5-3B (185 token)
+///   3) 'detailed' → شرح طبي مفصل ومنظم عبر Qwen2.5-3B (400 token)
+/// - يفهم نية السؤال (علاج / وقاية / أعراض / أسباب / متى أراجع الطبيب) لمنع تكرار نفس الفقرات
 class MedicalRagService {
+  static String _detectIntent(String query) {
+    final q = query.toLowerCase();
+    if (RegExp(r'(علاج|يعالج|اعالج|أعالج|دواء|تخفيف|تخلص|treat|cure|manage|therapy|med)').hasMatch(q)) {
+      return 'treatment';
+    }
+    if (RegExp(r'(وقاي|أقي|اقي|تجنب|منع|prevent|avoid|protect)').hasMatch(q)) {
+      return 'prevention';
+    }
+    if (RegExp(r'(أعراض|اعراض|علامات|symptom|sign)').hasMatch(q)) {
+      return 'symptoms';
+    }
+    if (RegExp(r'(أسباب|اسباب|سبب|لماذا|cause|why)').hasMatch(q)) {
+      return 'causes';
+    }
+    if (RegExp(r'(متى أراجع|متى اراجع|متى أزور|خطير|طوارئ|see a doctor|visit a doctor|emergency|red flag)').hasMatch(q)) {
+      return 'red_flags';
+    }
+    return 'general';
+  }
+
   static Future<Map<String, dynamic>> generateReplyAsync({
     required String query,
     required String knowledgeVersion,
@@ -21,13 +42,17 @@ class MedicalRagService {
     String? conversationTopic,
     String? ocrRawText,
     String? imagePath,
-    bool detailedMode = false,
+    String responseMode = 'fast', // 'instant' | 'fast' | 'detailed'
     void Function(String partialText)? onStreamUpdate,
   }) async {
     final totalSw = Stopwatch()..start();
     final isEn = ocrRawText != null && query.trim().isEmpty
         ? !AppStrings.isAr
         : AppStrings.isEnglishText(query);
+
+    final intent = _detectIntent(query);
+    final isDetailed = responseMode == 'detailed';
+    final isInstantOnly = responseMode == 'instant';
 
     // 1. فحص السلامة والطوارئ
     final safety = MedicalSafetyLayer.inspectInput(query);
@@ -47,7 +72,7 @@ class MedicalRagService {
     final personalWarnings = profile.checkPersonalWarnings(combinedForChecks, inEnglish: isEn);
     final interactions = DrugInteractionService.checkTextForMultipleDrugs(combinedForChecks);
 
-    // 4. البحث الهجين السريع في قاعدة المعرفة المحلية (~2ms) مع سياق المحادثة
+    // 4. البحث الهجين السريع في قاعدة المعرفة المحلية (~2ms) مع تثبيت موضوع المتابعة
     final searchQuery = ocrAnalysis != null && ocrAnalysis.medications.isNotEmpty
         ? ocrAnalysis.medications.first.genericName
         : (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty
@@ -63,19 +88,23 @@ class MedicalRagService {
     final hasGroundedMatch = searchRes.isHighConfidence && searchRes.chunks.isNotEmpty;
     final primary = hasGroundedMatch ? searchRes.chunks.first : null;
 
-    // 5. التوليد المحلي السريع عبر Qwen2.5-3B-Instruct (Fast 160 vs Detailed 400 tokens)
+    // 5. التوليد المحلي عبر Qwen2.5-3B (يُتخطى في وضع 'instant' لسرعة 5ms)
     String? llmAnswer;
-    String engineMode = 'hybrid_rag_grounded';
-    final targetMaxTokens = detailedMode ? 400 : 170;
+    String engineMode = isInstantOnly ? 'instant_kb_5ms' : 'hybrid_rag_grounded';
+    final targetMaxTokens = isDetailed ? 400 : 185;
 
-    if (Platform.isAndroid && LocalLlmService.instance.isReady) {
-      final lengthHint = detailedMode
-          ? (isEn ? 'Provide a thorough, well-structured explanation.' : 'قدّم شرحاً طبياً مفصلاً ومنظماً.')
-          : (isEn ? 'Be very concise, clear, and direct (3-5 short bullets).' : 'أجب بإيجاز شديد ووضوح مباشر (3-5 نقاط قصيرة).');
+    if (!isInstantOnly && Platform.isAndroid && LocalLlmService.instance.isReady) {
+      final lengthHint = isDetailed
+          ? (isEn
+              ? 'Provide a clear, thorough, well-structured clinical explanation with numbered steps.'
+              : 'قدّم شرحاً طبياً مفصلاً ومنظماً مع خطوات مرقمة واضحة.')
+          : (isEn
+              ? 'Answer the exact question directly in 3–5 concise, clear bullet points. Do NOT repeat previous answers.'
+              : 'أجب مباشرة على السؤال المحدد في 3 إلى 5 نقاط قصيرة وواضحة دون تكرار الإجابات السابقة.');
 
       final systemPrompt = isEn
-          ? 'You are MEDIQ AI, an accurate medical assistant. Answer in clear English with **bold** key terms and bullet points like Gemini. $lengthHint'
-          : 'أنت MEDIQ AI، مساعد طبي ذكي موثوق. أجب بالعربية الفصحى السلسة باستخدام **عريض** ونقاط منظمة مثل Gemini. $lengthHint';
+          ? 'You are MEDIQ AI, a reliable medical assistant like Gemini. Answer directly, accurately, and logically in English using **bold** terms and clean bullet/numbered lists. $lengthHint'
+          : 'أنت MEDIQ AI، مساعد طبي ذكي وموثوق بأسلوب Gemini. أجب بدقة ومنطقية مباشرة على سؤال المستخدم بالعربية الفصحى السلسة باستخدام **عريض** ونقاط منظمة. $lengthHint';
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -94,16 +123,26 @@ class MedicalRagService {
         );
       } else {
         if (primary != null) {
-          final snippet = primary.content.length > 320
-              ? '${primary.content.substring(0, 320)}...'
+          final snippet = primary.content.length > 420
+              ? '${primary.content.substring(0, 420)}...'
               : primary.content;
           userBuf.writeln(
             isEn
-                ? 'Reference (${primary.title}): $snippet'
-                : 'مرجع (${primary.title}): $snippet',
+                ? 'Verified medical context (${primary.title}): $snippet'
+                : 'سياق طبي موثق (${primary.title}): $snippet',
           );
         }
-        userBuf.writeln(query);
+        if (conversationTopic != null &&
+            conversationTopic.trim().isNotEmpty &&
+            HybridRagEngine.isFollowUpQuery(query)) {
+          userBuf.writeln(
+            isEn
+                ? 'Current topic: $conversationTopic\nUser follow-up question: $query'
+                : 'الموضوع الحالي: $conversationTopic\nسؤال المتابعة: $query',
+          );
+        } else {
+          userBuf.writeln(query);
+        }
       }
 
       final sb = StringBuffer();
@@ -128,7 +167,7 @@ class MedicalRagService {
       } catch (_) {}
     }
 
-    // 6. تجميع النص النهائي النظيف + التنبيهات الشخصية + التداخلات الدوائية
+    // 6. تجميع النص النهائي النظيف (مع تنسيق ذكي حسب نية السؤال في حال الاعتماد على قاعدة المعرفة)
     final outBuf = StringBuffer();
 
     if (personalWarnings.isNotEmpty) {
@@ -171,25 +210,12 @@ class MedicalRagService {
       outBuf.writeln(llmAnswer);
       if (primary != null) verifiedSource = primary.sourceName;
     } else if (primary != null) {
-      final lines = primary.content
-          .split('\n')
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .take(detailedMode ? 8 : 4)
-          .toList();
-      outBuf.writeln('**${primary.title}**');
-      outBuf.writeln();
-      for (final line in lines) {
-        outBuf.writeln('- $line');
-      }
-      if (primary.redFlags.trim().isNotEmpty) {
-        outBuf.writeln();
-        outBuf.writeln(
-          isEn
-              ? '⚠️ **Seek care if:** ${primary.redFlags.trim()}'
-              : '⚠️ **راجع الطبيب فوراً عند:** ${primary.redFlags.trim()}',
-        );
-      }
+      outBuf.writeln(_formatIntentAwareKbReply(
+        chunk: primary,
+        intent: intent,
+        isDetailed: isDetailed,
+        isEn: isEn,
+      ));
       verifiedSource = primary.sourceName;
     } else if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
       final preview = ocrRawText.length > 240 ? '${ocrRawText.substring(0, 240)}...' : ocrRawText;
@@ -217,6 +243,7 @@ class MedicalRagService {
     final followUps = _buildSuggestedFollowUps(
       category: category,
       ocrType: ocrAnalysis?.type,
+      intent: intent,
       inEnglish: isEn,
     );
 
@@ -249,21 +276,145 @@ class MedicalRagService {
     };
   }
 
-  /// توليد 3 أسئلة متابعة ذكية تلقائية حسب نوع الاستشارة
+  /// تنسيق ذكي موجّه بنية السؤال (علاج / وقاية / أعراض / علامات خطر) لمنع تكرار نفس البطاقة حرفياً
+  static String _formatIntentAwareKbReply({
+    required RetrievedMedicalChunk chunk,
+    required String intent,
+    required bool isDetailed,
+    required bool isEn,
+  }) {
+    final allLines = chunk.content
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    final sb = StringBuffer();
+
+    if (intent == 'red_flags') {
+      sb.writeln(
+        isEn
+            ? '**When to see a doctor for ${chunk.title}:**'
+            : '**متى يجب مراجعة الطبيب بخصوص ${chunk.title}؟**',
+      );
+      sb.writeln();
+      if (chunk.redFlags.trim().isNotEmpty) {
+        sb.writeln(
+          isEn
+              ? '🚨 **Seek urgent medical care if:** ${chunk.redFlags.trim()}'
+              : '🚨 **راجع الطبيب فوراً عند ظهور:** ${chunk.redFlags.trim()}',
+        );
+      } else {
+        sb.writeln(
+          isEn
+              ? '- If symptoms persist beyond 48–72 hours, worsen, or interfere with daily life.'
+              : '- إذا استمرت الأعراض أكثر من 48–72 ساعة أو ازدادت شدتها أو أثّرت على نشاطك اليومي.',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    if (intent == 'treatment') {
+      sb.writeln(
+        isEn ? '**Management & Care for ${chunk.title}:**' : '**العلاج والتعامل الطبي مع ${chunk.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines.where((l) => RegExp(r'(علاج|الإدارة|الرعاية|التعامل|الوقاية|دواء|تخفيف|تجنب|treatment|manage|care)').hasMatch(l.toLowerCase())).toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.take(3).toList();
+      for (int i = 0; i < chosen.length; i++) {
+        sb.writeln('${i + 1}. ${chosen[i]}');
+      }
+      sb.writeln(
+        isEn
+            ? '\n- Confirm the exact medication and dosage with a physician before starting treatment.'
+            : '\n- يُنصح بتأكيد الدواء والجرعة المناسبة مع الطبيب المختص حسب حالتك.',
+      );
+      if (chunk.redFlags.trim().isNotEmpty) {
+        sb.writeln();
+        sb.writeln(
+          isEn
+              ? '⚠️ **Seek care if:** ${chunk.redFlags.trim()}'
+              : '⚠️ **راجع الطبيب فوراً عند:** ${chunk.redFlags.trim()}',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    if (intent == 'prevention') {
+      sb.writeln(
+        isEn ? '**How to Prevent ${chunk.title}:**' : '**طرق الوقاية من ${chunk.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines.where((l) => RegExp(r'(الوقاية|تجنب|نصائح|الغذاء|نمط|prevent|avoid|lifestyle)').hasMatch(l.toLowerCase())).toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.reversed.take(2).toList().reversed.toList();
+      for (int i = 0; i < chosen.length; i++) {
+        sb.writeln('${i + 1}. ${chosen[i]}');
+      }
+      return sb.toString().trim();
+    }
+
+    if (intent == 'symptoms') {
+      sb.writeln(
+        isEn ? '**Key Symptoms of ${chunk.title}:**' : '**أبرز أعراض ${chunk.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines.where((l) => RegExp(r'(الأعراض|العلامات|التعريف|symptom|sign)').hasMatch(l.toLowerCase())).toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.take(3).toList();
+      for (final line in chosen) {
+        sb.writeln('- $line');
+      }
+      if (chunk.redFlags.trim().isNotEmpty) {
+        sb.writeln();
+        sb.writeln(
+          isEn
+              ? '⚠️ **Warning signs:** ${chunk.redFlags.trim()}'
+              : '⚠️ **علامات تستدعي الطبيب فوراً:** ${chunk.redFlags.trim()}',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    sb.writeln('**${chunk.title}**');
+    sb.writeln();
+    for (final line in allLines.take(isDetailed ? 8 : 4)) {
+      sb.writeln('- $line');
+    }
+    if (chunk.redFlags.trim().isNotEmpty) {
+      sb.writeln();
+      sb.writeln(
+        isEn
+            ? '⚠️ **Seek care if:** ${chunk.redFlags.trim()}'
+            : '⚠️ **راجع الطبيب فوراً عند:** ${chunk.redFlags.trim()}',
+      );
+    }
+    return sb.toString().trim();
+  }
+
   static List<String> _buildSuggestedFollowUps({
     required String category,
     String? ocrType,
+    required String intent,
     required bool inEnglish,
   }) {
     if (ocrType == 'lab_report' || category == 'الفحوصات') {
       return inEnglish
           ? ['How can I improve these levels?', 'What follow-up tests are needed?', 'When should I see a doctor?']
-          : ['كيف أحسّن هذه النتائج؟', 'ما الفحوصات المكملة؟', 'متى يجب مراجعة الطبيب؟'];
+          : ['كيف أحسّن هذه النتائج؟', 'ما الفحوصات المكملة؟', 'متى أراجع الطبيب؟'];
     }
     if (ocrType == 'medication' || category == 'الأدوية العامة') {
       return inEnglish
           ? ['What are the side effects?', 'Any drug interactions?', 'Best time to take it?']
           : ['ما هي الآثار الجانبية؟', 'هل له تداخلات دوائية؟', 'ما أفضل وقت لتناوله؟'];
+    }
+    if (intent == 'treatment') {
+      return inEnglish
+          ? ['How to prevent it?', 'What are its main symptoms?', 'When to visit a doctor?']
+          : ['كيف أقي نفسي منه؟', 'ما هي أعراضه؟', 'متى أراجع الطبيب؟'];
+    }
+    if (intent == 'prevention') {
+      return inEnglish
+          ? ['What is its treatment?', 'What are its causes?', 'When to visit a doctor?']
+          : ['ماهو علاجه؟', 'ما هي أسبابه؟', 'متى أراجع الطبيب؟'];
     }
     return inEnglish
         ? ['What is its treatment?', 'How to prevent it?', 'When to visit a doctor?']

@@ -20,244 +20,290 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final llm = LocalLlmService.instance;
+    return ListenableBuilder(
+      listenable: appController,
+      builder: (context, _) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final llm = LocalLlmService.instance;
 
-    return Scaffold(
-      appBar: MediqAppBar(
-        title: AppStrings.t('الإعدادات', 'Settings'),
-        onOpenDrawer: onOpenDrawer,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const OfflineStatusBanner(),
-          const SizedBox(height: 16),
+        return Scaffold(
+          appBar: MediqAppBar(
+            title: AppStrings.t('الإعدادات', 'Settings'),
+            onOpenDrawer: onOpenDrawer,
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              const OfflineStatusBanner(),
+              const SizedBox(height: 16),
 
-          _sectionHeader(AppStrings.t('الملف الصحي الشخصي الذكي', 'Smart Health Profile')),
-          _tile(
-            context,
-            Icons.health_and_safety_rounded,
-            AppStrings.t('الملف الصحي والحساسية الدوائية', 'Health Profile & Allergies'),
-            appController.healthProfile.isConfigured
-                ? AppStrings.t('مُفعّل ✓', 'Active ✓')
-                : AppStrings.t('إعداد', 'Set Up'),
-            () => showSmartHealthProfileSheet(context),
-          ),
-          const SizedBox(height: 12),
-          _sectionHeader(AppStrings.t('إعدادات العرض واللغة', 'Display & Language')),
-          _tile(
-            context,
-            Icons.translate_rounded,
-            AppStrings.t('لغة التطبيق', 'App Language'),
-            appController.isArabic ? 'العربية (AR)' : 'English (EN)',
-            appController.toggleLanguage,
-          ),
-          _tile(
-            context,
-            isDark ? Icons.dark_mode_outlined : Icons.wb_sunny_outlined,
-            AppStrings.t('المظهر', 'Appearance'),
-            isDark
-                ? AppStrings.t('الوضع الداكن', 'Dark Mode')
-                : AppStrings.t('الوضع الفاتح', 'Light Mode'),
-            appController.toggleTheme,
-          ),
-          _tile(
-            context,
-            Icons.text_fields_rounded,
-            AppStrings.t('حجم الخط', 'Font Size'),
-            appController.fontSizeLabel,
-            appController.cycleFontSize,
-          ),
+              _sectionHeader(AppStrings.t('الملف الصحي الشخصي الذكي', 'Smart Health Profile')),
+              _tile(
+                context,
+                Icons.health_and_safety_rounded,
+                AppStrings.t('الملف الصحي والحساسية الدوائية', 'Health Profile & Allergies'),
+                appController.healthProfile.isConfigured
+                    ? AppStrings.t('مُفعّل ✓', 'Active ✓')
+                    : AppStrings.t('إعداد', 'Set Up'),
+                () => showSmartHealthProfileSheet(context),
+              ),
+              const SizedBox(height: 12),
+              _sectionHeader(AppStrings.t('إعدادات العرض واللغة', 'Display & Language')),
+              _tile(
+                context,
+                Icons.translate_rounded,
+                AppStrings.t('لغة التطبيق', 'App Language'),
+                appController.isArabic ? 'العربية (AR)' : 'English (EN)',
+                appController.toggleLanguage,
+              ),
+              _tile(
+                context,
+                isDark ? Icons.dark_mode_outlined : Icons.wb_sunny_outlined,
+                AppStrings.t('المظهر', 'Appearance'),
+                isDark
+                    ? AppStrings.t('الوضع الداكن', 'Dark Mode')
+                    : AppStrings.t('الوضع الفاتح', 'Light Mode'),
+                appController.toggleTheme,
+              ),
+              _tile(
+                context,
+                Icons.text_fields_rounded,
+                AppStrings.t('حجم الخط', 'Font Size'),
+                appController.fontSizeLabel,
+                appController.cycleFontSize,
+              ),
 
-          const SizedBox(height: 14),
-          _sectionHeader(AppStrings.t('الخصوصية والأمان المحلي', 'Privacy & Local Security')),
-          _switchTile(
-            context,
-            icon: Icons.save_outlined,
-            title: AppStrings.t('حفظ سجل المحادثات محلياً', 'Save Chat History Locally'),
-            value: appController.saveChats,
-            onChanged: appController.toggleSaveChats,
-          ),
-          _switchTile(
-            context,
-            icon: Icons.lock_outline_rounded,
-            title: AppStrings.t('قفل المحادثات برمز مرور (PIN)', 'Lock History with PIN'),
-            value: appController.localLockEnabled,
-            onChanged: (v) async {
-              if (v) {
-                await _showSetPinDialog(context);
-              } else {
-                await appController.toggleLocalLock(false);
-              }
-            },
-          ),
-          _tile(
-            context,
-            Icons.delete_sweep_outlined,
-            AppStrings.t('مسح سجل المحادثات', 'Clear Saved Chats'),
-            '${appController.chats.length}',
-            () {
-              appController.clearAllChats();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    AppStrings.t('تم مسح سجل المحادثات ✓', 'Chat history cleared ✓'),
-                  ),
-                ),
-              );
-            },
-          ),
+              const SizedBox(height: 14),
+              _sectionHeader(AppStrings.t('الخصوصية والأمان المحلي', 'Privacy & Local Security')),
+              _switchTile(
+                context,
+                icon: Icons.save_outlined,
+                title: AppStrings.t('حفظ سجل المحادثات محلياً', 'Save Chat History Locally'),
+                value: appController.saveChats,
+                onChanged: appController.toggleSaveChats,
+              ),
+              _switchTile(
+                context,
+                icon: Icons.lock_outline_rounded,
+                title: AppStrings.t('قفل المحادثات برمز مرور (PIN)', 'Lock History with PIN'),
+                value: appController.localLockEnabled,
+                onChanged: (v) async {
+                  if (v) {
+                    await _showSetPinDialog(context);
+                  } else {
+                    await appController.toggleLocalLock(false);
+                  }
+                },
+              ),
+              _tile(
+                context,
+                Icons.delete_sweep_outlined,
+                AppStrings.t('مسح سجل المحادثات', 'Clear Saved Chats'),
+                '${appController.chats.length}',
+                () {
+                  appController.clearAllChats();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        AppStrings.t('تم مسح سجل المحادثات ✓', 'Chat history cleared ✓'),
+                      ),
+                    ),
+                  );
+                },
+              ),
 
-          const SizedBox(height: 14),
-          _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen2.5-3B)', 'Local AI Model (Qwen2.5-3B)')),
-          MediqCard(
-            margin: const EdgeInsets.only(bottom: 10),
-            borderColor: llm.isReady
-                ? const Color(0xFF10B981).withOpacity(0.5)
-                : const Color(0xFF0284C7).withOpacity(0.25),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  llm.statusMessage,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${AppStrings.t('الملف المستهدف:', 'Target file:')} ${LocalLlmService.targetModelFilename}',
-                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                ),
-                if (llm.detectedModelPath != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    llm.detectedModelPath!,
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Row(
+              const SizedBox(height: 14),
+              _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen2.5-3B)', 'Local AI Model (Qwen2.5-3B)')),
+              MediqCard(
+                margin: const EdgeInsets.only(bottom: 10),
+                borderColor: llm.isReady
+                    ? const Color(0xFF10B981).withOpacity(0.5)
+                    : const Color(0xFF0284C7).withOpacity(0.25),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: llm.state == LlmLoadState.loading
-                            ? null
-                            : () async {
-                                final ok = await llm.autoDetectAndLoad(requestPermission: true);
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        ok
-                                            ? AppStrings.t(
-                                                'تم تحميل النموذج المحلي بنجاح ✓',
-                                                'Local AI model loaded ✓',
-                                              )
-                                            : llm.statusMessage,
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                        icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: Text(
-                          AppStrings.t('فحص التنزيلات', 'Scan Downloads'),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0284C7),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
+                    Text(
+                      llm.statusMessage,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                     ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: llm.state == LlmLoadState.loading
-                          ? null
-                          : () async {
-                              final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-                              final path = picked?.files.single.path;
-                              if (path != null) {
-                                final ok = await llm.loadModelFromPath(path);
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        ok
-                                            ? AppStrings.t('تم تحميل الملف ✓', 'Model loaded ✓')
-                                            : llm.statusMessage,
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                      icon: const Icon(Icons.folder_open_rounded, size: 18),
-                      label: Text(
-                        AppStrings.t('اختيار يدوي', 'Browse'),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${AppStrings.t('الملف المستهدف:', 'Target file:')} ${LocalLlmService.targetModelFilename}',
+                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                     ),
+                    if (llm.detectedModelPath != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        llm.detectedModelPath!,
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
+                      ),
+                    ],
+                    if (llm.lastGenerationError != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Debug: ${llm.lastGenerationError}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10.5, color: Color(0xFFDC2626)),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: llm.state == LlmLoadState.loading
+                                ? null
+                                : () async {
+                                    final ok = await llm.autoDetectAndLoad(requestPermission: true);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            ok
+                                                ? AppStrings.t(
+                                                    'تم تحميل النموذج المحلي بنجاح ✓',
+                                                    'Local AI model loaded ✓',
+                                                  )
+                                                : llm.statusMessage,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(
+                              AppStrings.t('فحص التنزيلات', 'Scan Downloads'),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0284C7),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: llm.state == LlmLoadState.loading
+                              ? null
+                              : () async {
+                                  final picked = await FilePicker.platform.pickFiles(type: FileType.any);
+                                  final path = picked?.files.single.path;
+                                  if (path != null) {
+                                    final ok = await llm.loadModelFromPath(path);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            ok
+                                                ? AppStrings.t('تم تحميل الملف ✓', 'Model loaded ✓')
+                                                : llm.statusMessage,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.folder_open_rounded, size: 18),
+                          label: Text(
+                            AppStrings.t('اختيار يدوي', 'Browse'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (llm.isReady) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await llm.unloadModel();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    AppStrings.t(
+                                      'تم إفراغ النموذج من الذاكرة العشوائية (RAM) ✓',
+                                      'Model unloaded from RAM ✓',
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.memory_rounded, size: 17, color: Color(0xFFDC2626)),
+                          label: Text(
+                            AppStrings.t('إفراغ النموذج من الذاكرة (RAM)', 'Unload Model from RAM'),
+                            style: const TextStyle(fontSize: 12, color: Color(0xFFDC2626)),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: const Color(0xFFDC2626).withOpacity(0.4)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 14),
-          _sectionHeader(AppStrings.t('تحديث قاعدة المعرفة (Ed25519)', 'Knowledge Base Updates (Ed25519)')),
-          _tile(
-            context,
-            Icons.verified_outlined,
-            AppStrings.t('إصدار قاعدة المعرفة', 'Knowledge Version'),
-            '${appController.knowledgeVersion} (${appController.knowledgeRecordsCount})',
-            () {},
-          ),
-          _tile(
-            context,
-            Icons.system_update_alt_rounded,
-            AppStrings.t('تثبيت حزمة تحديث (.mediqpkg)', 'Install Update Package (.mediqpkg)'),
-            AppStrings.t('استيراد', 'Import'),
-            () async {
-              final res = await appController.installSignedKnowledgePackage();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(res.message),
-                    backgroundColor: res.success ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                    duration: const Duration(seconds: 4),
-                  ),
-                );
-              }
-            },
-          ),
-
-          const SizedBox(height: 16),
-          MediqCard(
-            padding: EdgeInsets.zero,
-            borderColor: const Color(0xFF0284C7).withOpacity(0.25),
-            child: ListTile(
-              onTap: () => Navigator.pushReplacement(
-                context,
-                MaterialPageRoute(builder: (_) => const SplashScreen()),
               ),
-              leading: const Icon(Icons.restart_alt_rounded, color: Color(0xFF0284C7)),
-              title: Text(
-                AppStrings.t('إعادة تشغيل التطبيق', 'Restart App Interface'),
-                style: const TextStyle(
-                  color: Color(0xFF0284C7),
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+
+              const SizedBox(height: 14),
+              _sectionHeader(AppStrings.t('تحديث قاعدة المعرفة (Ed25519)', 'Knowledge Base Updates (Ed25519)')),
+              _tile(
+                context,
+                Icons.verified_outlined,
+                AppStrings.t('إصدار قاعدة المعرفة', 'Knowledge Version'),
+                '${appController.knowledgeVersion} (${appController.knowledgeRecordsCount})',
+                () {},
+              ),
+              _tile(
+                context,
+                Icons.system_update_alt_rounded,
+                AppStrings.t('تثبيت حزمة تحديث (.mediqpkg)', 'Install Update Package (.mediqpkg)'),
+                AppStrings.t('استيراد', 'Import'),
+                () async {
+                  final res = await appController.installSignedKnowledgePackage();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(res.message),
+                        backgroundColor: res.success ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        duration: const Duration(seconds: 4),
+                      ),
+                    );
+                  }
+                },
+              ),
+
+              const SizedBox(height: 16),
+              MediqCard(
+                padding: EdgeInsets.zero,
+                borderColor: const Color(0xFF0284C7).withOpacity(0.25),
+                child: ListTile(
+                  onTap: () => Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SplashScreen()),
+                  ),
+                  leading: const Icon(Icons.restart_alt_rounded, color: Color(0xFF0284C7)),
+                  title: Text(
+                    AppStrings.t('إعادة تشغيل التطبيق', 'Restart App Interface'),
+                    style: const TextStyle(
+                      color: Color(0xFF0284C7),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -299,42 +345,10 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
-    if (ok == true && pinCtrl.text.trim().length >= 4) {
+    if (ok == true) {
       await LocalAuthService.instance.setPin(pinCtrl.text.trim());
       await appController.toggleLocalLock(true);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppStrings.t('تم تفعيل القفل المحلي ✓', 'Local PIN lock enabled ✓'),
-            ),
-          ),
-        );
-      }
     }
-  }
-
-  Widget _switchTile(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return MediqCard(
-      padding: EdgeInsets.zero,
-      margin: const EdgeInsets.only(bottom: 10),
-      child: SwitchListTile.adaptive(
-        value: value,
-        onChanged: onChanged,
-        activeColor: const Color(0xFF0EA5E9),
-        secondary: Icon(icon, color: const Color(0xFF0284C7), size: 22),
-        title: Text(
-          title,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-        ),
-      ),
-    );
   }
 
   Widget _tile(
@@ -345,30 +359,43 @@ class SettingsScreen extends StatelessWidget {
     VoidCallback onTap,
   ) {
     return MediqCard(
+      margin: const EdgeInsets.only(bottom: 8),
       padding: EdgeInsets.zero,
-      margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         onTap: onTap,
         leading: Icon(icon, color: const Color(0xFF0284C7), size: 22),
-        title: Text(
-          title,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               trailing,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Color(0xFF0284C7),
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
             ),
             const SizedBox(width: 4),
             const Icon(Icons.chevron_right_rounded, size: 18, color: Color(0xFF94A3B8)),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _switchTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return MediqCard(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.zero,
+      child: SwitchListTile(
+        secondary: Icon(icon, color: const Color(0xFF0284C7), size: 22),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+        value: value,
+        activeColor: const Color(0xFF0284C7),
+        onChanged: onChanged,
       ),
     );
   }

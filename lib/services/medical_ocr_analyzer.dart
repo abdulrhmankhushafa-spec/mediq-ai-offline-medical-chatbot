@@ -1,5 +1,6 @@
 /// محلل ذكي محلي لنتائج الفحوصات المخبرية والأدوية المستخلصة عبر OCR
-/// يغطي أكثر من 30 فحصاً مخبرياً شائعاً وأكثر من 65 اسماً تجارياً وعلمياً للأدوية المتداولة.
+/// يتضمن طبقة تنظيف تلقائية لنص OCR قبل التحليل (تصحيح O/0 و l/1 وكسر الأسطر)
+/// ويغطي 28+ فحصاً مخبرياً شائعاً و65+ اسماً تجارياً وعلمياً للأدوية المتداولة.
 class OcrMedicalAnalysis {
   final String type; // 'lab_report', 'medication', 'general_medical'
   final List<LabFinding> labFindings;
@@ -110,7 +111,6 @@ class LabFinding {
     return inEnglish ? 'Within normal reference range.' : 'ضمن النطاق الطبيعي.';
   }
 
-  /// نسبة موضع القيمة على الشريط المرئي (0.0 .. 1.0)
   double get normalizedRatio {
     final span = (max - min).abs();
     if (span <= 0) return 0.5;
@@ -188,7 +188,7 @@ class MedicalOcrAnalyzer {
   static const List<_LabSpec> _labSpecs = [
     _LabSpec(nameEn: 'Hemoglobin (Hb)', nameAr: 'الهيموجلوبين', patterns: ['hemoglobin', 'haemoglobin', 'hgb', 'hb'], min: 12.0, max: 17.5, unit: 'g/dL', lowAr: 'يشير غالباً إلى فقر الدم (الأنيميا) أو نقص الحديد.', highAr: 'قد يرتبط بالجفاف أو التدخين أو زيادة كريات الدم.', lowEn: 'Often indicates anemia or iron deficiency.', highEn: 'May be linked to dehydration or elevated red cell mass.'),
     _LabSpec(nameEn: 'WBC', nameAr: 'كريات الدم البيضاء', patterns: ['wbc', 'white blood cell', 'leukocyte'], min: 4.0, max: 11.0, unit: 'x10³/µL', lowAr: 'قد يرتبط بعدوى فيروسية أو ضعف المناعة.', highAr: 'يشير غالباً إلى التهاب أو عدوى بكتيرية.', lowEn: 'May reflect viral infection or immune suppression.', highEn: 'Often indicates infection or inflammation.'),
-    _LabSpec(nameEn: 'RBC', nameAr: 'كريات الدم الحمراء', patterns: ['rbc', 'red blood cell'], min: 4.2, max: 5.9, unit: 'x10⁶/µL', lowAr: 'يرتبط بفقر الدم أو نقص التغذية.', highAr: 'قد يرتبط بالجفاف أو ارتفاع الارتفاعات.', lowEn: 'Associated with anemia or blood loss.', highEn: 'May reflect dehydration or polycythemia.'),
+    _LabSpec(nameEn: 'RBC', nameAr: 'كريات الدم الحمراء', patterns: ['rbc', 'red blood cell'], min: 4.2, max: 5.9, unit: 'x10⁶/µL', lowAr: 'يرتبط بفقر الدم أو نقص التغذية.', highAr: 'قد يرتبط بالجفاف أو المرتفعات.', lowEn: 'Associated with anemia or blood loss.', highEn: 'May reflect dehydration or polycythemia.'),
     _LabSpec(nameEn: 'Hematocrit (HCT)', nameAr: 'الهيماتوكريت', patterns: ['hematocrit', 'hct', 'pcv'], min: 36, max: 52, unit: '%', lowAr: 'يدل على فقر دم أو نقص كريات الدم الحمراء.', highAr: 'يدل غالباً على الجفاف أو لزوجة الدم.', lowEn: 'Suggests anemia.', highEn: 'Often indicates dehydration.'),
     _LabSpec(nameEn: 'MCV', nameAr: 'متوسط حجم الكرية', patterns: ['mcv'], min: 80, max: 100, unit: 'fL', lowAr: 'فقر دم صغير الكريات (غالباً نقص حديد أو ثلاسيميا).', highAr: 'فقر دم كبير الكريات (غالباً نقص فيتامين B12 أو الفوليك).', lowEn: 'Microcytic (iron deficiency or thalassemia).', highEn: 'Macrocytic (B12 or folate deficiency).'),
     _LabSpec(nameEn: 'Platelets (PLT)', nameAr: 'الصفائح الدموية', patterns: ['platelets', 'platelet', 'plt'], min: 150, max: 450, unit: 'x10³/µL', lowAr: 'يزيد خطر النزف (شائع في حمى الضنك وبعض العدوى).', highAr: 'قد يرتفع مع الالتهابات أو نقص الحديد.', lowEn: 'Low platelets increase bleeding risk (e.g. dengue).', highEn: 'May rise reactively with inflammation or iron deficiency.'),
@@ -237,8 +237,28 @@ class MedicalOcrAnalyzer {
     MedicationInfo(genericName: 'Iron / Folic Acid / Vitamin D3 / B12', nameAr: 'فيتامينات ومكملات', brands: ['feroglobin', 'ferrous', 'folic acid', 'vitamin d3', 'cholecalciferol', 'neurobion', 'vitamin b12', 'osteocare'], categoryAr: 'مكملات وفيتامينات', categoryEn: 'Vitamins & Supplements', usesAr: 'تعويض نقص الحديد والفيتامينات.', usesEn: 'Corrects iron and vitamin deficiencies.', precautionsAr: 'افصل الحديد عن الشاي والقهوة والحليب.', precautionsEn: 'Separate iron from tea, coffee, and milk.'),
   ];
 
+  /// تنظيف النص المستخلص من OCR قبل استخراج القيم المخبرية
+  /// يعالج أخطاء القراءة الشائعة مثل (O → 0)، (l/I → 1 داخل الأرقام)، والفواصل العشرية المكسورة
+  static String cleanOcrText(String raw) {
+    var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    // Replace comma decimal separators between digits (e.g. "12,4" -> "12.4")
+    text = text.replaceAllMapped(RegExp(r'(\d),(\d)'), (m) => '${m.group(1)}.${m.group(2)}');
+    // Fix O/o misread inside numeric tokens (e.g. "1O.5" -> "10.5", "O.8" -> "0.8")
+    text = text.replaceAllMapped(RegExp(r'(\d)[Oo](\d|\.)'), (m) => '${m.group(1)}0${m.group(2)}');
+    text = text.replaceAllMapped(RegExp(r'(\d|\.)[Oo](\d)'), (m) => '${m.group(1)}0${m.group(2)}');
+    text = text.replaceAllMapped(RegExp(r'\b[Oo]\.(\d)'), (m) => '0.${m.group(1)}');
+    // Fix l/I misread inside numeric tokens (e.g. "1l.2" -> "11.2")
+    text = text.replaceAllMapped(RegExp(r'(\d)[lI](\d|\.)'), (m) => '${m.group(1)}1${m.group(2)}');
+    text = text.replaceAllMapped(RegExp(r'(\d|\.)[lI](\d)'), (m) => '${m.group(1)}1${m.group(2)}');
+    // Collapse broken line-wraps between a lab name and its numeric value
+    text = text.replaceAll(RegExp(r'\n+'), '  ');
+    text = text.replaceAll(RegExp(r'[ \t]{3,}'), '  ');
+    return text.trim();
+  }
+
   static OcrMedicalAnalysis analyze(String extractedText) {
-    final lower = extractedText.toLowerCase();
+    final cleaned = cleanOcrText(extractedText);
+    final lower = cleaned.toLowerCase();
     final foundLabs = <LabFinding>[];
     final seenLabs = <String>{};
 
@@ -303,7 +323,7 @@ class MedicalOcrAnalyzer {
       type: type,
       labFindings: foundLabs,
       medications: foundMeds,
-      rawText: extractedText,
+      rawText: cleaned,
     );
   }
 }

@@ -57,10 +57,11 @@ class _CachedEmbedding {
   });
 }
 
-/// محرك البحث الهجين السريع (Hybrid Retrieval Engine)
-/// - يخزن المتجهات الدلالية (384d) في الذاكرة لتقليص زمن البحث إلى ~2ms
-/// - يفهم أسئلة المتابعة (مثل: "ماهو علاجه" / "what is its treatment") بدمجها مع موضوع المحادثة السابق
-/// - يطبق عتبة ثقة دقيقة لمنع استرجاع مواضيع غير ذات صلة
+/// محرك البحث الهجين السريع (Hybrid Retrieval Engine v1.3)
+/// - تطبيع اللهجات العربية والأخطاء الإملائية الشائعة قبل البحث
+/// - كاش في الذاكرة لمتجهات 384d (~2ms)
+/// - تثبيت موضوع المحادثة عند أسئلة المتابعة (مثل: "ماهو علاجه؟"، "كيف أقي نفسي منه؟")
+/// - عتبة ثقة دقيقة لمنع استرجاع مواضيع غير ذات صلة
 class HybridRagEngine {
   HybridRagEngine._();
   static final HybridRagEngine instance = HybridRagEngine._();
@@ -71,9 +72,76 @@ class HybridRagEngine {
 
   List<_CachedEmbedding>? _cachedEmbeddings;
 
+  /// قاموس تطبيع اللهجة اليمنية والعربية الدارجة إلى المصطلح الطبي الفصيح
+  static const Map<String, String> _dialectMap = {
+    'وجع راس': 'صداع',
+    'وجع رأس': 'صداع',
+    'راسي يوجعني': 'صداع',
+    'رأسي يوجعني': 'صداع',
+    'سخونة': 'حمى ارتفاع الحرارة',
+    'سخونه': 'حمى ارتفاع الحرارة',
+    'حرارة عالية': 'حمى ارتفاع الحرارة',
+    'كحة': 'سعال',
+    'كحه': 'سعال',
+    'زكام': 'نزلة برد زكام',
+    'رشح': 'نزلة برد التهاب الجيوب',
+    'ضغطي طالع': 'ارتفاع ضغط الدم',
+    'ضغطي مرتفع': 'ارتفاع ضغط الدم',
+    'ضغطي نازل': 'انخفاض ضغط الدم',
+    'ضغطي هابط': 'انخفاض ضغط الدم',
+    'هبوط سكر': 'انخفاض سكر الدم',
+    'سكر نازل': 'انخفاض سكر الدم',
+    'سكر طالع': 'ارتفاع سكر الدم السكري',
+    'صفار': 'يرقان البيليروبين',
+    'مغص في المعدة': 'ألم البطن التهاب المعدة مغص',
+    'مغص بالمعدة': 'ألم البطن التهاب المعدة مغص',
+    'مغص في البطن': 'ألم البطن مغص القولون',
+    'مغص': 'ألم البطن مغص',
+    'وجع بطن': 'ألم البطن',
+    'وجع معدة': 'التهاب المعدة ألم البطن',
+    'حرقان': 'ارتجاع المريء الحموضة',
+    'حرقان معدة': 'ارتجاع المريء الحموضة',
+    'دوخة': 'الدوار الدوخة',
+    'دوخه': 'الدوار الدوخة',
+    'دوار': 'الدوار الدوخة',
+    'ضيق نفس': 'ضيق التنفس الربو',
+    'كتمة': 'ضيق التنفس الربو',
+    'كتمه': 'ضيق التنفس الربو',
+    'اسهال': 'الإسهال الجفاف',
+    'إسهال': 'الإسهال الجفاف',
+    'امساك': 'الإمساك',
+    'إمساك': 'الإمساك',
+    'استفراغ': 'القيء الغثيان',
+    'طرش': 'القيء الغثيان',
+    'تطريش': 'القيء الغثيان',
+    'حكة': 'الحساسية الطفح الجلدي',
+    'حكه': 'الحساسية الطفح الجلدي',
+    'حساسية': 'الحساسية',
+    'فقر دم': 'فقر الدم الأنيميا',
+    'انيميا': 'فقر الدم الأنيميا',
+    'أنيميا': 'فقر الدم الأنيميا',
+    'التهاب بول': 'التهاب المسالك البولية',
+    'حرقان بول': 'التهاب المسالك البولية',
+    'وجع ضرس': 'ألم الأسنان',
+    'وجع اسنان': 'ألم الأسنان',
+    'وجع حلق': 'التهاب الحلق اللوزتين',
+    'لوز': 'التهاب اللوزتين الحلق',
+  };
+
   /// مسح الكاش عند تثبيت حزمة تحديث جديدة لقاعدة المعرفة
   void invalidateCache() {
     _cachedEmbeddings = null;
+  }
+
+  /// تطبيع اللهجة العامية والأخطاء الشائعة
+  static String normalizeDialect(String input) {
+    var out = input.trim();
+    for (final entry in _dialectMap.entries) {
+      if (out.contains(entry.key)) {
+        out = out.replaceAll(entry.key, entry.value);
+      }
+    }
+    return out;
   }
 
   Future<List<_CachedEmbedding>> _getEmbeddingsCache() async {
@@ -97,17 +165,26 @@ class HybridRagEngine {
     return list;
   }
 
-  /// كشف الأسئلة القصيرة التي تعتمد على السياق السابق (مثل: "ماهو علاجه"، "وما أعراضه؟"، "treatment?")
-  static bool _isFollowUpQuery(String q) {
-    final trimmed = q.trim().toLowerCase();
+  /// كشف دقيق لأسئلة المتابعة التي تشير للموضوع السابق (لمنع القفز لمواضيع خاطئة مثل "نفسي" → الصحة النفسية)
+  static bool isFollowUpQuery(String q) {
+    final trimmed = q.trim().toLowerCase().replaceAll('؟', '').replaceAll('?', '');
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.length <= 4) {
+    if (words.length <= 6) {
       const followUpMarkers = [
-        'علاجه', 'علاجها', 'اعراضه', 'أعراضه', 'اسبابه', 'أسبابه', 'الوقاية منه',
-        'هل هو خطير', 'ماهو علاجه', 'ما هو علاجه', 'كيف يعالج', 'كيف اعالجه',
-        'جرعته', 'مضاعفاته', 'فحوصاته', 'تشخيصه', 'متى ازور الطبيب',
-        'treatment', 'its treatment', 'symptoms', 'causes', 'prevention',
-        'side effects', 'how to treat', 'is it dangerous', 'cure',
+        'علاجه', 'علاجها', 'اعراضه', 'أعراضه', 'اعراضها', 'أعراضها',
+        'اسبابه', 'أسبابه', 'اسبابها', 'أسبابها', 'الوقاية منه', 'الوقاية منها',
+        'كيف أقي نفسي منه', 'كيف اقي نفسي منه', 'كيف أقي نفسي منها', 'كيف اقي نفسي منها',
+        'أقي نفسي منه', 'اقي نفسي منه', 'وقايته', 'الوقايه منه',
+        'هل هو خطير', 'هل هي خطيرة', 'ماهو علاجه', 'ما هو علاجه',
+        'كيف يعالج', 'كيف اعالجه', 'كيف أعالجه', 'كيف اتعامل معه', 'كيف أتعامل معه',
+        'جرعته', 'مضاعفاته', 'فحوصاته', 'تشخيصه', 'الآثار الجانبية', 'الاثار الجانبية',
+        'تداخلات دوائية', 'أفضل وقت لتناوله', 'افضل وقت لتناوله',
+        'متى أراجع الطبيب', 'متى اراجع الطبيب', 'متى ازور الطبيب', 'متى أزور الطبيب',
+        'كيف أحسن هذه النتائج', 'كيف احسن هذه النتائج', 'ما الفحوصات المكملة',
+        'treatment', 'its treatment', 'symptoms', 'causes', 'prevention', 'prevent it',
+        'how to prevent', 'side effects', 'how to treat', 'is it dangerous', 'cure',
+        'when to visit a doctor', 'when should i see a doctor', 'drug interactions',
+        'best time to take', 'improve these levels', 'follow-up tests',
       ];
       if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
     }
@@ -120,8 +197,11 @@ class HybridRagEngine {
       'ما', 'ماهو', 'ماهي', 'هو', 'هي', 'في', 'من', 'عن', 'على', 'الى', 'إلى',
       'هل', 'كيف', 'متى', 'لماذا', 'علاج', 'علاجه', 'دواء', 'اعراض', 'أعراض',
       'اسباب', 'أسباب', 'فحص', 'مرض', 'المرض', 'طبي', 'معلومة', 'اشرح', 'لي',
+      'لدي', 'عندي', 'احس', 'أحس', 'اشعر', 'أشعر', 'أقي', 'اقي', 'نفسي', 'منه', 'منها',
+      'أراجع', 'اراجع', 'الطبيب', 'الوقاية', 'تجنب', 'افضل', 'أفضل', 'وقت',
       'what', 'is', 'are', 'the', 'of', 'for', 'how', 'to', 'treat', 'treatment',
       'symptoms', 'causes', 'about', 'me', 'tell', 'explain', 'and', 'or', 'in',
+      'prevent', 'doctor', 'visit', 'have', 'my', 'it', 'its',
     };
     return SemanticEmbedderService.normalizeText(text)
         .split(RegExp(r'\s+'))
@@ -137,13 +217,16 @@ class HybridRagEngine {
     final sw = Stopwatch()..start();
     await SemanticEmbedderService.instance.initialize();
 
-    // Expand short follow-up queries with the previous conversation topic
-    String effectiveQuery = query.trim();
-    if (conversationTopic != null &&
+    final isFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
-        _isFollowUpQuery(effectiveQuery)) {
-      effectiveQuery = '${conversationTopic.trim()} $effectiveQuery';
-    }
+        isFollowUpQuery(query);
+
+    // If this is a follow-up question ("ماهو علاجه؟", "كيف أقي نفسي منه؟"),
+    // lock the retrieval strictly onto the established conversationTopic so generic
+    // words like "نفسي" never hijack the search to an unrelated article!
+    final String effectiveQuery = isFollowUp
+        ? normalizeDialect(conversationTopic.trim())
+        : normalizeDialect(query.trim());
 
     final normalized = SemanticEmbedderService.normalizeText(effectiveQuery);
     if (normalized.isEmpty) {
@@ -210,11 +293,10 @@ class HybridRagEngine {
         '${m['title'] ?? ''} ${m['english_term'] ?? ''}',
       );
 
-      // Check whether any meaningful query token actually hits the title or English term
       final titleHit = queryTokens.isNotEmpty &&
           queryTokens.any((tok) => titleNorm.contains(tok));
 
-      // Strict noise gate: prevent generic words like "علاج" from pulling unrelated articles
+      // Strict noise gate: prevent generic words from pulling unrelated articles
       if (!titleHit && vSim < 0.24) {
         if (fRank == null || vSim < 0.16) continue;
       }
@@ -222,7 +304,7 @@ class HybridRagEngine {
       double score = 0.0;
       if (fRank != null) score += _weightFts / (_rrfK + fRank);
       if (vRank != null && vSim > 0.08) score += _weightVec / (_rrfK + vRank);
-      if (titleHit) score += 0.015; // Strong boost when title directly matches the medical topic
+      if (titleHit) score += 0.015;
 
       fused.add(
         RetrievedMedicalChunk(

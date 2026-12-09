@@ -9,14 +9,14 @@ import '../services/local_llm_service.dart';
 import '../services/medical_rag_service.dart';
 import '../services/semantic_embedder_service.dart';
 
-/// وحدة التحكم بالحالة والبيانات (MVVM ViewModel)
+/// وحدة التحكم بالحالة والبيانات (MVVM ViewModel v1.3)
 class AppController extends ChangeNotifier {
   bool isInitialized = false;
   String initStatusText = 'جاري تهيئة المساعد الطبي الذكي...';
 
   bool isDarkMode = false;
   String language = 'العربية'; // 'العربية' | 'English'
-  bool detailedResponseMode = false; // false = Fast (170 tok), true = Detailed (400 tok)
+  String responseMode = 'fast'; // 'instant' (5ms KB) | 'fast' (185 tok) | 'detailed' (400 tok)
   String fontSizeLabel = 'متوسط';
   bool saveChats = true;
   bool notificationsEnabled = true;
@@ -25,7 +25,7 @@ class AppController extends ChangeNotifier {
   bool isAppUnlocked = true;
 
   String knowledgeVersion = '2026.1';
-  int knowledgeRecordsCount = 119;
+  int knowledgeRecordsCount = 178;
   String searchQuery = '';
   bool showFavoritesOnly = false;
 
@@ -37,6 +37,7 @@ class AppController extends ChangeNotifier {
   final List<Map<String, dynamic>> chats = [];
 
   bool get isArabic => language == 'العربية';
+  bool get detailedResponseMode => responseMode == 'detailed';
 
   AppController() {
     LocalLlmService.instance.addListener(notifyListeners);
@@ -54,15 +55,19 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       await SemanticEmbedderService.instance.initialize();
 
-      // Load persisted settings & Smart Health Profile
       final darkStr = await MediqDatabase.instance.getSetting('theme_dark');
       isDarkMode = darkStr == 'true';
       final savedLang = await MediqDatabase.instance.getSetting('app_lang');
       if (savedLang == 'English' || savedLang == 'العربية') {
         language = savedLang!;
       }
-      detailedResponseMode =
-          (await MediqDatabase.instance.getSetting('detailed_mode')) == 'true';
+      final savedMode = await MediqDatabase.instance.getSetting('response_mode');
+      if (savedMode == 'instant' || savedMode == 'fast' || savedMode == 'detailed') {
+        responseMode = savedMode!;
+      } else {
+        final legacyDetailed = await MediqDatabase.instance.getSetting('detailed_mode');
+        responseMode = legacyDetailed == 'true' ? 'detailed' : 'fast';
+      }
       fontSizeLabel = await MediqDatabase.instance.getSetting('font_size') ?? 'متوسط';
       saveChats = (await MediqDatabase.instance.getSetting('save_chats')) != 'false';
       notificationsEnabled =
@@ -85,8 +90,6 @@ class AppController extends ChangeNotifier {
         chats.addAll(InitialMedicalData.defaultChats);
       }
 
-      initStatusText = 'جاري تجهيز النموذج المحلي...';
-      notifyListeners();
       LocalLlmService.instance.autoDetectAndLoad(requestPermission: true);
 
       isInitialized = true;
@@ -139,11 +142,19 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleResponseMode() {
-    detailedResponseMode = !detailedResponseMode;
-    MediqDatabase.instance.setSetting('detailed_mode', detailedResponseMode.toString());
+  void cycleResponseMode() {
+    if (responseMode == 'fast') {
+      responseMode = 'detailed';
+    } else if (responseMode == 'detailed') {
+      responseMode = 'instant';
+    } else {
+      responseMode = 'fast';
+    }
+    MediqDatabase.instance.setSetting('response_mode', responseMode);
     notifyListeners();
   }
+
+  void toggleResponseMode() => cycleResponseMode();
 
   Future<void> saveHealthProfile(SmartHealthProfile profile) async {
     await HealthProfileService.instance.save(profile);
@@ -250,6 +261,7 @@ class AppController extends ChangeNotifier {
 
   Future<Map<String, dynamic>> generateReplyAsync(
     String q, {
+    String? conversationId,
     List<Map<String, String>> history = const [],
     String? conversationTopic,
     String? ocrRawText,
@@ -263,13 +275,40 @@ class AppController extends ChangeNotifier {
       conversationTopic: conversationTopic,
       ocrRawText: ocrRawText,
       imagePath: imagePath,
-      detailedMode: detailedResponseMode,
+      responseMode: responseMode,
       onStreamUpdate: onStreamUpdate,
     );
 
+    final effectiveConvId = (conversationId != null &&
+            conversationId.isNotEmpty &&
+            !conversationId.startsWith('new'))
+        ? conversationId
+        : reply['id'].toString();
+    reply['conversationId'] = effectiveConvId;
+
     if (saveChats) {
-      chats.insert(0, reply);
-      await MediqDatabase.instance.saveConversationExchange(reply);
+      final existingIdx = chats.indexWhere((c) => c['id'].toString() == effectiveConvId);
+      if (existingIdx != -1) {
+        final existing = chats[existingIdx];
+        final list = List<Map<String, dynamic>>.from(
+          (existing['exchanges'] as List?)?.cast<Map<String, dynamic>>() ??
+              [Map<String, dynamic>.from(existing)],
+        );
+        list.add(reply);
+        existing['exchanges'] = list;
+        existing['time'] = isArabic ? 'الآن' : 'Now';
+        chats.removeAt(existingIdx);
+        chats.insert(0, existing);
+      } else {
+        final convEntry = Map<String, dynamic>.from(reply);
+        convEntry['id'] = effectiveConvId;
+        convEntry['exchanges'] = [reply];
+        chats.insert(0, convEntry);
+      }
+      await MediqDatabase.instance.saveConversationExchange(
+        reply,
+        conversationId: effectiveConvId,
+      );
       notifyListeners();
     }
     return reply;
