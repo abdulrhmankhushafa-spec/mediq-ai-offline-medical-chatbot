@@ -397,6 +397,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
     );
+    editCtrl.dispose();
     if (saved != null && mounted) {
       setState(() => _stagedOcrText = saved);
     }

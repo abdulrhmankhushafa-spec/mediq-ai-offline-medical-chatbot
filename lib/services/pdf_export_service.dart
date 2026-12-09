@@ -22,6 +22,8 @@ class PdfExportService {
         .replaceAll('↓', '(Low)')
         .replaceAll('—', '-')
         .replaceAll('–', '-')
+        .replaceAll('\u200E', '')
+        .replaceAll('\u200F', '')
         // Strip non-BMP emojis and special symbols not present in NotoSansArabic
         .replaceAll(RegExp(r'[\u{1F000}-\u{1FFFF}\u2600-\u27BF]', unicode: true), '')
         .trim();

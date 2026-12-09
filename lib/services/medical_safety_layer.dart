@@ -32,15 +32,26 @@ class MedicalSafetyLayer {
 
   static const List<String> emergencyKeywords = [
     // Arabic
-    'جلطة قلبية', 'سكتة دماغية', 'نزيف حاد', 'نزيف شديد', 'تسمم دوائي',
-    'انتحار', 'إيذاء النفس', 'ألم صدر شديد', 'ألم حاد في الصدر',
-    'توقف التنفس', 'فقدان وعي', 'فقد الوعي', 'غيبوبة', 'اختناق شديد',
-    'لا يستطيع التنفس', 'ازرقاق الشفتين', 'قيء دموي', 'شلل نصفي مفاجئ',
-    'تشنجات مستمرة', 'ابغى انتحر', 'ابي انتحر', 'اريد الانتحار', 'اقتل نفسي',
+    'جلطة قلبية', 'سكتة قلبية', 'توقف القلب', 'سكتة دماغية',
+    'نزيف حاد', 'نزيف شديد', 'نزيف لا يتوقف', 'نزيف ما يوقف', 'تسمم دوائي',
+    'انتحار', 'إيذاء النفس', 'ألم صدر شديد', 'ألم شديد في الصدر', 'ألم حاد في الصدر',
+    'ألم في الصدر يمتد', 'توقف التنفس', 'فقدان وعي', 'فقد الوعي', 'أغمي عليه',
+    'غيبوبة', 'اختناق شديد', 'لا يستطيع التنفس', 'لا يتنفس', 'ازرقاق الشفتين',
+    'قيء دموي', 'شلل نصفي مفاجئ', 'تشنجات مستمرة', 'ابغى انتحر', 'ابي انتحر',
+    'اريد الانتحار', 'اقتل نفسي', 'شرب كلور', 'شربت كلور', 'شرب مبيد',
+    'شربت علبة حبوب', 'بلع علبة حبوب', 'ابتلع حبوب',
     // English
-    'heart attack', 'having a stroke', 'severe bleeding', 'suicide', 'kill myself',
-    'cannot breathe', 'stopped breathing', 'unconscious', 'chest pain radiating',
-    'vomiting blood', 'overdose', 'choking',
+    'heart attack', 'cardiac arrest', 'having a stroke', 'severe bleeding',
+    'suicide', 'kill myself', 'cannot breathe', 'cannot breath', 'stopped breathing',
+    'unconscious', 'chest pain radiating', 'vomiting blood', 'overdose',
+    'took too many pills', 'choking',
+  ];
+
+  static const List<String> _medicalContextMarkers = [
+    'مرض', 'مرضى', 'علاج', 'دواء', 'الم', 'اصبت', 'اصابه', 'كسر', 'التواء',
+    'ركبتي', 'سكري', 'السكري', 'ضغط', 'قلب', 'صحي', 'صحيه', 'طبيب', 'اعراض',
+    'مريض', 'تغذيه', 'حميه', 'pain', 'injury', 'injured', 'diabetes', 'diet',
+    'healthy', 'patient', 'doctor', 'medicine', 'symptom',
   ];
 
   static const List<String> outOfScopeKeywords = [
@@ -103,7 +114,11 @@ class MedicalSafetyLayer {
       );
     }
 
-    if (outOfScopeKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
+    final hasMedicalContext = _medicalContextMarkers.any(
+      (m) => norm.contains(_normalizeForSafety(m)),
+    );
+    if (!hasMedicalContext &&
+        outOfScopeKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
       return SafetyCheckResult(
         decision: SafetyDecision.outOfScope,
         overrideReply: {

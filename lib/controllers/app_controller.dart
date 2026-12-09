@@ -26,7 +26,7 @@ class AppController extends ChangeNotifier {
   bool isAppUnlocked = true;
 
   String knowledgeVersion = '2026.1';
-  int knowledgeRecordsCount = 178;
+  int knowledgeRecordsCount = 181;
   String searchQuery = '';
   bool showFavoritesOnly = false;
 
@@ -174,6 +174,20 @@ class AppController extends ChangeNotifier {
   }
 
   void toggleResponseMode() => cycleResponseMode();
+
+  void setResponseMode(String mode) {
+    if (mode != 'instant' && mode != 'fast' && mode != 'detailed') return;
+    responseMode = mode;
+    MediqDatabase.instance.setSetting('response_mode', responseMode);
+    notifyListeners();
+  }
+
+  void setFontSizeLabel(String label) {
+    if (label != 'صغير' && label != 'متوسط' && label != 'كبير') return;
+    fontSizeLabel = label;
+    MediqDatabase.instance.setSetting('font_size', fontSizeLabel);
+    notifyListeners();
+  }
 
   Future<void> saveHealthProfile(SmartHealthProfile profile) async {
     await HealthProfileService.instance.save(profile);

@@ -146,6 +146,9 @@ class KnowledgeUpdateService {
 
   List<int> _hexToBytes(String hex) {
     final clean = hex.trim();
+    if (clean.length.isOdd) {
+      throw const FormatException('Invalid hexadecimal string length');
+    }
     final bytes = <int>[];
     for (int i = 0; i < clean.length; i += 2) {
       bytes.add(int.parse(clean.substring(i, i + 2), radix: 16));

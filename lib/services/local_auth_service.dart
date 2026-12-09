@@ -46,9 +46,43 @@ class LocalAuthService {
     await MediqDatabase.instance.setSetting('local_lock_enabled', 'true');
     _failedAttempts = 0;
     _lockedUntil = null;
+    await _persistLockoutState();
+  }
+
+  Future<void> _loadLockoutState() async {
+    try {
+      final attemptsRaw = await MediqDatabase.instance.getSecurityValue('pin_failed_attempts');
+      final lockedRaw = await MediqDatabase.instance.getSecurityValue('pin_locked_until');
+      if (attemptsRaw != null && attemptsRaw.isNotEmpty) {
+        _failedAttempts = int.tryParse(attemptsRaw) ?? _failedAttempts;
+      }
+      if (lockedRaw != null && lockedRaw.isNotEmpty) {
+        final ms = int.tryParse(lockedRaw);
+        if (ms != null) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+          if (DateTime.now().isBefore(dt)) {
+            _lockedUntil = dt;
+          } else {
+            _lockedUntil = null;
+            _failedAttempts = 0;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistLockoutState() async {
+    try {
+      await MediqDatabase.instance.setSecurityValue('pin_failed_attempts', _failedAttempts.toString());
+      await MediqDatabase.instance.setSecurityValue(
+        'pin_locked_until',
+        _lockedUntil != null ? _lockedUntil!.millisecondsSinceEpoch.toString() : '',
+      );
+    } catch (_) {}
   }
 
   Future<bool> verifyPin(String pin) async {
+    await _loadLockoutState();
     if (isLockedOut) return false;
     final salt = await MediqDatabase.instance.getSecurityValue('local_pin_salt');
     final storedHash = await MediqDatabase.instance.getSecurityValue('local_pin_hash');
@@ -60,6 +94,7 @@ class LocalAuthService {
     if (ok) {
       _failedAttempts = 0;
       _lockedUntil = null;
+      await _persistLockoutState();
       // Transparently upgrade legacy v1 hash to v2 iterated hash
       if (!storedHash.startsWith('v2:')) {
         await MediqDatabase.instance.setSecurityValue('local_pin_hash', hashPinV2(pin, salt));
@@ -70,6 +105,7 @@ class LocalAuthService {
     if (_failedAttempts >= maxFailedAttempts) {
       _lockedUntil = DateTime.now().add(lockoutDuration);
     }
+    await _persistLockoutState();
     return false;
   }
 
@@ -79,6 +115,7 @@ class LocalAuthService {
     await MediqDatabase.instance.setSecurityValue('local_pin_salt', '');
     _failedAttempts = 0;
     _lockedUntil = null;
+    await _persistLockoutState();
   }
 
   String _generateSalt() {

@@ -128,4 +128,46 @@ Hb A1c: 6.8%
       expect(matches, isNotEmpty);
     });
   });
+
+  group('Regression Guards — OCR Qualitative, Drug Interactions & Safety', () {
+    test('positive qualitative tests are NOT flipped to negative by dates or ranges', () {
+      final res = MedicalOcrAnalyzer.analyze(
+        'Prof. Dr. Ahmed Ali\n'
+        'H. Pylori Ag: Positive   Date: 20-10-2026\n'
+        'Urine Pus Cells: 10-12 /HPF (High)\n'
+        'Malaria RDT: +\n'
+        'HBsAg: Reactive (0-1.0 COI)\n'
+        'WBC: 4500 /uL\n'
+        'Platelets: 250000 /uL',
+      );
+      expect(res.medications, isEmpty); // Prof. Dr. must NOT match Ibuprofen
+      final qualMap = {for (final q in res.qualitativeFindings) q.nameEn: q.isPositive};
+      expect(qualMap['H. Pylori'], isTrue);
+      expect(qualMap['Urine Pus Cells / Nitrite'], isTrue);
+      expect(qualMap['Malaria'], isTrue);
+      expect(qualMap['Hepatitis B (HBsAg)'], isTrue);
+
+      final labMap = {for (final l in res.labFindings) l.nameEn: l};
+      expect(labMap['WBC']?.value, 4.5);
+      expect(labMap['WBC']?.status, 'normal');
+      expect(labMap['Platelets (PLT)']?.value, 250.0);
+      expect(labMap['Platelets (PLT)']?.status, 'normal');
+    });
+
+    test('drug interaction checker avoids substring false positives and catches Arabic Warfarin + Ibuprofen', () {
+      expect(DrugInteractionService.checkTextForMultipleDrugs('أريد تحديد جرعة ليفوثيروكسين'), isEmpty);
+      expect(DrugInteractionService.checkTextForMultipleDrugs('ترامادول مع فلوتاب'), isEmpty);
+      expect(DrugInteractionService.checkTextForMultipleDrugs('I take paracetamol for nasal congestion'), isEmpty);
+      expect(DrugInteractionService.checkPair('وارفارين', 'إيبوبروفين'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('سيبروفلوكساسين', 'حليب'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('ليفوثيروكسين', 'قهوة'), isNotEmpty);
+    });
+
+    test('safety layer catches word-order emergencies and allows medical context with sports/diet words', () {
+      expect(MedicalSafetyLayer.inspectInput('عندي ألم شديد في الصدر').decision, SafetyDecision.emergencyRedFlag);
+      expect(MedicalSafetyLayer.inspectInput('سكتة قلبية').decision, SafetyDecision.emergencyRedFlag);
+      expect(MedicalSafetyLayer.inspectInput('أصبت في ركبتي أثناء لعب كرة قدم').decision, SafetyDecision.allow);
+      expect(MedicalSafetyLayer.inspectInput('وصفة طبخ صحية لمرضى السكري').decision, SafetyDecision.allow);
+    });
+  });
 }

@@ -210,9 +210,7 @@ class LocalLlmService extends ChangeNotifier {
         );
       } catch (_) {
         // Automatic low-RAM retry with smaller 512 context
-        try {
-          await _controller.dispose();
-        } catch (_) {}
+        // Avoid calling dispose() on an unloaded native controller to prevent JNI crashes
         _controller = LlamaController();
         await _controller.loadModel(
           modelPath: modelPath,

@@ -48,7 +48,7 @@ class DrugInteractionService {
   static const List<_InteractionRule> _rules = [
     _InteractionRule(
       groupA: ['aspirin', 'أسبرين', 'اسبرين', 'aspocid', 'jusprin'],
-      groupB: ['ibuprofen', 'brufen', 'diclofenac', 'voltaren', 'cataflam', 'naproxen', 'إيبوبروفين', 'بروفين', 'ديكلوفيناك', 'فولتارين'],
+      groupB: ['ibuprofen', 'brufen', 'diclofenac', 'voltaren', 'cataflam', 'naproxen', 'إيبوبروفين', 'بروفين', 'ديكلوفيناك', 'فولتارين', 'كتافلام', 'نابروكسين'],
       labelA: 'Aspirin / أسبرين',
       labelB: 'NSAIDs (Ibuprofen / Diclofenac)',
       severity: 'high',
@@ -59,7 +59,7 @@ class DrugInteractionService {
     ),
     _InteractionRule(
       groupA: ['warfarin', 'وارفارين', 'ماريفان', 'marevan', 'coumadin'],
-      groupB: ['aspirin', 'ibuprofen', 'diclofenac', 'metronidazole', 'flagyl', 'ciprofloxacin', 'azithromycin', 'أسبرين', 'بروفين', 'فلاجيل', 'سيبروفلوكساسين'],
+      groupB: ['aspirin', 'ibuprofen', 'diclofenac', 'voltaren', 'cataflam', 'metronidazole', 'flagyl', 'ciprofloxacin', 'azithromycin', 'أسبرين', 'إيبوبروفين', 'بروفين', 'ديكلوفيناك', 'فولتارين', 'كتافلام', 'ميترونيدازول', 'فلاجيل', 'سيبروفلوكساسين', 'أزيثرومايسين'],
       labelA: 'Warfarin / وارفارين',
       labelB: 'NSAIDs / Antibiotics',
       severity: 'high',
@@ -92,7 +92,7 @@ class DrugInteractionService {
     ),
     _InteractionRule(
       groupA: ['ciprofloxacin', 'levofloxacin', 'doxycycline', 'tetracycline', 'سيبروفلوكساسين', 'دوكسيسيكلين', 'ليفوفلوكساسين'],
-      groupB: ['calcium', 'iron', 'ferrous', 'magnesium', 'antacid', 'milk', 'كالسيوم', 'حديد', 'مضاد حموضة', 'فيروجلوبين'],
+      groupB: ['calcium', 'iron', 'ferrous', 'magnesium', 'antacid', 'milk', 'كالسيوم', 'حديد', 'مغنيسيوم', 'مضاد حموضة', 'فيروجلوبين', 'حليب', 'لبن'],
       labelA: 'Fluoroquinolones / Doxycycline',
       labelB: 'Iron / Calcium / Antacids',
       severity: 'moderate',
@@ -103,7 +103,7 @@ class DrugInteractionService {
     ),
     _InteractionRule(
       groupA: ['levothyroxine', 'euthyrox', 'eltroxin', 'ليفوثيروكسين', 'يوثيروكس'],
-      groupB: ['iron', 'calcium', 'omeprazole', 'antacid', 'coffee', 'حديد', 'كالسيوم', 'أوميبرازول'],
+      groupB: ['iron', 'calcium', 'omeprazole', 'pantoprazole', 'antacid', 'coffee', 'حديد', 'كالسيوم', 'أوميبرازول', 'بانتوبرازول', 'مضاد حموضة', 'قهوة'],
       labelA: 'Levothyroxine (Euthyrox)',
       labelB: 'Iron / Calcium / PPIs',
       severity: 'moderate',
@@ -125,7 +125,7 @@ class DrugInteractionService {
     ),
     _InteractionRule(
       groupA: ['metformin', 'glucophage', 'ميتفورمين', 'جلوكوفاج'],
-      groupB: ['alcohol', 'contrast', 'كحول', 'صبغة أشعة'],
+      groupB: ['alcohol', 'iv contrast', 'contrast dye', 'radiocontrast', 'كحول', 'صبغة أشعة', 'صبغة الاشعة'],
       labelA: 'Metformin / ميتفورمين',
       labelB: 'IV Contrast / Alcohol',
       severity: 'high',
@@ -136,7 +136,7 @@ class DrugInteractionService {
     ),
     _InteractionRule(
       groupA: ['paracetamol', 'panadol', 'باراسيتامول', 'بنادول', 'فيفادول', 'ادول'],
-      groupB: ['panadol extra', 'panadol cold', 'flutab', 'comtrex', 'congestion', 'بنادول كولد', 'فلوتاب', 'كومتركس'],
+      groupB: ['panadol extra', 'panadol cold', 'flutab', 'comtrex', 'بنادول إكسترا', 'بنادول كولد', 'فلوتاب', 'كومتركس'],
       labelA: 'Paracetamol / باراسيتامول',
       labelB: 'Combination Cold/Flu Meds',
       severity: 'moderate',
@@ -173,6 +173,27 @@ class DrugInteractionService {
         .trim();
   }
 
+  /// مطابقة مصطلح كامل بحدود الكلمات (تمنع التطابق الكاذب مثل "حديد" داخل "تحديد" أو "ادول" داخل "ترامادول")
+  /// وتسمح ببادئات التعريف والجر العربية الشائعة (ال، وال، بال، لل، كال، و، ب، ل) قبل الكلمة.
+  static RegExp _termRegex(String normalizedTerm) {
+    final escaped = RegExp.escape(normalizedTerm);
+    final isArabic = RegExp(r'[\u0621-\u064A]').hasMatch(normalizedTerm);
+    if (isArabic) {
+      return RegExp(
+        '(?<![\u0621-\u064A\u0660-\u0669a-zA-Z0-9])(?:وال|بال|كال|فال|لل|ال|و|ب|ل)?$escaped(?![\u0621-\u064A\u0660-\u0669a-zA-Z0-9])',
+      );
+    }
+    return RegExp(
+      '(?<![a-zA-Z0-9])$escaped(?![a-zA-Z0-9])',
+    );
+  }
+
+  static bool _containsWholeTerm(String normalizedText, String term) {
+    final nt = _norm(term);
+    if (nt.isEmpty || normalizedText.isEmpty) return false;
+    return _termRegex(nt).hasMatch(normalizedText);
+  }
+
   /// فحص قائمة أسماء أدوية (أو دواءين مدخلين يدوياً)
   static List<DrugInteractionMatch> checkPair(String drug1, String drug2) {
     final a = _norm(drug1);
@@ -181,10 +202,10 @@ class DrugInteractionService {
 
     final matches = <DrugInteractionMatch>[];
     for (final rule in _rules) {
-      final aInA = rule.groupA.any((k) => a.contains(_norm(k)));
-      final bInB = rule.groupB.any((k) => b.contains(_norm(k)));
-      final aInB = rule.groupB.any((k) => a.contains(_norm(k)));
-      final bInA = rule.groupA.any((k) => b.contains(_norm(k)));
+      final aInA = rule.groupA.any((k) => _containsWholeTerm(a, k));
+      final bInB = rule.groupB.any((k) => _containsWholeTerm(b, k));
+      final aInB = rule.groupB.any((k) => _containsWholeTerm(a, k));
+      final bInA = rule.groupA.any((k) => _containsWholeTerm(b, k));
 
       if ((aInA && bInB) || (aInB && bInA)) {
         matches.add(
@@ -217,14 +238,16 @@ class DrugInteractionService {
       String remaining = normText;
       bool hasB = false;
       for (final kb in normB) {
-        if (kb.isNotEmpty && remaining.contains(kb)) {
+        if (kb.isEmpty) continue;
+        final rx = _termRegex(kb);
+        if (rx.hasMatch(remaining)) {
           hasB = true;
-          remaining = remaining.replaceAll(kb, ' ');
+          remaining = remaining.replaceAll(rx, ' ');
         }
       }
       if (!hasB) continue;
 
-      final hasA = normA.any((ka) => ka.isNotEmpty && remaining.contains(ka));
+      final hasA = normA.any((ka) => ka.isNotEmpty && _termRegex(ka).hasMatch(remaining));
       if (hasA) {
         matches.add(
           DrugInteractionMatch(
@@ -248,8 +271,8 @@ class DrugInteractionService {
     final matches = <DrugInteractionMatch>[];
     final seen = <String>{};
     for (final rule in _rules) {
-      final hasA = rule.groupA.any((k) => lower.contains(_norm(k)));
-      final hasB = rule.groupB.any((k) => lower.contains(_norm(k)));
+      final hasA = rule.groupA.any((k) => _containsWholeTerm(lower, k));
+      final hasB = rule.groupB.any((k) => _containsWholeTerm(lower, k));
       if (hasA || hasB) {
         final key = '${rule.labelA}|${rule.labelB}';
         if (seen.add(key)) {

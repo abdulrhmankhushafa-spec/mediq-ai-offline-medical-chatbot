@@ -112,7 +112,17 @@ class MedicalRagService {
       final isHigh = c['status'] == 'high';
       final valStr = '${c['value']} ${c['unit'] ?? ''}'.trim();
 
-      if (nameEn.contains('hb') || nameEn.contains('hemog') || nameEn.contains('mcv') || nameEn.contains('mch')) {
+      if (nameEn.contains('hba1c') || nameEn.contains('a1c') || nameEn.contains('fbs') || nameEn.contains('glu')) {
+        sb.writeln(
+          isTests
+              ? (isEn
+                  ? '- **$nameDisp ($valStr):** Order **HbA1c** (3-month average), **Lipid Profile**, and **Kidney Function**.'
+                  : '- **$nameDisp ($valStr):** فحص **السكر التراكمي (HbA1c)** ودهون الدم ووظائف الكلى.')
+              : (isEn
+                  ? '- **$nameDisp ($valStr):** Cut sugary drinks and refined carbs, walk 30 minutes daily, and review diabetes control with your doctor.'
+                  : '- **$nameDisp ($valStr):** تقليل السكريات والخبز الأبيض والمشروبات الغازية، والمشي 30 دقيقة يومياً مع متابعة الطبيب.'),
+        );
+      } else if ((!nameEn.contains('a1c') && nameEn.contains('hb')) || nameEn.contains('hemog') || nameEn.contains('mcv') || nameEn.contains('mch')) {
         sb.writeln(
           isTests
               ? (isEn
@@ -142,16 +152,7 @@ class MedicalRagService {
                   ? '- **$nameDisp ($valStr):** Usually reflects infection or inflammation; treat the root cause with your doctor and avoid random antibiotics.'
                   : '- **$nameDisp ($valStr):** يعكس غالباً عدوى أو التهاباً؛ يتحسن تلقائياً بعلاج السبب الأساسي تحت إشراف الطبيب دون مضادات عشوائية.'),
         );
-      } else if (nameEn.contains('fbs') || nameEn.contains('glu') || nameEn.contains('hba1c')) {
-        sb.writeln(
-          isTests
-              ? (isEn
-                  ? '- **$nameDisp ($valStr):** Order **HbA1c** (3-month average), **Lipid Profile**, and **Kidney Function**.'
-                  : '- **$nameDisp ($valStr):** فحص **السكر التراكمي (HbA1c)** ودهون الدم ووظائف الكلى.')
-              : (isEn
-                  ? '- **$nameDisp ($valStr):** Cut sugary drinks and refined carbs, walk 30 minutes daily, and review diabetes control with your doctor.'
-                  : '- **$nameDisp ($valStr):** تقليل السكريات والخبز الأبيض والمشروبات الغازية، والمشي 30 دقيقة يومياً مع متابعة الطبيب.'),
-        );
+
       } else if (nameEn.contains('creat') || nameEn.contains('urea') || nameEn.contains('uric')) {
         sb.writeln(
           isTests

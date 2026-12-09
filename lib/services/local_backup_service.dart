@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../controllers/app_controller.dart';
-import '../data/database/mediq_database.dart';
 import 'health_profile_service.dart';
 import 'lab_trend_service.dart';
 
@@ -100,7 +99,11 @@ class LocalBackupService {
         }
         final mode = s['response_mode']?.toString();
         if (mode == 'instant' || mode == 'fast' || mode == 'detailed') {
-          await MediqDatabase.instance.setSetting('response_mode', mode!);
+          appController.setResponseMode(mode!);
+        }
+        final fontSize = s['font_size']?.toString();
+        if (fontSize == 'صغير' || fontSize == 'متوسط' || fontSize == 'كبير') {
+          appController.setFontSizeLabel(fontSize!);
         }
       }
 

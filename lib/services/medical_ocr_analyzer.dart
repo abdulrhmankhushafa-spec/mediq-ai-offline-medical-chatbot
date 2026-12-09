@@ -401,7 +401,7 @@ class MedicalOcrAnalyzer {
   static const List<MedicationInfo> _medCatalog = [
     MedicationInfo(genericName: 'Paracetamol', nameAr: 'باراسيتامول', brands: ['panadol', 'paracetamol', 'acetaminophen', 'adol', 'fevadol', 'tylenol', 'paramol', 'calpol', 'abimol'], categoryAr: 'مسكن وخافض حرارة', categoryEn: 'Analgesic & Antipyretic', usesAr: 'تخفيف الصداع، الحمى، وآلام الجسم.', usesEn: 'Relieves fever, headache, and mild pain.', precautionsAr: 'لا تتجاوز الجرعة القصوى اليومية لحماية الكبد.', precautionsEn: 'Do not exceed max daily dose to protect the liver.'),
     MedicationInfo(genericName: 'Amoxicillin + Clavulanate', nameAr: 'أموكسيسيلين + كلافولانيك', brands: ['augmentin', 'amoclan', 'klavox', 'curam', 'hibiotic', 'amoxicillin', 'amoxil', 'megamox'], categoryAr: 'مضاد حيوي (بنسلين)', categoryEn: 'Penicillin Antibiotic', usesAr: 'الالتهابات البكتيرية (الحلق، الجيوب، الصدر، الأسنان).', usesEn: 'Bacterial respiratory, sinus, and dental infections.', precautionsAr: 'ممنوع لحساسية البنسلين؛ أكمل الكورس حسب وصف الطبيب.', precautionsEn: 'Avoid in penicillin allergy; finish full prescribed course.'),
-    MedicationInfo(genericName: 'Ibuprofen', nameAr: 'إيبوبروفين', brands: ['ibuprofen', 'brufen', 'advil', 'nurofen', 'prof', 'sapofen'], categoryAr: 'مضاد التهاب (NSAID)', categoryEn: 'NSAID Anti-inflammatory', usesAr: 'تسكين الألم، الالتهابات، وآلام المفاصل والأسنان.', usesEn: 'Pain, inflammation, joint/dental pain, fever.', precautionsAr: 'بعد الأكل؛ يُحذر منه في قرحة المعدة وأمراض الكلى والضغط.', precautionsEn: 'Take after food; caution in ulcers, kidney, or hypertension.'),
+    MedicationInfo(genericName: 'Ibuprofen', nameAr: 'إيبوبروفين', brands: ['ibuprofen', 'brufen', 'advil', 'nurofen', 'sapofen'], categoryAr: 'مضاد التهاب (NSAID)', categoryEn: 'NSAID Anti-inflammatory', usesAr: 'تسكين الألم، الالتهابات، وآلام المفاصل والأسنان.', usesEn: 'Pain, inflammation, joint/dental pain, fever.', precautionsAr: 'بعد الأكل؛ يُحذر منه في قرحة المعدة وأمراض الكلى والضغط.', precautionsEn: 'Take after food; caution in ulcers, kidney, or hypertension.'),
     MedicationInfo(genericName: 'Diclofenac', nameAr: 'ديكلوفيناك', brands: ['diclofenac', 'voltaren', 'cataflam', 'olven', 'diclogesic', 'rapidus', 'declophen'], categoryAr: 'مسكن ومضاد التهاب قوي', categoryEn: 'NSAID Pain Reliever', usesAr: 'آلام المفاصل والظهر والعضلات.', usesEn: 'Joint, back, and muscle pain.', precautionsAr: 'قد يهيّج المعدة أو يرفع الضغط؛ يُؤخذ بعد الطعام.', precautionsEn: 'May irritate stomach or raise BP; take with food.'),
     MedicationInfo(genericName: 'Omeprazole / Esomeprazole / Pantoprazole', nameAr: 'مثبطات الحموضة (PPI)', brands: ['omeprazole', 'esomeprazole', 'nexium', 'losec', 'gasec', 'omez', 'pantoprazole', 'controloc', 'lansoprazole'], categoryAr: 'مضاد حموضة وارتجاع', categoryEn: 'Proton Pump Inhibitor', usesAr: 'ارتجاع المريء، حموضة المعدة، وقرحة المعدة.', usesEn: 'GERD, heartburn, and stomach ulcers.', precautionsAr: 'يُؤخذ قبل الإفطار بـ 30 دقيقة.', precautionsEn: 'Best taken 30 minutes before breakfast.'),
     MedicationInfo(genericName: 'Metformin', nameAr: 'ميتفورمين', brands: ['metformin', 'glucophage', 'cidophage', 'formit', 'diamet'], categoryAr: 'منظم سكر الدم', categoryEn: 'Oral Antidiabetic', usesAr: 'السكري النوع الثاني ومقاومة الإنسولين.', usesEn: 'Type 2 diabetes and insulin resistance.', precautionsAr: 'يُؤخذ مع الطعام؛ راقب الكلى وفيتامين B12.', precautionsEn: 'Take with meals; monitor kidney and B12.'),
@@ -455,7 +455,8 @@ class MedicalOcrAnalyzer {
           final match = rx.firstMatch(lineLower);
           if (match != null) {
             final val = double.tryParse(match.group(1) ?? '');
-            if (val != null && val > 0 && val < 10000) {
+            final maxAllowed = (spec.nameEn == 'Platelets (PLT)' || spec.nameEn == 'WBC') ? 1000000.0 : 10000.0;
+            if (val != null && val > 0 && val < maxAllowed) {
               foundLabs.add(_buildLabFinding(spec, val));
               seenLabs.add(spec.nameEn);
               break;
@@ -477,7 +478,8 @@ class MedicalOcrAnalyzer {
         final match = rx.firstMatch(flatForFallback);
         if (match != null) {
           final val = double.tryParse(match.group(1) ?? '');
-          if (val != null && val > 0 && val < 10000) {
+          final maxAllowed = (spec.nameEn == 'Platelets (PLT)' || spec.nameEn == 'WBC') ? 1000000.0 : 10000.0;
+          if (val != null && val > 0 && val < maxAllowed) {
             foundLabs.add(_buildLabFinding(spec, val));
             seenLabs.add(spec.nameEn);
             break;
@@ -496,9 +498,17 @@ class MedicalOcrAnalyzer {
         final hasName = qSpec.patterns.any((p) => lineLower.contains(p));
         if (!hasName) continue;
 
-        final isNeg = RegExp(r'(non[\s-]?reactive|negative|neg\b|nil\b|absent|normal|0-1|0-2)').hasMatch(lineLower);
-        final isPos = !isNeg &&
-            RegExp(r'(positive|pos\b|reactive|detected|present|\+\+|1:160|1:320|many|numerous|high)').hasMatch(lineLower);
+        final hasExplicitNeg = RegExp(
+          r'\b(non[\s-]?reactive|negative|neg|nil|absent|normal)\b',
+        ).hasMatch(lineLower);
+        final hasExplicitPos = !hasExplicitNeg &&
+            RegExp(
+              r'(\b(positive|pos|reactive|detected|present|many|numerous|high)\b|\+\+|(?:^|[\s:(])\+(?:$|[\s),])|1:160|1:320)',
+            ).hasMatch(lineLower);
+        final hasNumericNeg = !hasExplicitPos &&
+            RegExp(r'(?<![\d.:-])0-[12](?![\d.])').hasMatch(lineLower);
+        final isNeg = hasExplicitNeg || hasNumericNeg;
+        final isPos = hasExplicitPos;
         if (isPos || isNeg) {
           foundQual.add(
             QualitativeFinding(
@@ -555,6 +565,13 @@ class MedicalOcrAnalyzer {
   };
 
   static double _correctMissedDecimal(_LabSpec spec, double val) {
+    // Normalize common /uL absolute counts to x10^3/uL (e.g., WBC 4500 -> 4.5, PLT 250000 -> 250.0)
+    if (spec.nameEn == 'WBC' && val >= 1000 && val <= 200000) {
+      return double.parse((val / 1000.0).toStringAsFixed(2));
+    }
+    if (spec.nameEn == 'Platelets (PLT)' && val >= 10000 && val <= 2000000) {
+      return double.parse((val / 1000.0).toStringAsFixed(1));
+    }
     // Strictly restrict missed-decimal correction to tightly-bounded markers where values > 4x max
     // are physiologically impossible (e.g. Hb 135 -> 13.5, HbA1c 65 -> 6.5, RBC 49 -> 4.9).
     // Never mutate unbounded clinical markers (FBS, ALT, AST, Creatinine, CRP, ESR, TSH, TG, etc.).

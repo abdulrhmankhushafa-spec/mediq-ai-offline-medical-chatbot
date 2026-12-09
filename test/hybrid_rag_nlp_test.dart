@@ -47,4 +47,28 @@ void main() {
       expect(norm, 'الم شديد ليلا هل هو طاري');
     });
   });
+
+  group('HybridRagEngine — Dialect Normalization & Regression Guards', () {
+    test('does NOT corrupt الوزن into tonsillitis or حرقان بول into GERD', () {
+      expect(HybridRagEngine.normalizeDialect('نقص الوزن'), 'نقص الوزن');
+      expect(HybridRagEngine.normalizeDialect('زيادة الوزن'), 'زيادة الوزن');
+      expect(HybridRagEngine.normalizeDialect('حرقان بول'), contains('المسالك البولية'));
+      expect(HybridRagEngine.normalizeDialect('صفار البيض'), 'صفار البيض');
+      expect(HybridRagEngine.normalizeDialect('COVID-19'), contains('influenza'));
+    });
+
+    test('does NOT hijack new-topic drug/symptom queries as follow-ups', () {
+      expect(HybridRagEngine.isFollowUpQuery('تداخلات الأسبرين مع الإيبوبروفين'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('الآثار الجانبية للأوميبرازول'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('طريقة استخدام بخاخ فنتولين'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('What are the symptoms of asthma?'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('Diabetes treatment'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('Metformin side effects'), isFalse);
+    });
+
+    test('distinguishes Vitamin B6 qualifier so it never falls back to Vitamin C', () {
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين ب6')?.code, 'b6');
+      expect(HybridRagEngine.extractMedicalQualifier('Vitamin B6')?.code, 'b6');
+    });
+  });
 }

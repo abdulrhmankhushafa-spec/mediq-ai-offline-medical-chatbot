@@ -52,7 +52,7 @@ class MediqDatabase {
     if (existed) {
       try {
         final rows = await db.query(
-          'app_settings',
+          'settings',
           where: 'key = ?',
           whereArgs: ['bundled_kb_sync_version'],
           limit: 1,
@@ -61,8 +61,12 @@ class MediqDatabase {
         if (lastSynced != _bundledKbSyncVersion) {
           await _syncNewBundledRecords(db, dir.path);
           await db.insert(
-            'app_settings',
-            {'key': 'bundled_kb_sync_version', 'value': _bundledKbSyncVersion},
+            'settings',
+            {
+              'key': 'bundled_kb_sync_version',
+              'value': _bundledKbSyncVersion,
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            },
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         }
@@ -80,6 +84,16 @@ class MediqDatabase {
       final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
       await File(tmpPath).writeAsBytes(bytes, flush: true);
       srcDb = await openDatabase(tmpPath, readOnly: true);
+
+      // Ensure any newly added sources exist before inserting knowledge records
+      final srcSources = await srcDb.query('sources');
+      for (final srcRow in srcSources) {
+        await liveDb.insert(
+          'sources',
+          srcRow,
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
 
       final existingRows = await liveDb.rawQuery('SELECT id FROM medical_knowledge');
       final existingIds = existingRows.map((r) => r['id']?.toString() ?? '').toSet();

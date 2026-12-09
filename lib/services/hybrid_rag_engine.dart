@@ -107,7 +107,9 @@ class HybridRagEngine {
     'هبوط سكر': 'انخفاض سكر الدم',
     'سكر نازل': 'انخفاض سكر الدم',
     'سكر طالع': 'ارتفاع سكر الدم السكري',
-    'صفار': 'يرقان البيليروبين',
+    'صفار العين': 'يرقان البيليروبين',
+    'صفار الجلد': 'يرقان البيليروبين',
+    'بوصفار': 'يرقان البيليروبين',
     'مغص في المعدة': 'ألم البطن التهاب المعدة مغص',
     'مغص بالمعدة': 'ألم البطن التهاب المعدة مغص',
     'مغص في البطن': 'ألم البطن مغص القولون',
@@ -139,7 +141,20 @@ class HybridRagEngine {
     'وجع ضرس': 'ألم الأسنان',
     'وجع اسنان': 'ألم الأسنان',
     'وجع حلق': 'التهاب الحلق اللوزتين',
-    'لوز': 'التهاب اللوزتين الحلق',
+    'التهاب اللوز': 'التهاب اللوزتين الحلق',
+    'وجع لوز': 'التهاب اللوزتين الحلق',
+    'لوزتين': 'التهاب اللوزتين الحلق',
+    'اللوزتين': 'التهاب اللوزتين الحلق',
+    'كوفيد 19': 'إنفلونزا زكام فيروس تنفسي',
+    'كوفيد-19': 'إنفلونزا زكام فيروس تنفسي',
+    'كوفيد': 'إنفلونزا زكام فيروس تنفسي',
+    'كورونا': 'إنفلونزا زكام فيروس تنفسي',
+    'covid-19': 'influenza flu viral respiratory',
+    'covid 19': 'influenza flu viral respiratory',
+    'covid': 'influenza flu viral respiratory',
+    'أوجمنتين': 'أموكسيسيلين مضاد حيوي',
+    'اوجمنتين': 'أموكسيسيلين مضاد حيوي',
+    'augmentin': 'amoxicillin antibiotics',
   };
 
   void invalidateCache() {
@@ -290,14 +305,28 @@ class HybridRagEngine {
     return dot;
   }
 
+  static final RegExp _dialectRegex = _buildDialectRegex();
+
+  static RegExp _buildDialectRegex() {
+    // Longest phrases first so 'حرقان بول' always matches before 'حرقان'
+    final keys = _dialectMap.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final pattern = keys.map(RegExp.escape).join('|');
+    // Match only on word boundaries (never inside words like 'الوزن' or 'تحديد')
+    return RegExp(
+      '(?<![\u0621-\u064A\u0660-\u0669a-zA-Z0-9])(?:$pattern)(?![\u0621-\u064A\u0660-\u0669a-zA-Z0-9])',
+      caseSensitive: false,
+    );
+  }
+
   static String normalizeDialect(String input) {
-    var out = input.trim();
-    for (final entry in _dialectMap.entries) {
-      if (out.contains(entry.key)) {
-        out = out.replaceAll(entry.key, entry.value);
-      }
-    }
-    return out;
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return '';
+    // Single-pass replacement prevents cascading double-expansion
+    return trimmed.replaceAllMapped(_dialectRegex, (m) {
+      final matched = m.group(0) ?? '';
+      return _dialectMap[matched] ?? _dialectMap[matched.toLowerCase()] ?? matched;
+    });
   }
 
   Future<List<_CachedEmbedding>> _getEmbeddingsCache() async {
@@ -353,28 +382,51 @@ class HybridRagEngine {
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (words.isEmpty || words.length > 9) return false;
 
-    const followUpMarkers = [
+    // 1) Explicit anaphoric follow-ups (always refer to previous topic via pronouns/demonstratives)
+    const explicitAnaphoricMarkers = [
       'علاجه', 'علاجها', 'اعراضه', 'اعراضها', 'اسبابه', 'اسبابها',
       'الوقايه منه', 'الوقايه منها', 'كيف اقي نفسي منه', 'كيف اقي نفسي منها',
       'اقي نفسي منه', 'اقي نفسي منها', 'وقايته', 'وقايتها',
       'هل هو خطير', 'هل هي خطيره', 'ماهو علاجه', 'ما هو علاجه',
-      'كيف يعالج', 'كيف اعالجه', 'كيف اتعامل معه', 'كيف اتعامل معها',
+      'كيف اعالجه', 'كيف اتعامل معه', 'كيف اتعامل معها',
       'جرعته', 'جرعتها', 'مضاعفاته', 'مضاعفاتها', 'فحوصاته', 'فحوصاتها',
-      'تشخيصه', 'تشخيصها', 'كيف يشخص', 'الاثار الجانبيه', 'اثار جانبيه', 'اعراض جانبيه',
-      'تداخلات', 'تفاعلات', 'يتعارض', 'افضل وقت لتناوله', 'وقت لتناوله',
-      'طريقه استخدام', 'كيف يستخدم', 'كيف استعمل', 'كيف يوخذ', 'قبل ام بعد الاكل',
-      'الاكل المسموح', 'الاكل الممنوع', 'كم يستمر', 'كم يدوم', 'متي يشفي',
-      'متي اراجع الطبيب', 'متي ازور الطبيب', 'كيف احسن هذه النتائج',
-      'ما الفحوصات المكمله', 'الفحوصات المكمله', 'هل يناسب الحامل', 'هل ينفع للحامل',
-      'هل ينفع للاطفال', 'ما بديله', 'ما البديل',
-      'treatment', 'its treatment', 'symptoms', 'causes', 'prevention', 'prevent it',
-      'how to prevent', 'side effects', 'how to treat', 'how to use', 'is it dangerous', 'cure',
-      'when to visit a doctor', 'when should i see a doctor', 'drug interactions',
-      'any drug interactions', 'best time to take', 'improve these levels',
-      'follow-up tests', 'how is it diagnosed', 'how long does it last', 'allowed foods',
-      'safe in pregnancy', 'alternatives',
+      'تشخيصه', 'تشخيصها', 'افضل وقت لتناوله', 'وقت لتناوله',
+      'كيف احسن هذه النتائج', 'ما بديله',
+      'its treatment', 'prevent it', 'how to prevent it', 'is it dangerous',
+      'how to take it', 'best time to take it', 'improve these levels',
+      'how is it diagnosed', 'how long does it last',
     ];
-    if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
+    if (explicitAnaphoricMarkers.any((m) => trimmed.contains(m))) return true;
+
+    // 2) Generic intent-only phrases: ONLY follow-ups when NO new disease/drug entity is named!
+    const intentOnlyMarkers = [
+      'كيف يعالج', 'كيف يشخص', 'الاثار الجانبيه', 'اثار جانبيه', 'اعراض جانبيه',
+      'تداخلات', 'تفاعلات', 'يتعارض', 'طريقه استخدام', 'كيف يستخدم', 'كيف استعمل',
+      'كيف يوخذ', 'قبل ام بعد الاكل', 'الاكل المسموح', 'الاكل الممنوع',
+      'كم يستمر', 'كم يدوم', 'متي يشفي', 'متي اراجع الطبيب', 'متي ازور الطبيب',
+      'ما الفحوصات المكمله', 'الفحوصات المكمله', 'هل يناسب الحامل', 'هل ينفع للحامل',
+      'هل ينفع للاطفال', 'ما البديل',
+      'treatment', 'symptoms', 'causes', 'prevention', 'how to prevent',
+      'side effects', 'how to treat', 'how to use', 'cure',
+      'when to visit a doctor', 'when should i see a doctor', 'drug interactions',
+      'any drug interactions', 'best time to take', 'follow-up tests',
+      'allowed foods', 'safe in pregnancy', 'alternatives',
+    ];
+    const genericIntentTokens = {
+      'اثار', 'جانبي', 'جانبيه', 'تداخل', 'تفاعلات', 'تفاعل', 'يتعارض', 'دوائيه', 'دوائي',
+      'طريقه', 'استخدام', 'استعمال', 'يستخدم', 'يوخذ', 'قبل', 'بعد', 'اكل', 'مسموح', 'ممنوع',
+      'يستمر', 'يدوم', 'يشفي', 'فحوص', 'مكمله', 'يناسب', 'ينفع', 'حامل', 'اطفال', 'بديل',
+      'يعالج', 'يشخص', 'عاده', 'ازور', 'side', 'effect', 'effects', 'drug', 'interaction',
+      'interactions', 'any', 'best', 'time', 'take', 'follow', 'up', 'test', 'tests',
+      'allowed', 'food', 'foods', 'safe', 'pregnancy', 'alternative', 'alternatives',
+      'cure', 'use', 'prevention', 'when', 'should', 'see', 'long', 'does', 'last',
+    };
+    if (intentOnlyMarkers.any((m) => trimmed.contains(m))) {
+      final entityTokens = _meaningfulTokens(trimmed)
+          .where((t) => !genericIntentTokens.contains(t))
+          .toSet();
+      if (entityTokens.isEmpty) return true;
+    }
 
     // Guard: Explicit new-topic introductory questions ("ما هو السكري؟", "ما هي أعراض الربو؟", "What is ...?")
     // must NOT be hijacked as follow-ups to the previous topic when they name a concrete subject.
@@ -618,6 +670,18 @@ class HybridRagEngine {
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*9|ب\\s*9)|فوليك|folic').hasMatch(t)) {
         return (family: 'vitamin', code: 'b9');
+      }
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*6|ب\\s*6)$endB').hasMatch(t)) {
+        return (family: 'vitamin', code: 'b6');
+      }
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*1|ب\\s*1)$endB').hasMatch(t)) {
+        return (family: 'vitamin', code: 'b1');
+      }
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*2|ب\\s*2)$endB').hasMatch(t)) {
+        return (family: 'vitamin', code: 'b2');
+      }
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*3|ب\\s*3)$endB').hasMatch(t)) {
+        return (family: 'vitamin', code: 'b3');
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:a|ا)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'a');
