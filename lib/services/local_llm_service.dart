@@ -323,7 +323,7 @@ class LocalLlmService extends ChangeNotifier {
         prompt: rawPrompt,
         temperature: temperature,
         topP: 0.85,
-        repeatPenalty: 1.12,
+        repeatPenalty: 1.06,
         maxTokens: maxTokens,
       );
 
@@ -379,7 +379,7 @@ class LocalLlmService extends ChangeNotifier {
           template: 'chatml',
           temperature: temperature,
           topP: 0.85,
-          repeatPenalty: 1.12,
+          repeatPenalty: 1.06,
           maxTokens: maxTokens,
         );
         bool gotFirst = false;

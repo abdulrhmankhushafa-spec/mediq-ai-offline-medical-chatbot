@@ -41,8 +41,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _scanningOcr = false;
   String _pendingQuestion = '';
   String? _pendingImagePath;
-  String _streamingPreview = '';
-  DateTime _lastStreamUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  final ValueNotifier<String> _streamingPreviewNotifier = ValueNotifier<String>('');
   String? _activeTopic;
   String? _conversationId;
 
@@ -79,7 +78,19 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _ctrl.dispose();
     _scrollCtrl.dispose();
+    _streamingPreviewNotifier.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottomDuringStream() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final pos = _scrollCtrl.position;
+      // Only auto-follow if the user is already near the bottom; use jumpTo to avoid overlapping animation jank
+      if (pos.maxScrollExtent - pos.pixels <= 220) {
+        _scrollCtrl.jumpTo(pos.maxScrollExtent);
+      }
+    });
   }
 
   void _scrollToBottom() {
@@ -172,11 +183,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final history = _buildHistory();
     final currentTopic = _activeTopic;
 
+    _streamingPreviewNotifier.value = '';
     setState(() {
       _loading = true;
       _pendingQuestion = queryText;
       _pendingImagePath = imgPath;
-      _streamingPreview = '';
     });
     _scrollToBottom();
 
@@ -191,12 +202,9 @@ class _ChatScreenState extends State<ChatScreen> {
         bypassCache: bypassCache,
         recentLabCards: _collectRecentLabCards(),
         onStreamUpdate: (partial) {
-          final now = DateTime.now();
-          if (mounted && now.difference(_lastStreamUiUpdate).inMilliseconds >= 60) {
-            _lastStreamUiUpdate = now;
-            setState(() => _streamingPreview = partial);
-            _scrollToBottom();
-          }
+          if (!mounted) return;
+          _streamingPreviewNotifier.value = partial;
+          _scrollToBottomDuringStream();
         },
       );
 
@@ -227,11 +235,11 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     } finally {
       if (mounted) {
+        _streamingPreviewNotifier.value = '';
         setState(() {
           _loading = false;
           _pendingQuestion = '';
           _pendingImagePath = null;
-          _streamingPreview = '';
         });
       }
     }
@@ -939,8 +947,11 @@ class _ChatScreenState extends State<ChatScreen> {
         _aiAvatar(),
         const SizedBox(width: 10),
         Expanded(
-          child: _streamingPreview.isEmpty
-              ? Row(
+          child: ValueListenableBuilder<String>(
+            valueListenable: _streamingPreviewNotifier,
+            builder: (context, preview, _) {
+              if (preview.isEmpty) {
+                return Row(
                   children: [
                     const SizedBox(
                       width: 16,
@@ -960,8 +971,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
                   ],
-                )
-              : _RichMedicalText(text: _streamingPreview, isDark: isDark),
+                );
+              }
+              return _RichMedicalText(text: preview, isDark: isDark);
+            },
+          ),
         ),
       ],
     );

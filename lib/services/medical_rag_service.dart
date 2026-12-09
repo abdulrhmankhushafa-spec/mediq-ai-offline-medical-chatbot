@@ -713,18 +713,77 @@ class MedicalRagService {
         LocalLlmService.instance.isReady &&
         (isDetailed || !hasInstantVerifiedAnswer || isFreeFormFollowUp || bypassCache);
 
+    final isFollowUpTurn = conversationTopic != null &&
+        conversationTopic.trim().isNotEmpty &&
+        HybridRagEngine.isFollowUpQuery(query);
+
+    // Pre-build verified KB / OCR / warnings section BEFORE invoking LLM so users see it immediately (<5ms)
+    final instantBuf = StringBuffer();
+    if (personalWarnings.isNotEmpty) {
+      for (final w in personalWarnings) {
+        instantBuf.writeln(w);
+      }
+      instantBuf.writeln();
+    }
+    if (interactions.isNotEmpty) {
+      instantBuf.writeln(isEn ? '⚠️ **Drug Interaction Alert:**' : '⚠️ **تنبيه تداخل دوائي:**');
+      for (final inter in interactions) {
+        instantBuf.writeln(
+          isEn
+              ? '- **${inter.drugA} + ${inter.drugB}:** ${inter.summaryEn} *(${inter.actionEn})*'
+              : '- **${inter.drugA} + ${inter.drugB}:** ${inter.summaryAr} *(${inter.actionAr})*',
+        );
+      }
+      instantBuf.writeln();
+    }
+
+    String verifiedSource = '';
+    if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
+      final structured = ocrAnalysis.formatStructuredSummary(inEnglish: isEn);
+      if (structured.isNotEmpty) instantBuf.writeln(structured);
+      if (primary != null) verifiedSource = primary.sourceName;
+    } else if (syndromeIntro != null || hasGroundedMatch) {
+      if (syndromeIntro != null) {
+        instantBuf.writeln(syndromeIntro);
+        if (searchRes.chunks.isNotEmpty) instantBuf.writeln();
+      }
+      if (searchRes.chunks.isNotEmpty) {
+        instantBuf.writeln(_formatMultiSymptomKbReply(
+          chunks: searchRes.chunks,
+          intent: intent,
+          isDetailed: isDetailed,
+          isEn: isEn,
+          hasSyndromeIntro: syndromeIntro != null,
+          isFollowUp: isFollowUpTurn,
+          history: history,
+        ));
+        verifiedSource = searchRes.chunks.first.sourceName;
+      }
+    }
+    final instantBaseText = instantBuf.toString().trim();
+    final aiSectionHeader = (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings)
+        ? (isEn ? '**Additional AI Clinical Note:**' : '**ملاحظة سريرية إضافية:**')
+        : (isEn ? '**Local AI Insight:**' : '**توضيح مخصص من الذكاء المحلي:**');
+
     String? llmAnswer;
     String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 280 : 170;
+    final targetMaxTokens = isDetailed ? 180 : 150;
 
     if (shouldInvokeLocalLlm) {
+      // Immediately display verified KB answer while local AI streams its tailored note underneath
+      if (instantBaseText.isNotEmpty && onStreamUpdate != null) {
+        onStreamUpdate(
+          '$instantBaseText\n\n$aiSectionHeader\n${isEn ? "_Generating tailored insight..._" : "_جاري صياغة التوضيح المخصص..._"}',
+        );
+      }
+
       final systemPrompt = ocrAnalysis != null
           ? (isEn
-              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean clearly in short bullet points in English only. Do NOT copy raw OCR text.'
-              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات. اكتب بالعربية الفصحى فقط دون أي حروف أجنبية أو صينية. اشرح معنى النتائج والخطوة التالية في 3-4 نقاط واضحة.')
+              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean clearly in 3 concise bullet points in English only. Do NOT copy raw OCR text.'
+              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات. اكتب بالعربية الفصحى فقط دون أي حروف أجنبية أو صينية. اشرح معنى النتائج والخطوة التالية في 3 نقاط مختصرة وواضحة.')
           : (isEn
-              ? 'You are MEDIQ AI, a clear medical assistant. Answer in clean English only using 3-5 concise bullet points with **bold** terms.'
-              : 'أنت MEDIQ AI، طبيب مساعد. اكتب بالعربية الفصحى السليمة فقط (يُمنع منعاً باتاً استخدام أي حروف صينية). أجب بوضوح ومنطقية في 3-5 نقاط مرتبة.');
+              ? 'You are MEDIQ AI, a concise medical assistant. Answer in clean English only using 3-4 focused bullet points with **bold** terms.'
+              : 'أنت MEDIQ AI، طبيب مساعد. اكتب بالعربية الفصحى السليمة فقط (يُمنع منعاً باتاً استخدام أي حروف صينية). أجب بإيجاز ووضوح في 3-4 نقاط مركّزة.');
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -747,9 +806,7 @@ class MedicalRagService {
           final hint = firstLine.length > 150 ? '${firstLine.substring(0, 150)}...' : firstLine;
           userBuf.writeln('${isEn ? "Hint" : "معلومة"} (${primary.title}): $hint');
         }
-        if (conversationTopic != null &&
-            conversationTopic.trim().isNotEmpty &&
-            HybridRagEngine.isFollowUpQuery(query)) {
+        if (isFollowUpTurn) {
           userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
         } else {
           userBuf.writeln(normalizedQuery);
@@ -757,17 +814,40 @@ class MedicalRagService {
       }
 
       final sb = StringBuffer();
+      final streamSw = Stopwatch()..start();
+      int lastEmitMs = -200;
       try {
         await for (final token in LocalLlmService.instance.generateChatStream(
           systemPrompt: systemPrompt,
           userPrompt: userBuf.toString().trim(),
-          history: ocrAnalysis != null ? const [] : (history.length > 6 ? history.sublist(history.length - 6) : history),
+          // Skip chat history on standalone new-topic queries to cut prefill latency nearly in half
+          history: (ocrAnalysis != null || !isFollowUpTurn)
+              ? const []
+              : (history.length > 4 ? history.sublist(history.length - 4) : history),
           maxTokens: targetMaxTokens,
           temperature: 0.2,
         )) {
           sb.write(token);
           if (onStreamUpdate != null) {
-            onStreamUpdate(MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString()));
+            final elapsed = streamSw.elapsedMilliseconds;
+            final delta = elapsed - lastEmitMs;
+            final isBoundary = token.contains(' ') ||
+                token.contains('\n') ||
+                token.contains('.') ||
+                token.contains('،') ||
+                token.contains(':');
+            // Smooth phrase/word-buffered UI updates instead of per-character stutter
+            if ((delta >= 120 && isBoundary) || delta >= 260) {
+              lastEmitMs = elapsed;
+              final cleanPartial = MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString());
+              if (cleanPartial.isNotEmpty) {
+                onStreamUpdate(
+                  instantBaseText.isNotEmpty
+                      ? '$instantBaseText\n\n$aiSectionHeader\n$cleanPartial'
+                      : cleanPartial,
+                );
+              }
+            }
           }
         }
         final sanitized = MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString());
@@ -781,66 +861,24 @@ class MedicalRagService {
     // 6. تجميع النص النهائي المنطقي والواضح
     final outBuf = StringBuffer();
 
-    if (personalWarnings.isNotEmpty) {
-      for (final w in personalWarnings) {
-        outBuf.writeln(w);
-      }
-      outBuf.writeln();
-    }
-
-    if (interactions.isNotEmpty) {
-      outBuf.writeln(isEn ? '⚠️ **Drug Interaction Alert:**' : '⚠️ **تنبيه تداخل دوائي:**');
-      for (final inter in interactions) {
-        outBuf.writeln(
-          isEn
-              ? '- **${inter.drugA} + ${inter.drugB}:** ${inter.summaryEn} *(${inter.actionEn})*'
-              : '- **${inter.drugA} + ${inter.drugB}:** ${inter.summaryAr} *(${inter.actionAr})*',
-        );
-      }
-      outBuf.writeln();
-    }
-
-    String verifiedSource = '';
-
-    if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
-      final structured = ocrAnalysis.formatStructuredSummary(inEnglish: isEn);
-      if (structured.isNotEmpty) outBuf.writeln(structured);
-      if (llmAnswer != null) {
+    if (instantBaseText.isNotEmpty) {
+      outBuf.writeln(instantBaseText);
+      if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
+        if (llmAnswer != null) {
+          outBuf.writeln();
+          outBuf.writeln(aiSectionHeader);
+          outBuf.writeln(llmAnswer);
+        } else {
+          outBuf.writeln();
+          outBuf.writeln(
+            isEn
+                ? '⚠️ **Medical Advice:** Share this report with your physician to correlate these values with your symptoms.'
+                : '⚠️ **نصيحة طبية:** يُنصح بعرض هذا التقرير على الطبيب لربط القيم بأعراضك السريرية وتحديد الخطة المناسبة.',
+          );
+        }
+      } else if (llmAnswer != null && (isDetailed || isFreeFormFollowUp || bypassCache)) {
         outBuf.writeln();
-        outBuf.writeln(isEn ? '**Additional AI Clinical Note:**' : '**ملاحظة سريرية إضافية:**');
-        outBuf.writeln(llmAnswer);
-      } else {
-        outBuf.writeln();
-        outBuf.writeln(
-          isEn
-              ? '⚠️ **Medical Advice:** Share this report with your physician to correlate these values with your symptoms.'
-              : '⚠️ **نصيحة طبية:** يُنصح بعرض هذا التقرير على الطبيب لربط القيم بأعراضك السريرية وتحديد الخطة المناسبة.',
-        );
-      }
-      if (primary != null) verifiedSource = primary.sourceName;
-    } else if (syndromeIntro != null || hasGroundedMatch) {
-      if (syndromeIntro != null) {
-        outBuf.writeln(syndromeIntro);
-        if (searchRes.chunks.isNotEmpty) outBuf.writeln();
-      }
-      if (searchRes.chunks.isNotEmpty) {
-        final isFollowUpTurn = conversationTopic != null &&
-            conversationTopic.trim().isNotEmpty &&
-            HybridRagEngine.isFollowUpQuery(query);
-        outBuf.writeln(_formatMultiSymptomKbReply(
-          chunks: searchRes.chunks,
-          intent: intent,
-          isDetailed: isDetailed,
-          isEn: isEn,
-          hasSyndromeIntro: syndromeIntro != null,
-          isFollowUp: isFollowUpTurn,
-          history: history,
-        ));
-        verifiedSource = searchRes.chunks.first.sourceName;
-      }
-      if (llmAnswer != null && (isDetailed || isFreeFormFollowUp || bypassCache)) {
-        outBuf.writeln();
-        outBuf.writeln(isEn ? '**Local AI Insight:**' : '**توضيح مخصص من الذكاء المحلي:**');
+        outBuf.writeln(aiSectionHeader);
         outBuf.writeln(llmAnswer);
       }
     } else if (llmAnswer != null) {
