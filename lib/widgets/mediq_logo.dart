@@ -68,7 +68,9 @@ class MediqLogo extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              RichText(
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: RichText(
                 text: TextSpan(
                   style: TextStyle(
                     fontSize: size * 0.42,
@@ -87,6 +89,7 @@ class MediqLogo extends StatelessWidget {
                       style: TextStyle(color: Color(0xFF00B4D8)),
                     ),
                   ],
+                ),
                 ),
               ),
               Text(

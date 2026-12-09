@@ -4,7 +4,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:share_plus/share_plus.dart';
 import 'health_profile_service.dart';
+import 'lab_trend_service.dart';
 
 /// خدمة تصدير المحادثات وتقارير الفحوصات وملخص زيارة الطبيب إلى PDF يدعم العربية والإنجليزية محلياً
 class PdfExportService {
@@ -93,6 +95,22 @@ class PdfExportService {
     for (final ex in exchanges) {
       final cards = (ex['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
       allLabs.addAll(cards);
+    }
+    // Also include up to 8 recent saved readings from LabTrendService if not already listed
+    await LabTrendService.instance.load();
+    final existingNames = allLabs.map((c) => '${c['nameEn']}_${c['value']}').toSet();
+    for (final h in LabTrendService.instance.history.take(8)) {
+      final k = '${h.nameEn}_${h.value}';
+      if (existingNames.add(k)) {
+        allLabs.add({
+          'nameEn': h.nameEn,
+          'nameAr': h.nameAr,
+          'value': h.value,
+          'unit': h.unit,
+          'range': h.date,
+          'status': h.status,
+        });
+      }
     }
 
     doc.addPage(
@@ -243,5 +261,15 @@ class PdfExportService {
 
     final bytes = await doc.save();
     return _savePdfBytes(bytes, filePrefix);
+  }
+
+  /// مشاركة ملف الـ PDF مباشرة عبر واتساب / تيليجرام / تطبيقات الهاتف
+  static Future<void> sharePdfFile(String filePath, {required bool isArabic}) async {
+    await Share.shareXFiles(
+      [XFile(filePath)],
+      text: isArabic
+          ? 'ملخص التقرير الطبي — MEDIQ AI'
+          : 'Medical Summary Report — MEDIQ AI',
+    );
   }
 }

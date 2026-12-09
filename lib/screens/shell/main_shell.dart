@@ -200,7 +200,7 @@ class _MainShellState extends State<MainShell> {
                     onDestinationSelected: (i) => setState(() => _navIndex = _bottomTabToPage[i]),
                     backgroundColor: Colors.transparent,
                     elevation: 0,
-                    height: 64,
+                    height: 60,
                     labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                     indicatorColor: const Color(0xFF0284C7).withOpacity(isDark ? 0.25 : 0.12),
                     destinations: [

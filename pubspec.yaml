@@ -1,7 +1,7 @@
 name: mediq_ai
 description: "MEDIQ AI - Offline Intelligent Medical Chatbot with Verified & Independently Updatable Knowledge Base (Al-Saeeda University Graduation Project 2026-2027)."
 publish_to: 'none'
-version: 1.4.0+6
+version: 1.5.1+8
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -29,6 +29,8 @@ dependencies:
   crypto: ^3.0.6
   # Offline PDF export for medical consultations & lab reports
   pdf: ^3.11.1
+  # Native OS share sheet for sharing exported PDF reports (WhatsApp/Telegram)
+  share_plus: ^10.1.4
 
 dev_dependencies:
   flutter_test:

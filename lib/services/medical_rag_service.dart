@@ -87,6 +87,42 @@ class MedicalRagService {
               '🚨 **التوصية العاجلة:** وجود ألم الصدر مع الحمى وألم البطن يتطلب **مراجعة الطبيب أو الطوارئ اليوم** وعدم الاكتفاء بالمسكنات في المنزل.';
     }
 
+    final hasCold = q.contains('زكام') || q.contains('رشح') || q.contains('برد') || q.contains('إنفلونزا') || q.contains('انفلونزا') || q.contains('cold') || q.contains('flu');
+
+    if (hasFever && hasChest) {
+      return isEn
+          ? '**Clinical Assessment (${hasCold ? "Cold + " : ""}Fever + Chest Pain):**\n'
+              'The combination of **fever and chest pain**${hasCold ? " with cold/runny nose" : ""} most commonly points to a **lower respiratory infection** (such as **pneumonia** or **acute bronchitis**), where chest pain worsens with deep breaths or coughing — or less commonly **pericarditis** or a cardiac issue.\n\n'
+              '**What to do now:**\n'
+              '1. **Get evaluated by a doctor today** (chest auscultation + pulse oximetry, and Chest X-ray / ECG if indicated).\n'
+              '2. Rest, drink warm fluids, and use **Paracetamol** for fever if no contraindication.\n'
+              '3. **Go to the ER immediately** if the chest pain feels crushing/tight, spreads to the left arm/jaw/back, or comes with shortness of breath, sweating, or dizziness.'
+          : '**التقييم السريري المبدئي (${hasCold ? "زكام + " : ""}حمى + ألم في الصدر):**\n'
+              'اجتماع **الحمى مع ألم الصدر**${hasCold ? " مع الزكام" : ""} يشير غالباً إلى **عدوى في الجهاز التنفسي السفلي** مثل **الالتهاب الرئوي (Pneumonia)** أو **التهاب الشعب الهوائية الحاد** (حيث يزداد ألم الصدر عادةً مع النفس العميق أو السعال)، وقد يحدث أحياناً بسبب التهاب غشاء القلب أو إجهاد عضلات الصدر.\n\n'
+              '**الخطوات العملية الآن:**\n'
+              '1. **يُنصح بمراجعة الطبيب اليوم** للاستماع للصدر وقياس الأكسجين، وعمل أشعة صدر أو تخطيط قلب (ECG) إذا لزم الأمر.\n'
+              '2. الراحة والإكثار من السوائل الدافئة، ويمكن استخدام **الباراسيتامول** لخفض الحرارة وتخفيف الألم مؤقتاً.\n'
+              '3. **توجّه للطوارئ فوراً** إذا كان ألم الصدر ضاغطاً أو عاصراً أو يمتد للذراع اليسرى أو الفك أو الظهر، أو صاحبه ضيق تنفس أو تعرق بارد أو دوار.';
+    }
+
+    if (hasCold && hasFever) {
+      return isEn
+          ? '**Clinical Assessment (Common Cold + Fever):**\n'
+              'Runny nose/congestion with fever most commonly indicates **Influenza (Flu)**, **COVID-19**, or an **acute viral upper respiratory infection**.\n\n'
+              '**Practical Home Care:**\n'
+              '1. Rest well and drink plenty of warm fluids.\n'
+              '2. Use **Paracetamol** for fever/body aches and saline nasal spray for congestion.\n'
+              '3. Avoid unnecessary antibiotics unless a doctor confirms a bacterial infection.\n'
+              '4. See a doctor if fever stays > 38.5°C for more than 3 days, or if chest pain or shortness of breath develops.'
+          : '**التقييم السريري المبدئي (الزكام مع الحمى):**\n'
+              'اجتماع **الزكام وارتفاع الحرارة** يشير غالباً إلى **الإنفلونزا الموسمية** أو **عدوى فيروسية حادة في الجهاز التنفسي العلوي**.\n\n'
+              '**العناية المنزلية العملية:**\n'
+              '1. الراحة التامة والإكثار من السوائل الدافئة والماء.\n'
+              '2. استخدام **الباراسيتامول** لخفض الحرارة وتخفيف آلام الجسم، وبخاخ محلول ملحي للأنف لتخفيف الاحتقان.\n'
+              '3. تجنّب المضادات الحيوية العشوائية لأن معظم هذه الحالات فيروسية وتتحسن خلال 5–7 أيام.\n'
+              '4. راجع الطبيب إذا استمرت الحرارة فوق 38.5°م أكثر من 3 أيام أو ظهر ألم صدر أو ضيق تنفس.';
+    }
+
     if (hasFever && hasCough) {
       return isEn
           ? '**Clinical Assessment (Fever + Cough):**\n'
@@ -137,6 +173,122 @@ class MedicalRagService {
               'Most commonly **acute viral or bacterial gastroenteritis**. The top priority is preventing dehydration using **Oral Rehydration Solution (ORS)** in small, frequent sips.'
           : '**التقييم السريري المبدئي (القيء مع الإسهال):**\n'
               'يشير غالباً إلى **نزلة معوية حادة** (فيروسية أو بكتيرية). الأولوية القصوى هي منع الجفاف عبر تناول **محلول الإماهة الفموية (ORS)** برشفات صغيرة ومتكررة.';
+    }
+
+    final hasJointRash = q.contains('مفاصل') || q.contains('عظام') || q.contains('طفح') || q.contains('joint') || q.contains('rash');
+    final hasChills = q.contains('قشعريرة') || q.contains('رعشة') || q.contains('تعرق') || q.contains('chills');
+    final hasUrinary = q.contains('بول') || q.contains('تبول') || q.contains('حرقة') || q.contains('حرقان بول') || q.contains('urin');
+    final hasFlank = q.contains('خاصرة') || q.contains('كلية') || q.contains('كلى') || q.contains('جنب') || q.contains('flank');
+    final hasVision = q.contains('زغلل') || q.contains('رؤية') || q.contains('ضباب') || q.contains('vision');
+    final hasBp = q.contains('ضغط') || q.contains('hypertension') || q.contains('blood pressure');
+    final hasEar = q.contains('أذن') || q.contains('اذن') || q.contains('ear');
+    final hasThroat = q.contains('حلق') || q.contains('لوز') || q.contains('بلع') || q.contains('throat');
+    final hasNightSweat = q.contains('تعرق ليلي') || q.contains('نقص وزن') || q.contains('دم مع السعال') || q.contains('night sweat');
+    final hasThirst = q.contains('عطش') || q.contains('كثرة تبول') || q.contains('thirst');
+    final hasDizzy = q.contains('دوار') || q.contains('دوخ') || q.contains('شحوب') || q.contains('إرهاق') || q.contains('dizz');
+    final hasBack = q.contains('ظهر') || q.contains('back');
+    final hasNumb = q.contains('تنميل') || q.contains('خدر') || q.contains('ساق') || q.contains('numb');
+    final hasHeartburn = q.contains('حرقان') || q.contains('حموضة') || q.contains('ارتجاع') || q.contains('heartburn');
+    final hasSwelling = q.contains('تورم') || q.contains('انتفاخ الشفاه') || q.contains('حكة') || q.contains('swelling');
+
+    if (hasFever && hasJointRash) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Joint/Bone Pain or Rash):**\n'
+              'Strongly warrants checking for **Dengue Fever** or viral exanthems (especially in endemic areas).\n'
+              '- **Important Safety Rule:** Use **Paracetamol only** for fever and **strictly avoid Ibuprofen, Diclofenac, and Aspirin** until Dengue is ruled out (due to bleeding risk).\n'
+              '- Do a **CBC (Platelets)** + **Dengue NS1/IgM** test and drink ample fluids.'
+          : '**التقييم السريري المبدئي (حمى + ألم مفاصل أو طفح جلدي):**\n'
+              'هذا النمط يستدعي الاشتباه بـ **حمى الضنك** أو عدوى فيروسية حادة (خاصة في المناطق المتوطنة):\n'
+              '- **تنبيه أمان مهم جداً:** استخدم **الباراسيتامول فقط** لخفض الحرارة و**تجنب تماماً الإيبوبروفين والديكلوفيناك والأسبرين** حتى يُستبعد الضنك (لخطر النزيف).\n'
+              '- يُنصح بعمل فحص **CBC (لمتابعة الصفائح الدموية)** وفحص **Dengue NS1/IgM** مع الإكثار من السوائل.';
+    }
+
+    if (hasFever && hasChills) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Chills/Rigors):**\n'
+              'Cyclic fever with chills and sweating requires ruling out **Malaria**, **Typhoid**, or acute bacterial infections. A rapid **Malaria blood film/RDT** and **CBC** are recommended.'
+          : '**التقييم السريري المبدئي (حمى + قشعريرة وتعرق):**\n'
+              'الحمى المصحوبة بقشعريرة ورعشة تستدعي فحص **الملاريا (شريحة دم أو فحص سريع)** و**CBC** لاستبعاد الملاريا أو التيفوئيد أو العدوى البكتيرية الحادة، خاصة إذا كانت الحرارة تأتي على نوبات متكررة.';
+    }
+
+    if ((hasUrinary && hasFlank) || (hasUrinary && hasFever)) {
+      return isEn
+          ? '**Clinical Assessment (Urinary Burning + Flank Pain / Fever):**\n'
+              'Suggests a **Urinary Tract Infection (UTI)** that may have ascended to the kidneys (**Pyelonephritis**). Prompt **Urinalysis** and doctor-prescribed antibiotics are needed.'
+          : '**التقييم السريري المبدئي (حرقة بول + ألم خاصرة أو حمى):**\n'
+              'يشير بقوة إلى **التهاب المسالك البولية** أو امتداده إلى الكلى (**التهاب حويضة وكلية**). يُنصح بإجراء **فحص بول عام** ومراجعة الطبيب فوراً لبدء المضاد الحيوي المناسب والإكثار من شرب الماء.';
+    }
+
+    if ((hasHeadache && hasVision) || (hasHeadache && hasBp)) {
+      return isEn
+          ? '⚠️ **Clinical Assessment (Headache + Blurred Vision / High Blood Pressure):**\n'
+              'Measure your blood pressure immediately. If BP is **≥ 180/120 mmHg** or accompanied by chest pain, confusion, or severe visual changes, seek **emergency care immediately**.'
+          : '⚠️ **التقييم السريري المبدئي (صداع + زغللة عين أو ارتفاع ضغط):**\n'
+              'قِس ضغط الدم فوراً. إذا كان الضغط **180/120 ملم زئبق أو أعلى** أو صاحبه ألم صدر أو تشوش رؤية حاد أو تنميل، توجّه **للطوارئ فوراً**.';
+    }
+
+    if (hasFever && hasThroat) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Sore Throat / Difficulty Swallowing):**\n'
+              'Commonly **acute pharyngitis or bacterial tonsillitis**. Warm salt-water gargles, fluids, and Paracetamol help; see a doctor if white pus patches appear on the tonsils or fever persists > 48h.'
+          : '**التقييم السريري المبدئي (حمى + ألم حلق أو صعوبة بلع):**\n'
+              'يشير غالباً إلى **التهاب الحلق أو اللوزتين** (فيروسي أو بكتيري). تساعد الغرغرة بماء دافئ وملح والسوائل والباراسيتامول، ويُراجع الطبيب إذا ظهرت بقع بيضاء على اللوزتين أو استمرت الحرارة أكثر من 48 ساعة.';
+    }
+
+    if (hasFever && hasEar) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Ear Pain):**\n'
+              'Strongly points to **acute otitis media (middle ear infection)**, especially in children. Avoid putting unprescribed drops or oils inside the ear and have a doctor inspect the eardrum.'
+          : '**التقييم السريري المبدئي (حمى + ألم الأذن):**\n'
+              'يشير غالباً إلى **التهاب الأذن الوسطى الحاد** (شائع جداً لدى الأطفال). تجنّب وضع أي زيوت أو قطرات عشوائية داخل الأذن وراجع الطبيب لفحص الطبلة.';
+    }
+
+    if (hasCough && hasNightSweat) {
+      return isEn
+          ? '⚠️ **Clinical Assessment (Persistent Cough + Night Sweats / Weight Loss):**\n'
+              'If cough lasts > 2 weeks with night sweats, weight loss, or blood-tinged sputum, get a **Chest X-Ray** and sputum test promptly to rule out tuberculosis or chronic lung conditions.'
+          : '⚠️ **التقييم السريري المبدئي (سعال مستمر + تعرق ليلي أو نقص وزن):**\n'
+              'إذا استمر السعال أكثر من أسبوعين مع تعرق ليلي أو نقص وزن أو بلغم مدمّم، يجب مراجعة الطبيب لعمل **أشعة للصدر وفحص بلغم** لاستبعاد الدرن (السل) أو الالتهابات المزمنة.';
+    }
+
+    if (hasThirst && hasUrinary) {
+      return isEn
+          ? '**Clinical Assessment (Excessive Thirst + Frequent Urination):**\n'
+              'Classic warning signs of **elevated blood sugar (Diabetes Mellitus)**. Check **Fasting Blood Sugar (FBS)** and **HbA1c** promptly.'
+          : '**التقييم السريري المبدئي (عطش شديد + كثرة التبول):**\n'
+              'تُعد من العلامات الكلاسيكية لـ **ارتفاع سكر الدم (السكري)**. يُنصح بعمل فحص **السكر الصائم (FBS)** و**السكر التراكمي (HbA1c)** في أقرب وقت.';
+    }
+
+    if (hasDizzy && (q.contains('شحوب') || q.contains('إرهاق') || q.contains('ارهاق') || q.contains('تعب'))) {
+      return isEn
+          ? '**Clinical Assessment (Dizziness + Pallor / Fatigue):**\n'
+              'Commonly linked to **Anemia (low Hemoglobin/Iron)**, low blood pressure, or dehydration. A **CBC + Ferritin** blood test helps confirm the cause.'
+          : '**التقييم السريري المبدئي (دوار + شحوب وإرهاق):**\n'
+              'يرتبط كثيراً بـ **فقر الدم (نقص الهيموجلوبين أو الحديد)** أو هبوط الضغط أو الجفاف. يُنصح بإجراء فحص **صورة دم كاملة (CBC) ومخزون الحديد (Ferritin)**.';
+    }
+
+    if (hasBack && hasNumb) {
+      return isEn
+          ? '**Clinical Assessment (Back Pain + Leg Numbness/Tingling):**\n'
+              'Suggests nerve root compression such as **Sciatica / Lumbar Disc Herniation**. Avoid heavy lifting and seek urgent evaluation if leg weakness or loss of bladder/bowel control occurs.'
+          : '**التقييم السريري المبدئي (ألم الظهر + تنميل أو ألم ممتد للساق):**\n'
+              'يشير غالباً إلى ضغط على العصب الوركي (**عرق النسا / انزلاق غضروفي قطني**). تجنّب حمل الأثقال وراجع الطبيب فوراً إذا ظهر ضعف مفاجئ بالساق أو صعوبة في التحكم بالبول.';
+    }
+
+    if (hasHeartburn && hasAbdomen) {
+      return isEn
+          ? '**Clinical Assessment (Heartburn + Upper Stomach Pain):**\n'
+              'Commonly caused by **GERD (Acid Reflux)**, **Gastritis**, or **Peptic Ulcer (H. pylori)**. Avoid NSAID painkillers, spicy/fatty meals before sleep, and consider an **H. pylori** test if persistent.'
+          : '**التقييم السريري المبدئي (حرقان معدة + ألم أعلى البطن):**\n'
+              'ينتج غالباً عن **ارتجاع المريء** أو **التهاب/قرحة المعدة (جرثومة المعدة H. pylori)**. تجنّب المسكنات العشوائية والأكل الدسم قبل النوم، ويُنصح بفحص **جرثومة المعدة** إذا تكرر الألم.';
+    }
+
+    if (hasSwelling && (q.contains('حكة') || q.contains('حكه') || q.contains('طفح') || q.contains('rash'))) {
+      return isEn
+          ? '⚠️ **Clinical Assessment (Rash / Itching + Swelling):**\n'
+              'Indicates an **acute allergic reaction (Urticaria/Angioedema)**. If lips/tongue swell or breathing becomes tight, go to the **ER immediately** (risk of anaphylaxis).'
+          : '⚠️ **التقييم السريري المبدئي (طفح جلدي وحكة + تورم):**\n'
+              'يشير إلى **تفاعل تحسسي حاد**. إذا حدث تورم في الشفتين أو اللسان أو ضيق في التنفس، توجّه **للطوارئ فوراً** (خطر الصدمة التحسسية).';
     }
 
     return null;
@@ -554,7 +706,7 @@ class MedicalRagService {
 
     // General or Multi-Symptom synthesis: cover ALL matched chunks cleanly!
     final maxLinesPerChunk = chunks.length > 1 ? 2 : (isDetailed ? 6 : 4);
-    final chunksToShow = hasSyndromeIntro ? chunks.take(2).toList() : chunks.take(3).toList();
+    final chunksToShow = hasSyndromeIntro ? chunks.take(1).toList() : chunks.take(3).toList();
 
     for (int idx = 0; idx < chunksToShow.length; idx++) {
       final c = chunksToShow[idx];

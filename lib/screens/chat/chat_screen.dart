@@ -384,7 +384,15 @@ class _ChatScreenState extends State<ChatScreen> {
             AppStrings.t('تم حفظ التقرير PDF بنجاح ✓\n$path', 'PDF Report saved ✓\n$path'),
           ),
           backgroundColor: const Color(0xFF059669),
-          duration: const Duration(seconds: 4),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: AppStrings.t('مشاركة', 'Share'),
+            textColor: Colors.white,
+            onPressed: () => PdfExportService.sharePdfFile(
+              path,
+              isArabic: appController.isArabic,
+            ),
+          ),
         ),
       );
     } catch (e) {
@@ -410,7 +418,15 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           backgroundColor: const Color(0xFF059669),
-          duration: const Duration(seconds: 4),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: AppStrings.t('مشاركة', 'Share'),
+            textColor: Colors.white,
+            onPressed: () => PdfExportService.sharePdfFile(
+              path,
+              isArabic: appController.isArabic,
+            ),
+          ),
         ),
       );
     } catch (e) {
@@ -471,7 +487,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   );
                 }
               },
-              child: Row(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
@@ -500,6 +518,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                 ],
+              ),
               ),
             ),
             actions: [
@@ -1553,7 +1572,7 @@ class _RichMedicalText extends StatelessWidget {
       text: TextSpan(
         style: TextStyle(
           fontSize: isHeading ? 15.5 : 14.5,
-          height: 1.6,
+          height: 1.65,
           fontWeight: isHeading ? FontWeight.w800 : FontWeight.w400,
           color: baseColor,
         ),

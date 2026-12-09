@@ -48,21 +48,22 @@ class HybridSearchResult {
 
 class _CachedEmbedding {
   final String id;
-  final Float32List unitVec; // Pre-normalized L2 unit vector for ultra-fast dot product
+  final Float32List unitVec;
   final Map<String, dynamic> meta;
+  final Set<String> stemmedTitleTokens;
 
   const _CachedEmbedding({
     required this.id,
     required this.unitVec,
     required this.meta,
+    required this.stemmedTitleTokens,
   });
 }
 
-/// محرك البحث الهجين السريع (Hybrid Retrieval Engine v1.4)
-/// - تطبيع اللهجات العربية والأخطاء الإملائية الشائعة (مثل "وجع في السطر" → "ألم الصدر")
-/// - متجهات مُطبّعة مسبقاً (Pre-normalized Unit Vectors) لحساب التشابه خلال ~1ms
-/// - دعم التحميل الكسول (Lazy Warmup) وتفريغ الذاكرة عند ضغط الرام
-/// - بحث متعدد الأعراض (Multi-Symptom Decomposition) لاسترجاع سجل موثق لكل عَرض
+/// محرك البحث الهجين ثلاثي المراحل (Hybrid Retrieval Engine v1.5)
+/// المرحلة 1: التطبيع والتجذير العربي الخفيف (Arabic Light Stemmer) + تصحيح إملائي تقريبي (Levenshtein Fuzzy)
+/// المرحلة 2: استرجاع مزدوج (SQLite FTS5 BM25 + 384d Pre-normalized Cosine RRF) خلال ~2ms
+/// المرحلة 3: إعادة الترتيب السريري (Two-Stage Clinical Re-Ranker) مع بوابة ثقة ديناميكية
 class HybridRagEngine {
   HybridRagEngine._();
   static final HybridRagEngine instance = HybridRagEngine._();
@@ -72,9 +73,9 @@ class HybridRagEngine {
   static const int _rrfK = 60;
 
   List<_CachedEmbedding>? _cachedEmbeddings;
+  Set<String>? _kbVocab;
   bool _warmingUp = false;
 
-  /// قاموس تطبيع اللهجة اليمنية والعربية الدارجة والأخطاء الإملائية الشائعة
   static const Map<String, String> _dialectMap = {
     'وجع في السطر': 'ألم الصدر',
     'ألم في السطر': 'ألم الصدر',
@@ -141,16 +142,16 @@ class HybridRagEngine {
     'لوز': 'التهاب اللوزتين الحلق',
   };
 
-  /// مسح الكاش عند تثبيت حزمة تحديث جديدة أو ضغط الذاكرة
   void invalidateCache() {
     _cachedEmbeddings = null;
+    _kbVocab = null;
   }
 
   void clearMemoryCache() {
     _cachedEmbeddings = null;
+    _kbVocab = null;
   }
 
-  /// تحميل مسبق كسول بالخلفية بعد فتح التطبيق لتقليص زمن الإقلاع
   Future<void> warmupCache() async {
     if (_cachedEmbeddings != null || _warmingUp) return;
     _warmingUp = true;
@@ -161,6 +162,98 @@ class HybridRagEngine {
     } finally {
       _warmingUp = false;
     }
+  }
+
+  /// 1. خوارزمية التجذير والتطبيع العربي الخفيف (Arabic Light Stemmer)
+  static String lightStemArabic(String word) {
+    var w = word.trim().toLowerCase();
+    // Remove Arabic diacritics & tatweel
+    w = w.replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '');
+    // Orthographic normalization
+    w = w
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي');
+
+    if (w.length <= 3) return w;
+
+    // Strip common prefixes (longest first)
+    const prefixes = ['وال', 'بال', 'كال', 'فال', 'لل', 'ال'];
+    for (final pre in prefixes) {
+      if (w.startsWith(pre) && w.length - pre.length >= 3) {
+        w = w.substring(pre.length);
+        break;
+      }
+    }
+    if (w.startsWith('و') && w.length >= 5) {
+      w = w.substring(1);
+    }
+
+    // Strip common suffixes
+    const suffixes = ['ات', 'ون', 'ين', 'ان', 'ها', 'هم', 'هن', 'كم', 'نا'];
+    for (final suf in suffixes) {
+      if (w.endsWith(suf) && w.length - suf.length >= 3) {
+        w = w.substring(0, w.length - suf.length);
+        break;
+      }
+    }
+    return w;
+  }
+
+  /// 2. مسافة ليفنشتاين (Levenshtein Edit Distance) للتصحيح الإملائي السريع
+  static int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    final m = a.length;
+    final n = b.length;
+    if ((m - n).abs() > 2) return 3;
+    var prev = List<int>.generate(n + 1, (j) => j);
+    var curr = List<int>.filled(n + 1, 0);
+    for (int i = 1; i <= m; i++) {
+      curr[0] = i;
+      for (int j = 1; j <= n; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[n];
+  }
+
+  /// تصحيح الأخطاء الإملائية تلقائياً بمقارنة كلمات السؤال مع قاموس قاعدة المعرفة (< 1ms)
+  String _fuzzyCorrectQuery(String query) {
+    final vocab = _kbVocab;
+    if (vocab == null || vocab.isEmpty) return query;
+
+    final words = query.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final corrected = <String>[];
+    for (final w in words) {
+      final stem = lightStemArabic(w);
+      if (stem.length < 4 || vocab.contains(stem)) {
+        corrected.add(w);
+        continue;
+      }
+      final maxDist = stem.length >= 6 ? 2 : 1;
+      String best = w;
+      int bestDist = maxDist + 1;
+      for (final cand in vocab) {
+        if ((cand.length - stem.length).abs() > maxDist) continue;
+        final d = _levenshtein(stem, cand);
+        if (d < bestDist) {
+          bestDist = d;
+          best = cand;
+          if (d == 1) break;
+        }
+      }
+      corrected.add(bestDist <= maxDist ? best : w);
+    }
+    return corrected.join(' ');
   }
 
   static Float32List _toUnitVector(Float32List v) {
@@ -186,7 +279,6 @@ class HybridRagEngine {
     return dot;
   }
 
-  /// تطبيع اللهجة العامية والأخطاء الشائعة
   static String normalizeDialect(String input) {
     var out = input.trim();
     for (final entry in _dialectMap.entries) {
@@ -201,25 +293,36 @@ class HybridRagEngine {
     if (_cachedEmbeddings != null) return _cachedEmbeddings!;
     final rows = await MediqDatabase.instance.getAllEmbeddingsWithMeta();
     final list = <_CachedEmbedding>[];
+    final vocab = <String>{};
+
     for (final row in rows) {
       final id = row['knowledge_id']?.toString() ?? '';
       final blob = row['vector_blob'];
       if (id.isNotEmpty && blob is Uint8List && blob.isNotEmpty) {
         final rawVec = SemanticEmbedderService.blobToFloat32(blob);
+        final titleText = '${row['title'] ?? ''} ${row['english_term'] ?? ''} ${row['keywords'] ?? ''}';
+        final stemmedTokens = titleText
+            .split(RegExp(r'[\s،,()\-/]+'))
+            .map(lightStemArabic)
+            .where((t) => t.length >= 3)
+            .toSet();
+        vocab.addAll(stemmedTokens);
+
         list.add(
           _CachedEmbedding(
             id: id,
             unitVec: _toUnitVector(rawVec),
             meta: row,
+            stemmedTitleTokens: stemmedTokens,
           ),
         );
       }
     }
     _cachedEmbeddings = list;
+    _kbVocab = vocab;
     return list;
   }
 
-  /// كشف دقيق لأسئلة المتابعة التي تشير للموضوع السابق
   static bool isFollowUpQuery(String q) {
     final trimmed = q.trim().toLowerCase().replaceAll('؟', '').replaceAll('?', '');
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
@@ -259,11 +362,11 @@ class HybridRagEngine {
     };
     return SemanticEmbedderService.normalizeText(text)
         .split(RegExp(r'\s+'))
+        .map(lightStemArabic)
         .where((w) => w.length >= 2 && !stopWords.contains(w))
         .toSet();
   }
 
-  /// تفكيك الاستفسار متعدد الأعراض ("حمى ووجع في البطن ووجع في الصدر") إلى عبارات مستقلة
   static List<String> extractSymptomClauses(String rawQuery) {
     final norm = normalizeDialect(rawQuery);
     final rawParts = norm.split(RegExp(r'(?:\s+مع\s+|\s+و(?=[\u0600-\u06FF])|[،,؛;]|\s+and\s+|\s+with\s+)', caseSensitive: false));
@@ -279,7 +382,6 @@ class HybridRagEngine {
     return clauses;
   }
 
-  /// بحث متعدد الأعراض: يسترجع أفضل سجل موثق لكل عَرض مذكور (حتى 3 سجلات متميزة)
   Future<HybridSearchResult> searchMultiSymptom(
     String query, {
     String? conversationTopic,
@@ -301,7 +403,6 @@ class HybridRagEngine {
     final seenIds = <String>{};
     final combined = <RetrievedMedicalChunk>[];
 
-    // 1. Search each individual symptom clause so every symptom gets its own verified record!
     for (final clause in clauses.take(4)) {
       final res = await search(clause, topK: 1);
       if (res.chunks.isNotEmpty) {
@@ -313,7 +414,6 @@ class HybridRagEngine {
       }
     }
 
-    // 2. Also run full-query search in case a single combined record exists
     if (combined.length < 2) {
       final fullRes = await search(query, topK: 3);
       for (final c in fullRes.chunks) {
@@ -339,15 +439,18 @@ class HybridRagEngine {
   }) async {
     final sw = Stopwatch()..start();
     await SemanticEmbedderService.instance.initialize();
+    final cached = await _getEmbeddingsCache();
 
     final isFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
         isFollowUpQuery(query);
 
-    final String effectiveQuery = isFollowUp
+    final String rawEffective = isFollowUp
         ? normalizeDialect(conversationTopic.trim())
         : normalizeDialect(query.trim());
 
+    // Apply Levenshtein fuzzy typo correction before retrieval
+    final String effectiveQuery = _fuzzyCorrectQuery(rawEffective);
     final normalized = SemanticEmbedderService.normalizeText(effectiveQuery);
     if (normalized.isEmpty) {
       sw.stop();
@@ -358,9 +461,9 @@ class HybridRagEngine {
       );
     }
 
-    final queryTokens = _meaningfulTokens(effectiveQuery);
+    final queryStemTokens = _meaningfulTokens(effectiveQuery);
 
-    // 1. Lexical Search via SQLite FTS5
+    // Stage 1A: Lexical Search via SQLite FTS5
     final ftsRows = await MediqDatabase.instance.searchFts5(normalized, limit: 12);
     final ftsRankById = <String, int>{};
     for (int i = 0; i < ftsRows.length; i++) {
@@ -368,12 +471,13 @@ class HybridRagEngine {
       if (id.isNotEmpty) ftsRankById[id] = i + 1;
     }
 
-    // 2. Pre-normalized 384d Dense Semantic Vector Search (~1ms dot product)
+    // Stage 1B: Pre-normalized 384d Dense Semantic Vector Search (~1ms dot product)
     final queryUnitVec = _toUnitVector(SemanticEmbedderService.instance.embed(effectiveQuery));
-    final cached = await _getEmbeddingsCache();
 
     final scoredVec = <({_CachedEmbedding item, double sim})>[];
+    final cachedById = <String, _CachedEmbedding>{};
     for (final item in cached) {
+      cachedById[item.id] = item;
       final sim = _fastDot(queryUnitVec, item.unitVec);
       scoredVec.add((item: item, sim: sim));
     }
@@ -396,7 +500,7 @@ class HybridRagEngine {
       }
     }
 
-    // 3. Weighted RRF + Title/Topic Relevance Boost + Noise Filtering
+    // Stage 2: Weighted RRF Fusion + Stage 3: Two-Stage Clinical Re-Ranker
     final candidateIds = <String>{
       ...ftsRankById.keys,
       ...scoredVec.take(12).map((e) => e.item.id),
@@ -408,22 +512,75 @@ class HybridRagEngine {
       final vRank = vecRankById[id];
       final vSim = vecSimById[id] ?? 0.0;
       final m = metaById[id]!;
+      final cItem = cachedById[id];
 
-      final titleNorm = SemanticEmbedderService.normalizeText(
-        '${m['title'] ?? ''} ${m['english_term'] ?? ''}',
-      );
+      final titleStemmed = cItem?.stemmedTitleTokens ??
+          '${m['title'] ?? ''} ${m['english_term'] ?? ''}'
+              .split(RegExp(r'[\s،,()\-/]+'))
+              .map(lightStemArabic)
+              .where((t) => t.length >= 3)
+              .toSet();
 
-      final titleHit = queryTokens.isNotEmpty &&
-          queryTokens.any((tok) => titleNorm.contains(tok));
+      // Calculate stemmed token coverage ratio in title/keywords
+      int hitCount = 0;
+      for (final tok in queryStemTokens) {
+        if (titleStemmed.any((t) => t == tok || t.contains(tok) || tok.contains(t))) {
+          hitCount++;
+        }
+      }
+      final coverage = queryStemTokens.isEmpty ? 0.0 : hitCount / queryStemTokens.length;
+      final titleHit = hitCount > 0;
 
-      if (!titleHit && vSim < 0.24) {
+      // Dynamic confidence noise gate
+      if (!titleHit && vSim < 0.23) {
         if (fRank == null || vSim < 0.16) continue;
       }
 
       double score = 0.0;
       if (fRank != null) score += _weightFts / (_rrfK + fRank);
       if (vRank != null && vSim > 0.08) score += _weightVec / (_rrfK + vRank);
-      if (titleHit) score += 0.015;
+
+      // Two-Stage Clinical Re-Ranker feature boosts + Specific-Disease Guard
+      final category = m['category']?.toString() ?? '';
+      final qLower = effectiveQuery.toLowerCase();
+      if (titleHit) score += 0.014 + (0.018 * coverage);
+      if (vSim >= 0.45) score += 0.008;
+
+      // Prefer general Symptom records ('الأعراض') when user describes general symptoms
+      if (category == 'الأعراض' && titleHit) {
+        score += 0.022;
+      }
+
+      // Direct canonical anchors for core symptoms so bare "حمى" never jumps to Typhoid
+      // and "ألم الصدر" never jumps to Gastritis/GERD!
+      if (id == 'sym_fever' && (qLower.contains('حمى') || qLower.contains('حرارة') || qLower.contains('fever'))) {
+        score += 0.035;
+      }
+      if ((id == 'sym_chest_pain' || id == 'sym_chest_pain_diff') &&
+          (qLower.contains('صدر') || qLower.contains('chest'))) {
+        score += 0.035;
+      }
+      if (id == 'dis_flu_covid' &&
+          (qLower.contains('زكام') || qLower.contains('برد') || qLower.contains('إنفلونزا') || qLower.contains('انفلونزا') || qLower.contains('flu'))) {
+        score += 0.035;
+      }
+
+      // Prevent specific infectious/GI diseases from hijacking unrelated bare-symptom queries
+      if (id == 'dis_typhoid' && !qLower.contains('تيفود') && !qLower.contains('تيفوئيد') && !qLower.contains('typhoid') && !qLower.contains('سالمونيلا')) {
+        score -= 0.028;
+      }
+      if (id == 'dis_dengue' && !qLower.contains('ضنك') && !qLower.contains('dengue') && !qLower.contains('مفاصل') && !qLower.contains('طفح')) {
+        score -= 0.022;
+      }
+      if (id == 'dis_malaria' && !qLower.contains('ملاريا') && !qLower.contains('malaria') && !qLower.contains('قشعريرة')) {
+        score -= 0.022;
+      }
+      if ((id == 'dis_gastritis_gerd' || id == 'dis_peptic_ulcer') &&
+          !qLower.contains('معدة') && !qLower.contains('معده') && !qLower.contains('حرقان') &&
+          !qLower.contains('ارتجاع') && !qLower.contains('حموضة') && !qLower.contains('قرحة') &&
+          !qLower.contains('gerd') && !qLower.contains('ulcer')) {
+        score -= 0.026;
+      }
 
       fused.add(
         RetrievedMedicalChunk(
