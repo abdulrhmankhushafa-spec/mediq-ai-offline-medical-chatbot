@@ -6,7 +6,7 @@ class InitialMedicalData {
         'blood': 'O+',
         'allergies': 'لا توجد حساسية معروفة',
         'conditions': 'لا توجد أمراض مزمنة',
-        'contact': 'طوارئ: 997',
+        'contact': 'الإسعاف / الطوارئ: 191 - 195',
       };
 
   static List<Map<String, dynamic>> get defaultVitalsLog => [

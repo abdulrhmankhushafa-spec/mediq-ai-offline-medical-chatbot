@@ -641,7 +641,8 @@ class MedicalRagService {
     final isInstantOnly = responseMode == 'instant';
 
     // 0.5 Smart LRU Answer Cache lookup (< 5ms for repeated questions without image)
-    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${conversationTopic ?? ""}_${intent}_${_normAr(query)}';
+    final profileFp = HealthProfileService.instance.current.cacheFingerprint;
+    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${intent}_${_normAr(query)}';
     if (!bypassCache && ocrRawText == null && _answerCache.containsKey(cacheKey)) {
       final cached = Map<String, dynamic>.from(_answerCache[cacheKey]!);
       cached['id'] = 'chat_${DateTime.now().millisecondsSinceEpoch}';

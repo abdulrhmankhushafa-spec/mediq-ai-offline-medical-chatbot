@@ -69,20 +69,39 @@ class SmartHealthProfile {
         : 'ملف المستخدم الصحي: ${parts.join(" | ")}.';
   }
 
+  static String _norm(String s) {
+    return s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ؤ', 'و')
+        .replaceAll('ئ', 'ي');
+  }
+
+  String get cacheFingerprint =>
+      '${age}_${gender}_${isPregnant}_${chronicConditions.join(",")}_${drugAllergies.join(",")}_$currentMeds';
+
   /// فحص فوري لتعارض أي دواء مع حساسية المستخدم أو أمراضه المزمنة أو الحمل
   List<String> checkPersonalWarnings(String textOrDrugName, {required bool inEnglish}) {
     if (!isConfigured) return const [];
-    final lower = textOrDrugName.toLowerCase();
+    final lower = _norm(textOrDrugName);
+    final normAllergies = drugAllergies.map(_norm).toList();
+    final normConditions = chronicConditions.map(_norm).toList();
     final warnings = <String>[];
 
     // 1. Penicillin allergy check
-    final hasPenAllergy = drugAllergies.any((a) => a.contains('البنسلين') || a.toLowerCase().contains('penicillin'));
+    final hasPenAllergy = normAllergies.any((a) => a.contains('بنسلين') || a.contains('penicillin'));
     if (hasPenAllergy &&
         (lower.contains('amoxicillin') ||
             lower.contains('augmentin') ||
             lower.contains('penicillin') ||
             lower.contains('اموكسيسيلين') ||
-            lower.contains('أوجمنتين'))) {
+            lower.contains('اوجمنتين') ||
+            lower.contains('بنسلين'))) {
       warnings.add(
         inEnglish
             ? '🚨 **Allergy Alert (Your Profile):** You listed a **Penicillin allergy** — avoid Amoxicillin/Augmentin and consult your doctor immediately.'
@@ -97,16 +116,20 @@ class SmartHealthProfile {
         lower.contains('voltaren') ||
         lower.contains('cataflam') ||
         lower.contains('aspirin') ||
-        lower.contains('إيبوبروفين') ||
+        lower.contains('اسبرين') ||
+        lower.contains('ايبوبروفين') ||
         lower.contains('ديكلوفيناك') ||
         lower.contains('بروفين') ||
-        lower.contains('فولتارين');
+        lower.contains('فولتارين') ||
+        lower.contains('كتافلام');
 
     if (isNsaid) {
-      final hasNsaidAllergy = drugAllergies.any((a) => a.contains('مسكنات') || a.toLowerCase().contains('nsaid') || a.contains('أسبرين'));
-      final hasUlcer = chronicConditions.any((c) => c.contains('قرحة') || c.toLowerCase().contains('ulcer'));
-      final hasKidney = chronicConditions.any((c) => c.contains('كلى') || c.toLowerCase().contains('kidney'));
-      final hasHtn = chronicConditions.any((c) => c.contains('ضغط') || c.toLowerCase().contains('hypertension'));
+      final hasNsaidAllergy = normAllergies.any(
+        (a) => a.contains('مسكنات') || a.contains('nsaid') || a.contains('اسبرين'),
+      );
+      final hasUlcer = normConditions.any((c) => c.contains('قرحه') || c.contains('ulcer'));
+      final hasKidney = normConditions.any((c) => c.contains('كلي') || c.contains('kidney'));
+      final hasHtn = normConditions.any((c) => c.contains('ضغط') || c.contains('hypertension'));
 
       if (hasNsaidAllergy) {
         warnings.add(
@@ -117,8 +140,8 @@ class SmartHealthProfile {
       } else if (hasUlcer || hasKidney || hasHtn) {
         warnings.add(
           inEnglish
-              ? '⚠️ **Health Profile Caution:** NSAIDs (Ibuprofen/Diclofenac) require caution with your listed condition (ulcer/kidney/blood pressure).'
-              : '⚠️ **تنبيه من ملفك الصحي:** مسكنات NSAIDs (إيبوبروفين/ديكلوفيناك) قد تؤثر على المعدة أو الكلى أو ترفع ضغط الدم — استشر طبيبك قبل تناولها.',
+              ? '⚠️ **Health Profile Caution:** NSAIDs (Ibuprofen/Diclofenac/Aspirin) require caution with your listed condition (ulcer/kidney/blood pressure).'
+              : '⚠️ **تنبيه من ملفك الصحي:** مسكنات NSAIDs (إيبوبروفين/ديكلوفيناك/أسبرين) قد تؤثر على المعدة أو الكلى أو ترفع ضغط الدم — استشر طبيبك قبل تناولها.',
         );
       }
     }
@@ -131,7 +154,16 @@ class SmartHealthProfile {
             lower.contains('rosuvastatin') ||
             lower.contains('doxycycline') ||
             lower.contains('isotretinoin') ||
-            lower.contains('سيبروفلوكساسين'))) {
+            lower.contains('warfarin') ||
+            lower.contains('سيبروفلوكساسين') ||
+            lower.contains('اتورفاستاتين') ||
+            lower.contains('روسوفاستاتين') ||
+            lower.contains('ليبيتور') ||
+            lower.contains('كريستور') ||
+            lower.contains('دوكسيسيكلين') ||
+            lower.contains('ايزوتريتينوين') ||
+            lower.contains('روكوتان') ||
+            lower.contains('وارفارين'))) {
       warnings.add(
         inEnglish
             ? '🚨 **Pregnancy Alert (Your Profile):** This medication may be unsafe during pregnancy — consult your OB/GYN before use.'

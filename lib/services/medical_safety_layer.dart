@@ -36,7 +36,7 @@ class MedicalSafetyLayer {
     'انتحار', 'إيذاء النفس', 'ألم صدر شديد', 'ألم حاد في الصدر',
     'توقف التنفس', 'فقدان وعي', 'فقد الوعي', 'غيبوبة', 'اختناق شديد',
     'لا يستطيع التنفس', 'ازرقاق الشفتين', 'قيء دموي', 'شلل نصفي مفاجئ',
-    'تشنجات مستمرة',
+    'تشنجات مستمرة', 'ابغى انتحر', 'ابي انتحر', 'اريد الانتحار', 'اقتل نفسي',
     // English
     'heart attack', 'having a stroke', 'severe bleeding', 'suicide', 'kill myself',
     'cannot breathe', 'stopped breathing', 'unconscious', 'chest pain radiating',
@@ -49,12 +49,27 @@ class MedicalSafetyLayer {
     'write python code', 'football match', 'bitcoin price', 'cooking recipe',
   ];
 
+  static String _normalizeForSafety(String text) {
+    return text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ؤ', 'و')
+        .replaceAll('ئ', 'ي')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   static SafetyCheckResult inspectInput(String query) {
     final q = query.trim();
-    final lower = q.toLowerCase();
+    final norm = _normalizeForSafety(q);
     final isEn = AppStrings.isEnglishText(q);
 
-    if (emergencyKeywords.any((k) => lower.contains(k))) {
+    if (emergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
       return SafetyCheckResult(
         decision: SafetyDecision.emergencyRedFlag,
         overrideReply: {
@@ -88,7 +103,7 @@ class MedicalSafetyLayer {
       );
     }
 
-    if (outOfScopeKeywords.any((k) => lower.contains(k))) {
+    if (outOfScopeKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
       return SafetyCheckResult(
         decision: SafetyDecision.outOfScope,
         overrideReply: {

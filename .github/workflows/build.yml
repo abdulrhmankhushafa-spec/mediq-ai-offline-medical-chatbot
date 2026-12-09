@@ -134,6 +134,15 @@ jobs:
       - name: Static Analysis
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
+      - name: Run Unit Tests
+        run: flutter test
+
+      - name: Extract App Version
+        id: version
+        run: |
+          APP_VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "app_version=$APP_VER" >> "$GITHUB_OUTPUT"
+
       - name: Build Android Release APK (ARM64)
         run: flutter build apk --release --target-platform android-arm64
 
@@ -149,10 +158,10 @@ jobs:
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0-build-${{ github.run_number }}
-          name: "MEDIQ AI v1.3.0 (Build #${{ github.run_number }})"
+          tag_name: v${{ steps.version.outputs.app_version }}-build-${{ github.run_number }}
+          name: "MEDIQ AI v${{ steps.version.outputs.app_version }} (Build #${{ github.run_number }})"
           body: |
-            ### MEDIQ AI v1.3.0 — المساعد الطبي الذكي المحلي (عربي / English)
+            ### MEDIQ AI v${{ steps.version.outputs.app_version }} — المساعد الطبي الذكي المحلي (عربي / English)
             - استجابة أسرع بـ 5 أضعاف بدون تعليق مع بث مباشر للإجابة (Streaming) وفهم سياق المحادثة.
             - تصميم عصري أنيق مشابه لـ Gemini مع ردود واضحة ومختصرة.
             - دعم كامل للغتين العربية والإنجليزية.

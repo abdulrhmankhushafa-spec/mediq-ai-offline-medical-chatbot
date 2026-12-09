@@ -100,7 +100,10 @@ class SettingsScreen extends StatelessWidget {
                   if (v) {
                     await _showSetPinDialog(context);
                   } else {
-                    await appController.toggleLocalLock(false);
+                    final verified = await _showVerifyPinDialog(context);
+                    if (verified) {
+                      await appController.toggleLocalLock(false);
+                    }
                   }
                 },
               ),
@@ -149,7 +152,39 @@ class SettingsScreen extends StatelessWidget {
                 Icons.delete_sweep_outlined,
                 AppStrings.t('مسح سجل المحادثات', 'Clear Saved Chats'),
                 '${appController.chats.length}',
-                () {
+                () async {
+                  if (appController.localLockEnabled) {
+                    final ok = await _showVerifyPinDialog(context);
+                    if (!ok || !context.mounted) return;
+                  }
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                      title: Text(AppStrings.t('تأكيد مسح السجل', 'Confirm Clear History')),
+                      content: Text(
+                        AppStrings.t(
+                          'هل تريد حذف جميع المحادثات المحفوظة نهائياً؟ لا يمكن التراجع عن هذا الإجراء.',
+                          'Permanently delete all saved conversations? This cannot be undone.',
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: Text(AppStrings.t('إلغاء', 'Cancel')),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFDC2626),
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: Text(AppStrings.t('حذف الكل', 'Delete All')),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true || !context.mounted) return;
                   appController.clearAllChats();
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
@@ -364,6 +399,52 @@ class SettingsScreen extends StatelessWidget {
         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
       ),
     );
+  }
+
+  Future<bool> _showVerifyPinDialog(BuildContext context) async {
+    final pinCtrl = TextEditingController();
+    String? err;
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Text(AppStrings.t('التحقق من رمز المرور', 'Verify Current PIN')),
+          content: TextField(
+            controller: pinCtrl,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: InputDecoration(
+              labelText: AppStrings.t('أدخل رمز المرور الحالي', 'Enter current PIN'),
+              errorText: err,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(AppStrings.t('إلغاء', 'Cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final ok = await LocalAuthService.instance.verifyPin(pinCtrl.text.trim());
+                if (ok) {
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } else {
+                  setDlg(() {
+                    err = AppStrings.t('رمز المرور غير صحيح', 'Incorrect PIN');
+                  });
+                }
+              },
+              child: Text(AppStrings.t('تحقق', 'Verify')),
+            ),
+          ],
+        ),
+      ),
+    );
+    pinCtrl.dispose();
+    return res == true;
   }
 
   Future<void> _showSetPinDialog(BuildContext context) async {

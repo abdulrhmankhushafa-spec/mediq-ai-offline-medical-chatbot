@@ -15,7 +15,7 @@ class SemanticEmbedderService {
   bool _initialized = false;
 
   static final RegExp _arabicDiacritics = RegExp(r'[\u064B-\u065F\u0670\u0640]');
-  static final RegExp _nonWord = RegExp(r'[^\u0600-\u06FFa-zA-Z0-9\s]');
+  static final RegExp _nonWord = RegExp(r'[^\u0621-\u064A\u0660-\u0669a-zA-Z0-9\s]');
 
   Future<void> initialize() async {
     if (_initialized) return;

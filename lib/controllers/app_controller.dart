@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../data/database/mediq_database.dart';
 import '../data/initial_medical_data.dart';
@@ -82,6 +83,23 @@ class AppController extends ChangeNotifier {
       knowledgeVersion = await MediqDatabase.instance.getActiveKnowledgeVersion();
       knowledgeRecordsCount = await MediqDatabase.instance.getKnowledgeCount();
 
+      final savedVitalsRaw = await MediqDatabase.instance.getSetting('vitals_log_json');
+      if (savedVitalsRaw != null && savedVitalsRaw.trim().isNotEmpty) {
+        try {
+          vitalsLog = (jsonDecode(savedVitalsRaw) as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        } catch (_) {}
+      }
+      final savedMedsRaw = await MediqDatabase.instance.getSetting('meds_list_json');
+      if (savedMedsRaw != null && savedMedsRaw.trim().isNotEmpty) {
+        try {
+          medsList = (jsonDecode(savedMedsRaw) as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        } catch (_) {}
+      }
+
       final savedChats = await MediqDatabase.instance.loadSavedConversations();
       chats.clear();
       if (savedChats.isNotEmpty) {
@@ -95,7 +113,8 @@ class AppController extends ChangeNotifier {
       isInitialized = true;
       initStatusText = isArabic ? 'جاهز للعمل دون إنترنت ✓' : 'Ready Offline ✓';
       notifyListeners();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('AppController.initialize error: $e');
       isInitialized = true;
       initStatusText = isArabic ? 'جاهز للعمل المحلي' : 'Ready Offline';
       if (chats.isEmpty) {
@@ -159,6 +178,7 @@ class AppController extends ChangeNotifier {
   Future<void> saveHealthProfile(SmartHealthProfile profile) async {
     await HealthProfileService.instance.save(profile);
     healthProfile = profile;
+    MedicalRagService.clearAnswerCache();
     notifyListeners();
   }
 
@@ -240,11 +260,20 @@ class AppController extends ChangeNotifier {
 
   void addVital(String type, String val, String status) {
     vitalsLog.insert(0, {'date': isArabic ? 'الآن' : 'Now', 'type': type, 'val': val, 'status': status});
+    MediqDatabase.instance.setSetting('vitals_log_json', jsonEncode(vitalsLog));
+    notifyListeners();
+  }
+
+  void addMed(String name, String timing) {
+    medsList.insert(0, {'name': name, 'time': timing, 'status': false});
+    MediqDatabase.instance.setSetting('meds_list_json', jsonEncode(medsList));
     notifyListeners();
   }
 
   void toggleMed(int index) {
-    medsList[index]['status'] = !medsList[index]['status'];
+    if (index < 0 || index >= medsList.length) return;
+    medsList[index]['status'] = !(medsList[index]['status'] == true);
+    MediqDatabase.instance.setSetting('meds_list_json', jsonEncode(medsList));
     notifyListeners();
   }
 
@@ -252,6 +281,7 @@ class AppController extends ChangeNotifier {
     final res = await KnowledgeUpdateService.instance.pickAndInstallSignedPackage();
     if (res.success) {
       HybridRagEngine.instance.invalidateCache();
+      MedicalRagService.clearAnswerCache();
       knowledgeVersion = await MediqDatabase.instance.getActiveKnowledgeVersion();
       knowledgeRecordsCount = await MediqDatabase.instance.getKnowledgeCount();
       notifyListeners();

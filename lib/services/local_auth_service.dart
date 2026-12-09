@@ -4,10 +4,34 @@ import 'package:crypto/crypto.dart';
 import '../data/database/mediq_database.dart';
 
 /// خدمة المصادقة المحلية الاختيارية لحماية سجل المحادثات (الفصل الثالث 3.6.1)
-/// تخزن رمز المرور المحلي بصورة مجزأة ومملحة (Salted SHA-256) دون حفظه كنص صريح.
+/// تخزن رمز المرور المحلي بصورة مجزأة ومملحة ومتكررة (Iterated Salted SHA-256)
+/// مع حماية ضد التخمين (Rate Limiting) وفشل مغلق (Fail-Closed).
 class LocalAuthService {
   LocalAuthService._();
   static final LocalAuthService instance = LocalAuthService._();
+
+  static const int _hashIterations = 10000;
+  static const int maxFailedAttempts = 5;
+  static const Duration lockoutDuration = Duration(seconds: 30);
+
+  int _failedAttempts = 0;
+  DateTime? _lockedUntil;
+
+  bool get isLockedOut {
+    final until = _lockedUntil;
+    if (until == null) return false;
+    if (DateTime.now().isAfter(until)) {
+      _lockedUntil = null;
+      _failedAttempts = 0;
+      return false;
+    }
+    return true;
+  }
+
+  int get remainingLockoutSeconds {
+    if (!isLockedOut || _lockedUntil == null) return 0;
+    return _lockedUntil!.difference(DateTime.now()).inSeconds.clamp(1, 30);
+  }
 
   Future<bool> hasPinConfigured() async {
     final hash = await MediqDatabase.instance.getSecurityValue('local_pin_hash');
@@ -16,21 +40,45 @@ class LocalAuthService {
 
   Future<void> setPin(String pin) async {
     final salt = _generateSalt();
-    final hash = _hashPin(pin, salt);
+    final hash = hashPinV2(pin, salt);
     await MediqDatabase.instance.setSecurityValue('local_pin_salt', salt);
     await MediqDatabase.instance.setSecurityValue('local_pin_hash', hash);
     await MediqDatabase.instance.setSetting('local_lock_enabled', 'true');
+    _failedAttempts = 0;
+    _lockedUntil = null;
   }
 
   Future<bool> verifyPin(String pin) async {
+    if (isLockedOut) return false;
     final salt = await MediqDatabase.instance.getSecurityValue('local_pin_salt');
     final storedHash = await MediqDatabase.instance.getSecurityValue('local_pin_hash');
-    if (salt == null || storedHash == null) return true;
-    return _hashPin(pin, salt) == storedHash;
+    // Fail-closed: never unlock if salt or hash is missing/empty
+    if (salt == null || salt.isEmpty || storedHash == null || storedHash.isEmpty) {
+      return false;
+    }
+    final ok = verifyHash(pin, salt, storedHash);
+    if (ok) {
+      _failedAttempts = 0;
+      _lockedUntil = null;
+      // Transparently upgrade legacy v1 hash to v2 iterated hash
+      if (!storedHash.startsWith('v2:')) {
+        await MediqDatabase.instance.setSecurityValue('local_pin_hash', hashPinV2(pin, salt));
+      }
+      return true;
+    }
+    _failedAttempts++;
+    if (_failedAttempts >= maxFailedAttempts) {
+      _lockedUntil = DateTime.now().add(lockoutDuration);
+    }
+    return false;
   }
 
   Future<void> disablePin() async {
     await MediqDatabase.instance.setSetting('local_lock_enabled', 'false');
+    await MediqDatabase.instance.setSecurityValue('local_pin_hash', '');
+    await MediqDatabase.instance.setSecurityValue('local_pin_salt', '');
+    _failedAttempts = 0;
+    _lockedUntil = null;
   }
 
   String _generateSalt() {
@@ -39,8 +87,33 @@ class LocalAuthService {
     return base64Encode(bytes);
   }
 
-  String _hashPin(String pin, String salt) {
+  static String hashPinV2(String pin, String salt) {
+    List<int> digest = utf8.encode('$salt::MEDIQ_LOCAL_AUTH_V2::$pin');
+    for (int i = 0; i < _hashIterations; i++) {
+      digest = sha256.convert(digest).bytes;
+    }
+    return 'v2:${base64Encode(digest)}';
+  }
+
+  static String _hashPinLegacy(String pin, String salt) {
     final bytes = utf8.encode('$salt::MEDIQ_LOCAL_AUTH::$pin');
     return sha256.convert(bytes).toString();
+  }
+
+  static bool verifyHash(String pin, String salt, String storedHash) {
+    if (salt.isEmpty || storedHash.isEmpty) return false;
+    final computed = storedHash.startsWith('v2:')
+        ? hashPinV2(pin, salt)
+        : _hashPinLegacy(pin, salt);
+    return _constantTimeEquals(computed, storedHash);
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
   }
 }

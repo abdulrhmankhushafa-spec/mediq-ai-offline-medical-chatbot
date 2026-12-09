@@ -276,6 +276,7 @@ class _QualSpec {
 
 class MedicalOcrAnalyzer {
   static const List<_LabSpec> _labSpecs = [
+    _LabSpec(nameEn: 'HbA1c', nameAr: 'السكر التراكمي', patterns: ['hba1c', 'hb a1c', 'a1c', 'glycated'], min: 4.0, max: 5.6, unit: '%', lowAr: 'غالباً طبيعي ما لم يكن هناك هبوط سكر متكرر.', highAr: '5.7–6.4% مقدمات سكري، و≥6.5% يشير لمرض السكري.', lowEn: 'Usually benign.', highEn: '5.7–6.4% prediabetes; ≥6.5% diabetes.'),
     _LabSpec(nameEn: 'Hemoglobin (Hb)', nameAr: 'الهيموجلوبين', patterns: ['hemoglobin', 'haemoglobin', 'hgb', 'hb'], min: 12.0, max: 17.5, unit: 'g/dL', lowAr: 'يشير إلى فقر الدم (الأنيميا) وغالباً نقص الحديد؛ يُنصح بفحص مخزون الحديد ومراجعة الطبيب.', highAr: 'قد يرتبط بالجفاف أو التدخين أو المرتفعات.', lowEn: 'Indicates anemia (often iron deficiency); check ferritin and consult a doctor.', highEn: 'May be linked to dehydration, smoking, or high altitude.'),
     _LabSpec(nameEn: 'WBC', nameAr: 'كريات الدم البيضاء', patterns: ['wbc', 'white blood cell', 'leukocyte', 'tlc'], min: 4.0, max: 11.0, unit: 'x10³/µL', lowAr: 'قد يرتبط بعدوى فيروسية (مثل حمى الضنك) أو ضعف مناعي.', highAr: 'يشير غالباً إلى التهاب أو عدوى بكتيرية نشطة في الجسم.', lowEn: 'May reflect viral infection (e.g. dengue) or immune suppression.', highEn: 'Often indicates active infection or inflammation.'),
     _LabSpec(nameEn: 'RBC', nameAr: 'كريات الدم الحمراء', patterns: ['rbc', 'red blood cell'], min: 4.2, max: 5.9, unit: 'x10⁶/µL', lowAr: 'يرتبط بفقر الدم أو نقص التغذية.', highAr: 'قد يرتبط بالجفاف أو المرتفعات.', lowEn: 'Associated with anemia or blood loss.', highEn: 'May reflect dehydration or polycythemia.'),
@@ -288,7 +289,6 @@ class MedicalOcrAnalyzer {
     _LabSpec(nameEn: 'Lymphocytes', nameAr: 'الخلايا الليمفاوية', patterns: ['lymphocytes', 'lymphocyte', 'lymph', 'lym'], min: 20, max: 45, unit: '%', lowAr: 'قد ينخفض مع الإجهاد أو بعض الالتهابات.', highAr: 'يرتفع عادةً في العدوى الفيروسية.', lowEn: 'May drop with stress or acute illness.', highEn: 'Typically rises in viral infections.'),
     _LabSpec(nameEn: 'Fasting Glucose (FBS)', nameAr: 'سكر الدم الصائم', patterns: ['fasting glucose', 'fasting blood sugar', 'fbs', 'fbg'], min: 70, max: 99, unit: 'mg/dL', lowAr: 'هبوط سكر الدم يستدعي تقييماً فورياً عند ظهور أعراض.', highAr: '100–125 مقدمات سكري، و≥126 يشير للسكري بعد التأكيد.', lowEn: 'Hypoglycemia requires prompt care if symptomatic.', highEn: '100–125 prediabetes; ≥126 suggests diabetes.'),
     _LabSpec(nameEn: 'Random Glucose (RBS)', nameAr: 'سكر الدم العشوائي', patterns: ['random blood sugar', 'random glucose', 'rbs', 'blood glucose', 'glucose'], min: 70, max: 140, unit: 'mg/dL', lowAr: 'هبوط في سكر الدم.', highAr: 'ارتفاع سكر الدم (≥200 مع أعراض يشير للسكري؛ يُنصح بفحص الصائم والتراكمي).', lowEn: 'Low blood sugar.', highEn: 'Elevated blood sugar (confirm with FBS/HbA1c).'),
-    _LabSpec(nameEn: 'HbA1c', nameAr: 'السكر التراكمي', patterns: ['hba1c', 'hb a1c', 'a1c', 'glycated'], min: 4.0, max: 5.6, unit: '%', lowAr: 'غالباً طبيعي ما لم يكن هناك هبوط سكر متكرر.', highAr: '5.7–6.4% مقدمات سكري، و≥6.5% يشير لمرض السكري.', lowEn: 'Usually benign.', highEn: '5.7–6.4% prediabetes; ≥6.5% diabetes.'),
     _LabSpec(nameEn: 'Total Cholesterol', nameAr: 'الكوليسترول الكلي', patterns: ['total cholesterol', 'cholesterol'], min: 120, max: 200, unit: 'mg/dL', lowAr: 'ضمن النطاق الآمن.', highAr: 'ارتفاعه يزيد خطر أمراض القلب؛ يُنصح بتقليل الدهون المشبعة وممارسة المشي.', lowEn: 'Safe range.', highEn: 'Raises cardiovascular risk; diet & exercise advised.'),
     _LabSpec(nameEn: 'LDL Cholesterol', nameAr: 'الكوليسترول الضار LDL', patterns: ['ldl', 'ldl-c'], min: 40, max: 100, unit: 'mg/dL', lowAr: 'ممتاز ومطمئن.', highAr: 'ارتفاع الكوليسترول الضار يرفع خطر تصلب الشرايين.', lowEn: 'Optimal.', highEn: 'Elevated LDL raises arterial plaque risk.'),
     _LabSpec(nameEn: 'HDL Cholesterol', nameAr: 'الكوليسترول النافع HDL', patterns: ['hdl', 'hdl-c'], min: 40, max: 90, unit: 'mg/dL', lowAr: 'انخفاض الكوليسترول النافع؛ الرياضة وزيت الزيتون ترفعه.', highAr: 'ممتاز ويحمي القلب.', lowEn: 'Low protective HDL; exercise helps raise it.', highEn: 'Cardioprotective.'),
@@ -303,7 +303,7 @@ class MedicalOcrAnalyzer {
     _LabSpec(nameEn: 'Albumin', nameAr: 'الألبومين', patterns: ['serum albumin', 'albumin', 'alb'], min: 3.5, max: 5.0, unit: 'g/dL', lowAr: 'قد يشير لسوء تغذية أو مشكلة بالكبد أو الكلى.', highAr: 'غالباً يرتبط بالجفاف.', lowEn: 'May reflect nutrition, liver, or kidney issues.', highEn: 'Often linked to dehydration.'),
     _LabSpec(nameEn: 'TSH', nameAr: 'هرمون الغدة الدرقية TSH', patterns: ['tsh', 'thyroid stimulating'], min: 0.4, max: 4.5, unit: 'mIU/L', lowAr: 'يشير غالباً لفرط نشاط الغدة الدرقية.', highAr: 'يشير غالباً لخمول (قصور) الغدة الدرقية.', lowEn: 'Often indicates hyperthyroidism.', highEn: 'Often indicates hypothyroidism.'),
     _LabSpec(nameEn: 'Free T4', nameAr: 'هرمون الغدة T4 الحر', patterns: ['free t4', 'ft4'], min: 0.8, max: 1.8, unit: 'ng/dL', lowAr: 'يدعم تشخيص خمول الغدة الدرقية.', highAr: 'يدعم تشخيص فرط نشاط الغدة الدرقية.', lowEn: 'Supports hypothyroidism.', highEn: 'Supports hyperthyroidism.'),
-    _LabSpec(nameEn: 'Vitamin D', nameAr: 'فيتامين د', patterns: ['vitamin d', 'vit d', '25-oh', '25(oh)'], min: 30, max: 100, unit: 'ng/mL', lowAr: 'نقص فيتامين د يسبب تعباً وآلام عظام ومفاصل؛ يحتاج تعويضاً بجرعة يحددها الطبيب.', highAr: 'زيادة مفرطة من المكملات.', lowEn: 'Deficiency causes fatigue and bone aches; supplementation advised.', highEn: 'Excess supplementation.'),
+    _LabSpec(nameEn: 'Vitamin D', nameAr: 'فيتامين د', patterns: ['25-oh vitamin d3', '25-oh vit d3', '25-oh vitamin d', '25-oh vit d', '25(oh) vit d3', '25(oh) vitamin d', 'vitamin d3', 'vit d3', 'vitamin d', 'vit d', '25-oh', '25(oh)'], min: 30, max: 100, unit: 'ng/mL', lowAr: 'نقص فيتامين د يسبب تعباً وآلام عظام ومفاصل؛ يحتاج تعويضاً بجرعة يحددها الطبيب.', highAr: 'زيادة مفرطة من المكملات.', lowEn: 'Deficiency causes fatigue and bone aches; supplementation advised.', highEn: 'Excess supplementation.'),
     _LabSpec(nameEn: 'Vitamin B12', nameAr: 'فيتامين B12', patterns: ['vitamin b12', 'vit b12', 'b12', 'cobalamin'], min: 200, max: 900, unit: 'pg/mL', lowAr: 'نقصه يسبب تنميلاً بالأطراف وإرهاقاً وفقر دم.', highAr: 'غالباً بسبب المكملات.', lowEn: 'Deficiency causes tingling, fatigue, and anemia.', highEn: 'Usually from supplements.'),
     _LabSpec(nameEn: 'Ferritin', nameAr: 'مخزون الحديد', patterns: ['ferritin'], min: 15, max: 300, unit: 'ng/mL', lowAr: 'نقص مخزون الحديد (السبب الأشيع لفقر الدم وتساقط الشعر والتعب).', highAr: 'يرتفع مع الالتهابات أو زيادة الحديد.', lowEn: 'Depleted iron stores (most common cause of anemia/fatigue).', highEn: 'May rise with inflammation or iron overload.'),
     _LabSpec(nameEn: 'Sodium (Na)', nameAr: 'الصوديوم', patterns: ['sodium', 'na+'], min: 135, max: 145, unit: 'mmol/L', lowAr: 'نقص الصوديوم قد يسبب دواراً وإعياءً.', highAr: 'غالباً يرتبط بالجفاف.', lowEn: 'Hyponatremia may cause dizziness/fatigue.', highEn: 'Often linked to dehydration.'),
@@ -443,9 +443,13 @@ class MedicalOcrAnalyzer {
       final lineLower = line.toLowerCase();
       for (final spec in _labSpecs) {
         if (seenLabs.contains(spec.nameEn)) continue;
+        if (spec.nameEn == 'Hemoglobin (Hb)' &&
+            (lineLower.contains('a1c') || lineLower.contains('glycated'))) {
+          continue;
+        }
         for (final pat in spec.patterns) {
           final rx = RegExp(
-            '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?:[^0-9]{1,35})(\\d+(?:\\.\\d+)?)',
+            '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?![a-z0-9])(?:[^0-9]{0,30}[^a-z0-9])(\\d+(?:\\.\\d+)?)(?![a-z])',
             caseSensitive: false,
           );
           final match = rx.firstMatch(lineLower);
@@ -462,14 +466,15 @@ class MedicalOcrAnalyzer {
     }
 
     // Pass 2: Flat fallback for any missed markers across broken wraps
+    final flatForFallback = flatLower.replaceAll(RegExp(r'\bhb\s*a1c\b'), 'hba1c');
     for (final spec in _labSpecs) {
       if (seenLabs.contains(spec.nameEn)) continue;
       for (final pat in spec.patterns) {
         final rx = RegExp(
-          '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?:[^0-9]{1,28})(\\d+(?:\\.\\d+)?)',
+          '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?![a-z0-9])(?:[^0-9]{0,24}[^a-z0-9])(\\d+(?:\\.\\d+)?)(?![a-z])',
           caseSensitive: false,
         );
-        final match = rx.firstMatch(flatLower);
+        final match = rx.firstMatch(flatForFallback);
         if (match != null) {
           final val = double.tryParse(match.group(1) ?? '');
           if (val != null && val > 0 && val < 10000) {
@@ -538,15 +543,30 @@ class MedicalOcrAnalyzer {
     );
   }
 
+  static const Set<String> _decimalCorrectionSafeMarkers = {
+    'Hemoglobin (Hb)',
+    'RBC',
+    'HbA1c',
+    'Albumin',
+    'Free T4',
+    'Potassium (K)',
+    'Calcium (Ca)',
+    'INR',
+  };
+
   static double _correctMissedDecimal(_LabSpec spec, double val) {
-    // If OCR missed a faint decimal dot (e.g. RBC 4.90 read as 49.0, Hb 13.5 read as 135, HbA1c 6.5 as 65)
-    if (val > spec.max * 3.0) {
+    // Strictly restrict missed-decimal correction to tightly-bounded markers where values > 4x max
+    // are physiologically impossible (e.g. Hb 135 -> 13.5, HbA1c 65 -> 6.5, RBC 49 -> 4.9).
+    // Never mutate unbounded clinical markers (FBS, ALT, AST, Creatinine, CRP, ESR, TSH, TG, etc.).
+    if (!_decimalCorrectionSafeMarkers.contains(spec.nameEn)) return val;
+    if (val != val.roundToDouble()) return val;
+    if (val > spec.max * 4.0) {
       final div10 = val / 10.0;
-      if (div10 >= spec.min * 0.45 && div10 <= spec.max * 2.2) {
+      if (div10 >= spec.min * 0.5 && div10 <= spec.max * 2.0) {
         return double.parse(div10.toStringAsFixed(2));
       }
       final div100 = val / 100.0;
-      if (div100 >= spec.min * 0.45 && div100 <= spec.max * 2.2) {
+      if (div100 >= spec.min * 0.5 && div100 <= spec.max * 2.0) {
         return double.parse(div100.toStringAsFixed(2));
       }
     }

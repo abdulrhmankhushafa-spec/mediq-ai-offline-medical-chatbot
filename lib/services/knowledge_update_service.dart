@@ -91,9 +91,8 @@ class KnowledgeUpdateService {
         );
       }
 
-      // 2. Verify Ed25519 Cryptographic Signature
-      final pubKeyHex = await MediqDatabase.instance.getSecurityValue('ed25519_public_key_hex') ??
-          SecurityKeys.ed25519PublicKeyHex;
+      // 2. Verify Ed25519 Cryptographic Signature (strictly pinned root public key in app binary)
+      const pubKeyHex = SecurityKeys.ed25519PublicKeyHex;
       final pubBytes = _hexToBytes(pubKeyHex);
       final sigBytes = _hexToBytes(sigHex);
 

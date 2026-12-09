@@ -180,43 +180,60 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _scrollToBottom();
 
-    final reply = await appController.generateReplyAsync(
-      queryText,
-      conversationId: _conversationId,
-      history: history,
-      conversationTopic: currentTopic,
-      ocrRawText: ocrText,
-      imagePath: imgPath,
-      bypassCache: bypassCache,
-      recentLabCards: _collectRecentLabCards(),
-      onStreamUpdate: (partial) {
-        final now = DateTime.now();
-        if (mounted && now.difference(_lastStreamUiUpdate).inMilliseconds >= 60) {
-          _lastStreamUiUpdate = now;
-          setState(() => _streamingPreview = partial);
-          _scrollToBottom();
-        }
-      },
-    );
+    try {
+      final reply = await appController.generateReplyAsync(
+        queryText,
+        conversationId: _conversationId,
+        history: history,
+        conversationTopic: currentTopic,
+        ocrRawText: ocrText,
+        imagePath: imgPath,
+        bypassCache: bypassCache,
+        recentLabCards: _collectRecentLabCards(),
+        onStreamUpdate: (partial) {
+          final now = DateTime.now();
+          if (mounted && now.difference(_lastStreamUiUpdate).inMilliseconds >= 60) {
+            _lastStreamUiUpdate = now;
+            setState(() => _streamingPreview = partial);
+            _scrollToBottom();
+          }
+        },
+      );
 
-    final rawLabCards = (reply['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
-    if (rawLabCards.isNotEmpty) {
-      final enriched = await LabTrendService.instance.recordAndCompare(rawLabCards);
-      reply['labCards'] = enriched;
-    }
+      final rawLabCards = (reply['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      if (rawLabCards.isNotEmpty) {
+        final enriched = await LabTrendService.instance.recordAndCompare(rawLabCards);
+        reply['labCards'] = enriched;
+      }
 
-    if (mounted) {
-      setState(() {
-        _loading = false;
-        _pendingQuestion = '';
-        _pendingImagePath = null;
-        _streamingPreview = '';
-        _conversationId ??= reply['conversationId']?.toString() ?? reply['id']?.toString();
-        _exchanges.add(reply);
-        final newTopic = reply['topic']?.toString().trim() ?? '';
-        if (newTopic.isNotEmpty) _activeTopic = newTopic;
-      });
-      _scrollToBottom();
+      if (mounted) {
+        setState(() {
+          _conversationId ??= reply['conversationId']?.toString() ?? reply['id']?.toString();
+          _exchanges.add(reply);
+          final newTopic = reply['topic']?.toString().trim() ?? '';
+          if (newTopic.isNotEmpty) _activeTopic = newTopic;
+        });
+        _scrollToBottom();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppStrings.t('حدث خطأ مؤقت أثناء المعالجة. حاول مرة أخرى.', 'Temporary processing error. Please try again.'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _pendingQuestion = '';
+          _pendingImagePath = null;
+          _streamingPreview = '';
+        });
+      }
     }
   }
 

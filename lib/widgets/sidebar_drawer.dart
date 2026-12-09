@@ -176,7 +176,8 @@ class SidebarDrawer extends StatelessWidget {
                         ),
                       ),
                     ),
-                    ...appController.filteredChats.take(5).map(
+                    if (!appController.localLockEnabled || appController.isAppUnlocked)
+                      ...appController.filteredChats.take(5).map(
                           (c) => ListTile(
                             onTap: () => onSelectChat(c),
                             dense: true,
@@ -204,7 +205,7 @@ class SidebarDrawer extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'MEDIQ AI v1.1',
+                    'MEDIQ AI v1.7.4',
                     style: TextStyle(
                       color: Color(0xFF38BDF8),
                       fontSize: 11,

@@ -158,18 +158,33 @@ class DrugInteractionService {
     ),
   ];
 
+  static String _norm(String s) {
+    return s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ؤ', 'و')
+        .replaceAll('ئ', 'ي')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   /// فحص قائمة أسماء أدوية (أو دواءين مدخلين يدوياً)
   static List<DrugInteractionMatch> checkPair(String drug1, String drug2) {
-    final a = drug1.trim().toLowerCase();
-    final b = drug2.trim().toLowerCase();
+    final a = _norm(drug1);
+    final b = _norm(drug2);
     if (a.isEmpty || b.isEmpty) return const [];
 
     final matches = <DrugInteractionMatch>[];
     for (final rule in _rules) {
-      final aInA = rule.groupA.any((k) => a.contains(k));
-      final bInB = rule.groupB.any((k) => b.contains(k));
-      final aInB = rule.groupB.any((k) => a.contains(k));
-      final bInA = rule.groupA.any((k) => b.contains(k));
+      final aInA = rule.groupA.any((k) => a.contains(_norm(k)));
+      final bInB = rule.groupB.any((k) => b.contains(_norm(k)));
+      final aInB = rule.groupB.any((k) => a.contains(_norm(k)));
+      final bInA = rule.groupA.any((k) => b.contains(_norm(k)));
 
       if ((aInA && bInB) || (aInB && bInA)) {
         matches.add(
@@ -189,13 +204,28 @@ class DrugInteractionService {
   }
 
   /// فحص نص حر (مثلاً صورة روشتة فيها أكثر من دواء)
+  /// يمنع التطابق الذاتي الكاذب مثل تطابق "Panadol Extra" مع "Panadol" في نفس العلبة.
   static List<DrugInteractionMatch> checkTextForMultipleDrugs(String text) {
-    final lower = text.toLowerCase();
+    final normText = _norm(text);
     final matches = <DrugInteractionMatch>[];
     for (final rule in _rules) {
-      final hasA = rule.groupA.any((k) => lower.contains(k));
-      final hasB = rule.groupB.any((k) => lower.contains(k));
-      if (hasA && hasB) {
+      final normB = rule.groupB.map(_norm).toList()
+        ..sort((x, y) => y.length.compareTo(x.length));
+      final normA = rule.groupA.map(_norm).toList()
+        ..sort((x, y) => y.length.compareTo(x.length));
+
+      String remaining = normText;
+      bool hasB = false;
+      for (final kb in normB) {
+        if (kb.isNotEmpty && remaining.contains(kb)) {
+          hasB = true;
+          remaining = remaining.replaceAll(kb, ' ');
+        }
+      }
+      if (!hasB) continue;
+
+      final hasA = normA.any((ka) => ka.isNotEmpty && remaining.contains(ka));
+      if (hasA) {
         matches.add(
           DrugInteractionMatch(
             drugA: rule.labelA,
@@ -214,14 +244,12 @@ class DrugInteractionService {
 
   /// فحص التداخلات الدوائية لدواء واحد (مثلاً عند سؤال: هل له تداخلات دوائية؟)
   static List<DrugInteractionMatch> findInteractionsForSingleDrug(String text) {
-    final lower = text
-        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
-        .toLowerCase();
+    final lower = _norm(text);
     final matches = <DrugInteractionMatch>[];
     final seen = <String>{};
     for (final rule in _rules) {
-      final hasA = rule.groupA.any((k) => lower.contains(k));
-      final hasB = rule.groupB.any((k) => lower.contains(k));
+      final hasA = rule.groupA.any((k) => lower.contains(_norm(k)));
+      final hasB = rule.groupB.any((k) => lower.contains(_norm(k)));
       if (hasA || hasB) {
         final key = '${rule.labelA}|${rule.labelB}';
         if (seen.add(key)) {

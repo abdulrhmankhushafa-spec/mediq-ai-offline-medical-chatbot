@@ -17,7 +17,7 @@ import numpy as np
 EMBEDDING_DIM = 384
 
 ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-NON_WORD = re.compile(r"[^\u0600-\u06FFa-zA-Z0-9\s]")
+NON_WORD = re.compile(r"[^\u0621-\u064A\u0660-\u0669a-zA-Z0-9\s]")
 
 
 def normalize_text(text: str) -> str:

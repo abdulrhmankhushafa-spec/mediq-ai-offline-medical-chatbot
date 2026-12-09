@@ -376,12 +376,22 @@ class HybridRagEngine {
     ];
     if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
 
-    // Linguistic Rule 1: Standalone Arabic/English anaphoric pronouns & demonstratives
+    // Guard: Explicit new-topic introductory questions ("ما هو السكري؟", "ما هي أعراض الربو؟", "What is ...?")
+    // must NOT be hijacked as follow-ups to the previous topic when they name a concrete subject.
+    final isNewTopicIntro = RegExp(
+      r'^(?:ما\s*هو|ما\s*هي|ماهو|ماهي|ايش\s*هو|ايش\s*هي|وش\s*هو|وش\s*هي|what\s+is|what\s+are)\s+',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+    if (isNewTopicIntro && _meaningfulTokens(trimmed).isNotEmpty) {
+      return false;
+    }
+
+    // Linguistic Rule 1: Standalone Arabic/English anaphoric pronouns (excluding generic copulas هو/هي/هذا/هذه)
     const standaloneAnaphora = {
       'منه', 'منها', 'له', 'لها', 'معه', 'معها', 'عنه', 'عنها',
       'فيه', 'فيها', 'عليه', 'عليها', 'اليه', 'اليها', 'به', 'بها',
-      'هو', 'هي', 'هذا', 'هذه', 'ذلك', 'تلك',
-      'it', 'its', 'this', 'that', 'them', 'these',
+      'ذلك', 'تلك',
+      'it', 'its', 'them',
     };
     if (words.any((w) => standaloneAnaphora.contains(w))) return true;
 
@@ -589,41 +599,51 @@ class HybridRagEngine {
 
   /// استخراج المحدّد الطبي الدقيق (نوع الفيتامين / نوع التهاب الكبد / نوع السكري)
   /// يمنع مطابقة فيتامين A مع فيتامين D، أو التهاب الكبد A مع B، أو السكري النوع 1 مع 2!
+  static ({String family, String code})? extractMedicalQualifier(String text) =>
+      _extractMedicalQualifier(text);
+
   static ({String family, String code})? _extractMedicalQualifier(String text) {
-    final t = stripDiacritics(text).toLowerCase();
+    final t = stripDiacritics(text)
+        .toLowerCase()
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي');
+    const endB = r'(?=$|\s|[؟?،,.:;!\)\]])';
     // 1. Vitamin family
     if (t.contains('فيتامين') || t.contains('vitamin')) {
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:b\s*12|ب\s*12|12)\b').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*12|ب\\s*12|12)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'b12');
       }
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:b\s*9|ب\s*9)|فوليك|folic').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*9|ب\\s*9)|فوليك|folic').hasMatch(t)) {
         return (family: 'vitamin', code: 'b9');
       }
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:a|ا)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:a|ا)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'a');
       }
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:c|ج|سي)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:c|ج|سي)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'c');
       }
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:d|د|دي)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:d\\s*3?|د\\s*3?|دي)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'd');
       }
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:e|ه|اي)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:e|ه|اي)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'e');
       }
-      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:k|ك|كي)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:k|ك|كي)$endB').hasMatch(t)) {
         return (family: 'vitamin', code: 'k');
       }
     }
     // 2. Hepatitis family
     if (t.contains('كبد') || t.contains('hepatitis')) {
-      if (RegExp(r'(?:الكبد|كبد|فيروسي|hepatitis)\s*(?:a|ا)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:الكبد|كبد|فيروسي|hepatitis)\\s*(?:a|ا)$endB').hasMatch(t)) {
         return (family: 'hepatitis', code: 'a');
       }
-      if (RegExp(r'(?:الكبد|كبد|فيروسي|hepatitis)\s*(?:b|ب|بي)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:الكبد|كبد|فيروسي|hepatitis)\\s*(?:b|ب|بي)$endB').hasMatch(t)) {
         return (family: 'hepatitis', code: 'b');
       }
-      if (RegExp(r'(?:الكبد|كبد|فيروسي|hepatitis)\s*(?:c|ج|سي)(?:\b|\s|\$)').hasMatch(t)) {
+      if (RegExp('(?:الكبد|كبد|فيروسي|hepatitis)\\s*(?:c|ج|سي)$endB').hasMatch(t)) {
         return (family: 'hepatitis', code: 'c');
       }
     }

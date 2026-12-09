@@ -1,0 +1,50 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mediq_ai/services/hybrid_rag_engine.dart';
+import 'package:mediq_ai/services/semantic_embedder_service.dart';
+
+void main() {
+  group('HybridRagEngine — Medical Qualifier Guard', () {
+    test('extracts Arabic and English vitamin qualifiers accurately', () {
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين د')?.code, 'd');
+      expect(HybridRagEngine.extractMedicalQualifier('ما هو فيتامين د؟')?.code, 'd');
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين أ')?.code, 'a');
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين ج')?.code, 'c');
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين ه')?.code, 'e');
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين ك')?.code, 'k');
+      expect(HybridRagEngine.extractMedicalQualifier('Vitamin B12 deficiency')?.code, 'b12');
+    });
+
+    test('extracts hepatitis and diabetes type qualifiers accurately', () {
+      expect(HybridRagEngine.extractMedicalQualifier('التهاب الكبد ب')?.code, 'b');
+      expect(HybridRagEngine.extractMedicalQualifier('التهاب الكبد أ')?.code, 'a');
+      expect(HybridRagEngine.extractMedicalQualifier('السكري النوع الأول')?.code, '1');
+      expect(HybridRagEngine.extractMedicalQualifier('السكري النوع الثاني')?.code, '2');
+    });
+  });
+
+  group('HybridRagEngine — Follow-Up Detection (No False Topic Lock)', () {
+    test('does NOT treat standalone new-topic questions as follow-ups', () {
+      expect(HybridRagEngine.isFollowUpQuery('ما هو السكري؟'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('ما هي أعراض الربو؟'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('ما هو فيتامين د؟'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('What is diabetes?'), isFalse);
+    });
+
+    test('still recognizes genuine follow-up questions', () {
+      expect(HybridRagEngine.isFollowUpQuery('ما علاجه؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('كيف أقي نفسي منه؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('هل له أعراض جانبية؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('how to prevent it?'), isTrue);
+    });
+  });
+
+  group('SemanticEmbedderService — Arabic Punctuation Stripping', () {
+    test('strips Arabic comma, semicolon, and question mark', () {
+      final norm = SemanticEmbedderService.normalizeText('ألم شديد، ليلاً؛ هل هو طارئ؟');
+      expect(norm.contains('،'), isFalse);
+      expect(norm.contains('؛'), isFalse);
+      expect(norm.contains('؟'), isFalse);
+      expect(norm, 'الم شديد ليلا هل هو طاري');
+    });
+  });
+}

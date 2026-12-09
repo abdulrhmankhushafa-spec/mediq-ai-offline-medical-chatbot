@@ -111,11 +111,11 @@ class PdfExportService {
       final k = '${h.nameEn}_${h.value}';
       if (existingNames.add(k)) {
         allLabs.add({
-          'nameEn': h.nameEn,
-          'nameAr': h.nameAr,
+          'nameEn': '${h.nameEn} (${h.date})',
+          'nameAr': '${h.nameAr} (${h.date})',
           'value': h.value,
           'unit': h.unit,
-          'refRange': h.date,
+          'refRange': '-',
           'status': h.status,
         });
       }

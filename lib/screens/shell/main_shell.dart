@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_keys.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../controllers/app_controller.dart';
+import '../../services/local_auth_service.dart';
 import '../../widgets/sidebar_drawer.dart';
 import '../../widgets/info_panel.dart';
 import '../home/home_screen.dart';
@@ -71,6 +72,10 @@ class _MainShellState extends State<MainShell> {
     return ListenableBuilder(
       listenable: appController,
       builder: (context, _) {
+        if (appController.localLockEnabled && !appController.isAppUnlocked) {
+          return const _AppPinLockGate();
+        }
+
         final media = MediaQuery.of(context);
         final isDesktop = media.size.width >= 960;
         final keyboardOpen = media.viewInsets.bottom > 80;
@@ -234,6 +239,136 @@ class _MainShellState extends State<MainShell> {
                 ),
         );
       },
+    );
+  }
+}
+
+class _AppPinLockGate extends StatefulWidget {
+  const _AppPinLockGate();
+
+  @override
+  State<_AppPinLockGate> createState() => _AppPinLockGateState();
+}
+
+class _AppPinLockGateState extends State<_AppPinLockGate> {
+  final TextEditingController _pinCtrl = TextEditingController();
+  String? _errorMsg;
+  bool _verifying = false;
+
+  @override
+  void dispose() {
+    _pinCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _unlock() async {
+    if (_verifying) return;
+    if (LocalAuthService.instance.isLockedOut) {
+      final secs = LocalAuthService.instance.remainingLockoutSeconds;
+      setState(() {
+        _errorMsg = AppStrings.t(
+          'تم تجاوز المحاولات المسموحة. انتظر $secs ثانية.',
+          'Too many attempts. Wait $secs seconds.',
+        );
+      });
+      return;
+    }
+    setState(() {
+      _verifying = true;
+      _errorMsg = null;
+    });
+    final ok = await LocalAuthService.instance.verifyPin(_pinCtrl.text.trim());
+    if (!mounted) return;
+    if (ok) {
+      appController.unlockApp();
+    } else {
+      setState(() {
+        _verifying = false;
+        _pinCtrl.clear();
+        if (LocalAuthService.instance.isLockedOut) {
+          final secs = LocalAuthService.instance.remainingLockoutSeconds;
+          _errorMsg = AppStrings.t(
+            'رمز خاطئ. تم القفل المؤقت لمدة $secs ثانية.',
+            'Wrong PIN. Temporarily locked for $secs seconds.',
+          );
+        } else {
+          _errorMsg = AppStrings.t('رمز المرور غير صحيح', 'Incorrect PIN');
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0284C7).withOpacity(0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.lock_rounded, size: 42, color: Color(0xFF0284C7)),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  AppStrings.t('MEDIQ AI محمي برمز مرور', 'MEDIQ AI is PIN Locked'),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  AppStrings.t(
+                    'أدخل رمز المرور المحلي لفتح محادثاتك وملفك الصحي.',
+                    'Enter your local PIN to unlock your chats and health profile.',
+                  ),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 18),
+                TextField(
+                  controller: _pinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  onSubmitted: (_) => _unlock(),
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t('رمز المرور (PIN)', 'PIN Code'),
+                    errorText: _errorMsg,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: _verifying ? null : _unlock,
+                    icon: const Icon(Icons.lock_open_rounded),
+                    label: Text(AppStrings.t('فتح التطبيق', 'Unlock')),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0284C7),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

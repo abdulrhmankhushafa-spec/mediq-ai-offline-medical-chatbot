@@ -31,9 +31,9 @@ class MedicalToolsScreen extends StatefulWidget {
 class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
   int _tab = 0;
 
-  // 0. Symptom Triage state
+  // 0. Symptom Triage state (language-independent keys)
   final TextEditingController _symptomCtrl = TextEditingController();
-  String _duration = '1-3 أيام';
+  String _durationKey = '1_3_days';
   final Set<String> _redFlagsChecked = {};
 
   // 1. Drug Interaction state
@@ -44,10 +44,11 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
   // 3. Pediatric Dose state
   final TextEditingController _childWeightCtrl = TextEditingController(text: '15');
   String _pedsDrug = 'paracetamol';
+  bool _childUnder6Months = false;
 
   // 4. Daily Meds Checklist
   final TextEditingController _newMedCtrl = TextEditingController();
-  String _newMedTiming = 'بعد الأكل';
+  String _newMedTimingKey = 'after_meal';
 
   // 5. BMI state
   final TextEditingController _weightCtrl = TextEditingController(text: '70');
@@ -163,32 +164,32 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
 
   // ==================== 0. Interactive Symptom Triage ====================
   Widget _buildSymptomTriage(bool isDark) {
-    final redFlagItems = AppStrings.isAr
-        ? [
-            'ألم أو ضغط في الصدر',
-            'ضيق شديد في التنفس',
-            'حمى مرتفعة ≥39°م لا تنخفض',
-            'دوخة شديدة أو إغماء',
-            'نزيف غير طبيعي أو قيء دموي',
-          ]
-        : [
-            'Chest pain or pressure',
-            'Severe shortness of breath',
-            'High persistent fever ≥39°C',
-            'Severe dizziness or fainting',
-            'Abnormal bleeding or vomiting blood',
-          ];
+    final redFlagEntries = [
+      ('chest_pain', AppStrings.t('ألم أو ضغط في الصدر', 'Chest pain or pressure')),
+      ('dyspnea', AppStrings.t('ضيق شديد في التنفس', 'Severe shortness of breath')),
+      ('high_fever', AppStrings.t('حمى مرتفعة ≥39°م لا تنخفض', 'High persistent fever ≥39°C')),
+      ('syncope', AppStrings.t('دوخة شديدة أو إغماء', 'Severe dizziness or fainting')),
+      ('bleeding', AppStrings.t('نزيف غير طبيعي أو قيء دموي', 'Abnormal bleeding or vomiting blood')),
+    ];
+    final durationEntries = [
+      ('today', AppStrings.t('اليوم', 'Today')),
+      ('1_3_days', AppStrings.t('1-3 أيام', '1-3 Days')),
+      ('over_week', AppStrings.t('أكثر من أسبوع', 'Over a Week')),
+    ];
+    final selectedDurationLabel = durationEntries
+        .firstWhere((e) => e.$1 == _durationKey, orElse: () => durationEntries[1])
+        .$2;
 
     final hasEmergency = _redFlagsChecked.isNotEmpty;
     final urgencyColor = hasEmergency
         ? const Color(0xFFDC2626)
-        : (_duration.contains('أسبوع') || _duration.contains('Week'))
+        : _durationKey == 'over_week'
             ? const Color(0xFFD97706)
             : const Color(0xFF10B981);
 
     final urgencyTitle = hasEmergency
         ? AppStrings.t('🔴 طوارئ فورية — توجّه لأقرب مستشفى', '🔴 Emergency — Go to ER Immediately')
-        : (_duration.contains('أسبوع') || _duration.contains('Week'))
+        : _durationKey == 'over_week'
             ? AppStrings.t('🟡 يُنصح بزيارة الطبيب قريباً', '🟡 Doctor Visit Recommended')
             : AppStrings.t('🟢 متابعة منزلية واستشارة تثقيفية', '🟢 Home Care & Medical Guidance');
 
@@ -218,13 +219,11 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
-            children: (AppStrings.isAr
-                    ? ['اليوم', '1-3 أيام', 'أكثر من أسبوع']
-                    : ['Today', '1-3 Days', 'Over a Week'])
+            children: durationEntries
                 .map((d) => ChoiceChip(
-                      label: Text(d, style: const TextStyle(fontSize: 12)),
-                      selected: _duration == d,
-                      onSelected: (_) => setState(() => _duration = d),
+                      label: Text(d.$2, style: const TextStyle(fontSize: 12)),
+                      selected: _durationKey == d.$1,
+                      onSelected: (_) => setState(() => _durationKey = d.$1),
                     ))
                 .toList(),
           ),
@@ -234,19 +233,19 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
           ),
           const SizedBox(height: 6),
-          ...redFlagItems.map((rf) {
-            final checked = _redFlagsChecked.contains(rf);
+          ...redFlagEntries.map((rf) {
+            final checked = _redFlagsChecked.contains(rf.$1);
             return CheckboxListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(rf, style: const TextStyle(fontSize: 13)),
+              title: Text(rf.$2, style: const TextStyle(fontSize: 13)),
               value: checked,
               activeColor: const Color(0xFFDC2626),
               onChanged: (v) => setState(() {
                 if (v == true) {
-                  _redFlagsChecked.add(rf);
+                  _redFlagsChecked.add(rf.$1);
                 } else {
-                  _redFlagsChecked.remove(rf);
+                  _redFlagsChecked.remove(rf.$1);
                 }
               }),
             );
@@ -272,9 +271,13 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
               onPressed: () {
                 final sym = _symptomCtrl.text.trim();
                 if (sym.isEmpty) return;
+                final checkedLabels = redFlagEntries
+                    .where((rf) => _redFlagsChecked.contains(rf.$1))
+                    .map((rf) => rf.$2)
+                    .toList();
                 final prompt = AppStrings.isAr
-                    ? 'أعاني من $sym منذ $_duration${hasEmergency ? ' مع وجود: ${_redFlagsChecked.join("، ")}' : ''}. ما الأسباب المحتملة وماذا أفعل؟'
-                    : 'I have $sym for $_duration${hasEmergency ? ' with warning signs: ${_redFlagsChecked.join(", ")}' : ''}. What are possible causes and next steps?';
+                    ? 'أعاني من $sym منذ $selectedDurationLabel${hasEmergency ? ' مع وجود: ${checkedLabels.join("، ")}' : ''}. ما الأسباب المحتملة وماذا أفعل؟'
+                    : 'I have $sym for $selectedDurationLabel${hasEmergency ? ' with warning signs: ${checkedLabels.join(", ")}' : ''}. What are possible causes and next steps?';
                 widget.onAskAi?.call(prompt);
               },
               icon: const Icon(Icons.auto_awesome_rounded),
@@ -492,14 +495,18 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
 
   // ==================== 3. Pediatric Weight-Based Reference ====================
   Widget _buildPediatricCalc(bool isDark) {
-    final weight = double.tryParse(_childWeightCtrl.text) ?? 0;
+    final weight = double.tryParse(
+          _childWeightCtrl.text.trim().replaceAll(',', '.').replaceAll('،', '.'),
+        ) ??
+        0;
     final isPara = _pedsDrug == 'paracetamol';
-    // Paracetamol: 10-15 mg/kg/dose q4-6h (syrup 120mg/5ml => 24mg/ml)
-    // Ibuprofen (>6 months): 5-10 mg/kg/dose q6-8h (syrup 100mg/5ml => 20mg/ml)
-    final minMg = isPara ? weight * 10 : weight * 5;
-    final maxMg = isPara ? weight * 15 : weight * 10;
-    final minMl = isPara ? minMg / 24 : minMg / 20;
-    final maxMl = isPara ? maxMg / 24 : maxMg / 20;
+    // Paracetamol: 10-15 mg/kg/dose q4-6h (cap at 1000 mg/dose; syrup 120mg/5ml => 24mg/ml)
+    // Ibuprofen (>=6 months ONLY): 5-10 mg/kg/dose q6-8h (cap at 400 mg/dose; syrup 100mg/5ml => 20mg/ml)
+    final double maxSingleCap = isPara ? 1000.0 : 400.0;
+    final double minMg = (isPara ? weight * 10 : weight * 5).clamp(0.0, maxSingleCap);
+    final double maxMg = (isPara ? weight * 15 : weight * 10).clamp(0.0, maxSingleCap);
+    final double minMl = isPara ? minMg / 24 : minMg / 20;
+    final double maxMl = isPara ? maxMg / 24 : maxMg / 20;
 
     return _card(
       isDark,
@@ -526,10 +533,21 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              AppStrings.t('عمر الطفل أقل من 6 أشهر', 'Child is under 6 months old'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            value: _childUnder6Months,
+            onChanged: (v) => setState(() => _childUnder6Months = v),
+          ),
+          const SizedBox(height: 8),
           TextField(
             controller: _childWeightCtrl,
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: AppStrings.t('وزن الطفل بالكيلوجرام (kg)', 'Child Weight (kg)'),
@@ -537,7 +555,32 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          if (weight > 2 && weight <= 60)
+          if (!isPara && _childUnder6Months)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFDC2626).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFDC2626).withOpacity(0.45)),
+              ),
+              child: Text(
+                AppStrings.t(
+                  '🚨 يُمنع إعطاء الإيبوبروفين للرضّع أقل من 6 أشهر. يُرجى استشارة طبيب الأطفال فوراً.',
+                  '🚨 Ibuprofen is contraindicated in infants under 6 months. Consult a pediatrician immediately.',
+                ),
+                style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFDC2626), fontSize: 13),
+              ),
+            )
+          else if (weight <= 2 || weight > 60)
+            Text(
+              AppStrings.t(
+                'أدخل وزناً صالحاً بين 2.1 و 60 كجم.',
+                'Enter a valid child weight between 2.1 and 60 kg.',
+              ),
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFFD97706), fontWeight: FontWeight.w600),
+            )
+          else
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(14),
@@ -581,6 +624,14 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
 
   // ==================== 4. Daily Meds Checklist ====================
   Widget _buildDailyMeds(bool isDark) {
+    final timingEntries = [
+      ('before_meal', AppStrings.t('قبل الأكل', 'Before meal')),
+      ('after_meal', AppStrings.t('بعد الأكل', 'After meal')),
+      ('bedtime', AppStrings.t('قبل النوم', 'Bedtime')),
+    ];
+    final activeTimingLabel = timingEntries
+        .firstWhere((e) => e.$1 == _newMedTimingKey, orElse: () => timingEntries[1])
+        .$2;
     return _card(
       isDark,
       child: Column(
@@ -609,11 +660,7 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
                   final name = _newMedCtrl.text.trim();
                   if (name.isEmpty) return;
                   setState(() {
-                    appController.medsList.insert(0, {
-                      'name': name,
-                      'time': _newMedTiming,
-                      'status': false,
-                    });
+                    appController.addMed(name, activeTimingLabel);
                     _newMedCtrl.clear();
                   });
                 },
@@ -629,13 +676,11 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
           const SizedBox(height: 8),
           Wrap(
             spacing: 6,
-            children: (AppStrings.isAr
-                    ? ['قبل الأكل', 'بعد الأكل', 'قبل النوم']
-                    : ['Before meal', 'After meal', 'Bedtime'])
+            children: timingEntries
                 .map((tm) => ChoiceChip(
-                      label: Text(tm, style: const TextStyle(fontSize: 11.5)),
-                      selected: _newMedTiming == tm,
-                      onSelected: (_) => setState(() => _newMedTiming = tm),
+                      label: Text(tm.$2, style: const TextStyle(fontSize: 11.5)),
+                      selected: _newMedTimingKey == tm.$1,
+                      onSelected: (_) => setState(() => _newMedTimingKey = tm.$1),
                     ))
                 .toList(),
           ),

@@ -14,12 +14,20 @@ class MediqDatabase {
   static final MediqDatabase instance = MediqDatabase._();
 
   Database? _db;
+  Future<Database>? _initFuture;
   static const String _dbFileName = 'mediq_knowledge.db';
+  static const String _bundledKbSyncVersion = '1.7.4';
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
-    _db = await _initDatabase();
-    return _db!;
+    _initFuture ??= _initDatabase().then((db) {
+      _db = db;
+      return db;
+    }).catchError((Object e) {
+      _initFuture = null;
+      throw e;
+    });
+    return _initFuture!;
   }
 
   Future<Database> _initDatabase() async {
@@ -40,15 +48,23 @@ class MediqDatabase {
 
     final db = await openDatabase(dbPath, version: 1);
 
-    // Auto-sync newly bundled KB records on APK upgrade (e.g. 178 -> 181) without losing user chats!
+    // Auto-sync newly bundled KB records on APK upgrade without losing user chats!
     if (existed) {
       try {
-        final cnt = Sqflite.firstIntValue(
-              await db.rawQuery('SELECT COUNT(*) FROM medical_knowledge'),
-            ) ??
-            0;
-        if (cnt < 181) {
+        final rows = await db.query(
+          'app_settings',
+          where: 'key = ?',
+          whereArgs: ['bundled_kb_sync_version'],
+          limit: 1,
+        );
+        final lastSynced = rows.isNotEmpty ? rows.first['value']?.toString() : null;
+        if (lastSynced != _bundledKbSyncVersion) {
           await _syncNewBundledRecords(db, dir.path);
+          await db.insert(
+            'app_settings',
+            {'key': 'bundled_kb_sync_version', 'value': _bundledKbSyncVersion},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
         }
       } catch (_) {}
     }
@@ -79,13 +95,15 @@ class MediqDatabase {
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
         await liveDb.rawInsert(
-          'INSERT INTO medical_knowledge_fts (knowledge_id, title, keywords, content, normalized_text) VALUES (?, ?, ?, ?, ?)',
+          'INSERT INTO medical_knowledge_fts (knowledge_id, category, title, english_term, keywords, normalized_text, content) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [
             id,
+            row['category'] ?? '',
             row['title'] ?? '',
+            row['english_term'] ?? '',
             row['keywords'] ?? '',
-            row['content'] ?? '',
             row['normalized_text'] ?? '',
+            row['content'] ?? '',
           ],
         );
         final embRows = await srcDb.query(
@@ -347,9 +365,13 @@ class MediqDatabase {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       } else {
+        final updateFields = <String, Object?>{'updated_at': nowIso};
+        if (reply['isEmergency'] == true) {
+          updateFields['is_emergency'] = 1;
+        }
         await txn.update(
           'conversations',
-          {'updated_at': nowIso},
+          updateFields,
           where: 'id = ?',
           whereArgs: [convId],
         );
