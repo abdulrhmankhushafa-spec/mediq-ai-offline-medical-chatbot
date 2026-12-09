@@ -984,10 +984,10 @@ class _LabTrendChartPainter extends CustomPainter {
       maxV += 1;
     }
 
-    final padLeft = 18.0;
-    final padRight = 18.0;
-    final padTop = 20.0;
-    final padBottom = 22.0;
+    const padLeft = 18.0;
+    const padRight = 18.0;
+    const padTop = 20.0;
+    const padBottom = 22.0;
     final chartW = (size.width - padLeft - padRight).clamp(20.0, size.width);
     final chartH = (size.height - padTop - padBottom).clamp(20.0, size.height);
 

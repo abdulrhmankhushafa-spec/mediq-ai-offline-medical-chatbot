@@ -139,7 +139,7 @@ class MediqDatabase {
         LIMIT ?
       ''', [ftsMatch, limit]);
     } catch (_) {
-      final likePattern = '%${tokens.first}%';
+      final likePattern = '%${rawTokens.first}%';
       return db.rawQuery('''
         SELECT mk.*, s.name AS source_name, s.document_title AS source_doc,
                0.0 AS fts_rank
