@@ -48,49 +48,108 @@ class MedicalRagService {
     return t.trim();
   }
 
-  /// مصنف النوايا الشامل (14 نية طبية — يتجاهل التشكيل و"ال" التعريف)
-  static String _detectIntent(String query) {
+  /// مصنف النوايا المتعددة: يلتقط كل ما سأل عنه المستخدم بالضبط (سؤال واحد أو مركّب)
+  static Set<String> _detectAllIntents(String query) {
     final q = _normAr(query);
+    final intents = <String>{};
     if (RegExp(r'(تداخل|تفاعل|يتعارض|تعارض|مع ادويه|interact)').hasMatch(q)) {
-      return 'interactions';
+      intents.add('interactions');
     }
     if (RegExp(r'((?:ال)?اثار\s+(?:ال)?جانبي|(?:ال)?اعراض\s+(?:ال)?جانبي|اضرار|مخاطر الدواء|side effect|adverse)').hasMatch(q)) {
-      return 'side_effects';
+      intents.add('side_effects');
     }
     if (RegExp(r'(حامل|الحمل|رضاع|مرضع|اطفال|طفل|رضيع|pregnant|pregnancy|breastfeed|child|kids)').hasMatch(q)) {
-      return 'pregnancy_kids';
+      intents.add('pregnancy_kids');
     }
     if (RegExp(r'(بديل|بدائل|دواء اخر|غيره|alternative|substitute)').hasMatch(q)) {
-      return 'alternatives';
+      intents.add('alternatives');
     }
     if (RegExp(r'(افضل وقت|وقت تناول|وقت لتناول|طريقه استخدام|طريقه استعمال|كيف يستخدم|كيف استعمل|كيف اتناول|قبل الاكل|بعد الاكل|جرعه|جرعته|جرعتها|كيف يوخذ|كم حبه|best time|dosage|dose|how to take|how to use|before food|after food)').hasMatch(q)) {
-      return 'timing_dosage';
+      intents.add('timing_dosage');
     }
     if (RegExp(r'(فحوصات|فحص|تشخيص|كيف يشخص|تحليل|تحاليل|diagnos|test|lab|workup)').hasMatch(q)) {
-      return 'diagnosis';
+      intents.add('diagnosis');
     }
     if (RegExp(r'(الاكل المسموح|الاكل الممنوع|كيف احسن|تحسين هذه النتائج|غذاء|طعام|نظام غذائي|مشروب|رياضه|نمط حياه|diet|food|eat|lifestyle|improve)').hasMatch(q)) {
-      return 'diet_lifestyle';
+      intents.add('diet_lifestyle');
     }
     if (RegExp(r'(كم يستمر|كم يدوم|مده الشفاء|متي يشفي|هل يشفي|مزمن|how long|duration|recovery|prognosis)').hasMatch(q)) {
-      return 'duration_prognosis';
+      intents.add('duration_prognosis');
     }
     if (RegExp(r'(متي اراجع|متي ازور|خطير|طوارئ|علامات الخطر|see a doctor|visit a doctor|emergency|red flag)').hasMatch(q)) {
-      return 'red_flags';
+      intents.add('red_flags');
     }
     if (RegExp(r'(علاج|يعالج|اعالج|تخفيف|تخلص|كيف اتعامل|treat|cure|manage|therapy)').hasMatch(q)) {
-      return 'treatment';
+      intents.add('treatment');
     }
     if (RegExp(r'(وقاي|اقي|تجنب|منع|prevent|avoid|protect)').hasMatch(q)) {
-      return 'prevention';
+      intents.add('prevention');
     }
-    if (RegExp(r'(اعراض|علامات|symptom|sign)').hasMatch(q)) {
-      return 'symptoms';
+    if (RegExp(r'(اعراض|علامات|symptom|sign)').hasMatch(q) && !intents.contains('side_effects')) {
+      intents.add('symptoms');
     }
     if (RegExp(r'(اسباب|سبب|لماذا|cause|why)').hasMatch(q)) {
-      return 'causes';
+      intents.add('causes');
+    }
+    if (RegExp(r'(فائده|فوائد|اهميه|استخدام|يستخدم ل|تعريف|وظيفه|ما هو|ما هي|ماهو|ماهي|ما فائده|ما اهميه|what is|definition|benefit|benefits|used for|purpose|role of)').hasMatch(q)) {
+      intents.add('definition_benefit');
+    }
+    return intents;
+  }
+
+  /// مصنف النوايا الشامل (15 نية طبية — يتجاهل التشكيل و"ال" التعريف)
+  static String _detectIntent(String query) {
+    final intents = _detectAllIntents(query);
+    const priority = [
+      'interactions',
+      'side_effects',
+      'pregnancy_kids',
+      'alternatives',
+      'timing_dosage',
+      'diagnosis',
+      'diet_lifestyle',
+      'duration_prognosis',
+      'red_flags',
+      'treatment',
+      'prevention',
+      'symptoms',
+      'causes',
+      'definition_benefit',
+    ];
+    for (final p in priority) {
+      if (intents.contains(p)) return p;
     }
     return 'general';
+  }
+
+  /// إظهار تحذير «علامات تستدعي الطبيب فوراً» فقط عند السؤال عن الخطورة أو وجود شكوى شخصية
+  static bool _shouldShowRedFlags(
+    String query,
+    Set<String> intents, {
+    bool hasSyndromeIntro = false,
+  }) {
+    if (hasSyndromeIntro || intents.contains('red_flags')) return true;
+    final q = _normAr(query);
+    return RegExp(
+      r'(عندي|اشعر|اعاني|احس|اصبت|ابني|بنتي|طفلي|امي|ابي|والدي|والدتي|خطير|مقلق|طوارئ|شديد|مستمر|i have|my |feeling|dangerous|urgent|severe)',
+    ).hasMatch(q);
+  }
+
+  /// تصنيف كل سطر في سجل قاعدة المعرفة حسب عنوان القسم (قبل النقطتين) لمنع التطابقات الخاطئة
+  static String _classifyLineSection(String line) {
+    final clean = line.trim().replaceFirst(RegExp(r'^[•\-\*]+\s*'), '');
+    final colonIdx = clean.indexOf(':');
+    if (colonIdx > 0 && colonIdx <= 35) {
+      final header = _normAr(clean.substring(0, colonIdx));
+      if (RegExp(r'(اعراض|علامات|symptom|sign)').hasMatch(header)) return 'symptoms';
+      if (RegExp(r'(اسباب|سبب|عوامل الخطور|cause|risk factor)').hasMatch(header)) return 'causes';
+      if (RegExp(r'(علاج|ادار|رعاي|اسعاف|تعامل|treatment|manage|care)').hasMatch(header)) return 'treatment';
+      if (RegExp(r'(وقاي|ارشادات وقائي|تثقيف غذائي|نمط|prevent|lifestyle|diet)').hasMatch(header)) return 'prevention';
+      if (RegExp(r'(تشخيص|فحوصات|فحص|تحليل|قيم طبيعي|متابع|diagnos|test|lab)').hasMatch(header)) return 'diagnosis';
+      if (RegExp(r'(ملاحظه امان|تنويه|تحذير|اثار جانبي|تداخل|موانع|safety|warning|caution|side effect)').hasMatch(header)) return 'safety';
+      if (RegExp(r'(تعريف|فائد|اهميه|استخدام|تصنيف|غرض من الفحص|نظره عامه|definition|benefit|use|purpose|overview)').hasMatch(header)) return 'definition_benefit';
+    }
+    return 'other';
   }
 
   /// توليد نصائح مخصصة بناءً على الفحوصات غير الطبيعية الفعلية في آخر صورة ممسوحة
@@ -747,10 +806,18 @@ class MedicalRagService {
         instantBuf.writeln(syndromeIntro);
         if (searchRes.chunks.isNotEmpty) instantBuf.writeln();
       }
+      final queryIntents = _detectAllIntents(query);
+      final showRedFlags = _shouldShowRedFlags(
+        query,
+        queryIntents,
+        hasSyndromeIntro: syndromeIntro != null,
+      );
       if (searchRes.chunks.isNotEmpty) {
         instantBuf.writeln(_formatMultiSymptomKbReply(
           chunks: searchRes.chunks,
           intent: intent,
+          intents: queryIntents,
+          showRedFlags: showRedFlags,
           isDetailed: isDetailed,
           isEn: isEn,
           hasSyndromeIntro: syndromeIntro != null,
@@ -767,10 +834,13 @@ class MedicalRagService {
 
     String? llmAnswer;
     String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 180 : 150;
+    // Dynamic token budget: fast 2-point note (100 tokens) when KB already answered instantly, 160 for open/OCR
+    final targetMaxTokens = instantBaseText.isNotEmpty
+        ? 100
+        : (isDetailed ? 160 : 130);
 
     if (shouldInvokeLocalLlm) {
-      // Immediately display verified KB answer while local AI streams its tailored note underneath
+      // Immediately display verified KB answer while local AI streams its concise tailored note underneath
       if (instantBaseText.isNotEmpty && onStreamUpdate != null) {
         onStreamUpdate(
           '$instantBaseText\n\n$aiSectionHeader\n${isEn ? "_Generating tailored insight..._" : "_جاري صياغة التوضيح المخصص..._"}',
@@ -779,11 +849,15 @@ class MedicalRagService {
 
       final systemPrompt = ocrAnalysis != null
           ? (isEn
-              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean clearly in 3 concise bullet points in English only. Do NOT copy raw OCR text.'
-              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات. اكتب بالعربية الفصحى فقط دون أي حروف أجنبية أو صينية. اشرح معنى النتائج والخطوة التالية في 3 نقاط مختصرة وواضحة.')
-          : (isEn
-              ? 'You are MEDIQ AI, a concise medical assistant. Answer in clean English only using 3-4 focused bullet points with **bold** terms.'
-              : 'أنت MEDIQ AI، طبيب مساعد. اكتب بالعربية الفصحى السليمة فقط (يُمنع منعاً باتاً استخدام أي حروف صينية). أجب بإيجاز ووضوح في 3-4 نقاط مركّزة.');
+              ? 'MEDIQ AI lab interpreter. Answer in clean English in 3 brief bullets; no raw OCR copy.'
+              : 'أنت MEDIQ AI. فسّر النتائج بالعربية الفصحى فقط في 3 نقاط مختصرة دون نسخ النص الخام.')
+          : instantBaseText.isNotEmpty
+              ? (isEn
+                  ? 'MEDIQ AI. Answer ONLY what the user asked in 2 brief English bullets; do not repeat definition, symptoms, or prevention unless asked.'
+                  : 'أنت MEDIQ AI. أجب بالعربية الفصحى فقط على قدر السؤال المطلوب في نقطتين مختصرتين دون تكرار التعريف أو الأعراض أو الوقاية إلا إذا طُلبت.')
+              : (isEn
+                  ? 'MEDIQ AI. Answer ONLY what the user asked in 3 concise English bullets.'
+                  : 'أنت MEDIQ AI. أجب بالعربية الفصحى فقط على قدر السؤال المطلوب في 3 نقاط مختصرة ومباشرة.');
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -802,9 +876,11 @@ class MedicalRagService {
         );
       } else {
         if (primary != null) {
-          final firstLine = primary.content.split('\n').first.trim();
-          final hint = firstLine.length > 150 ? '${firstLine.substring(0, 150)}...' : firstLine;
-          userBuf.writeln('${isEn ? "Hint" : "معلومة"} (${primary.title}): $hint');
+          final hintSource = instantBaseText.isNotEmpty
+              ? instantBaseText.replaceAll('\n', ' ').trim()
+              : primary.content.split('\n').first.trim();
+          final hint = hintSource.length > 160 ? '${hintSource.substring(0, 160)}...' : hintSource;
+          userBuf.writeln('${isEn ? "Context" : "سياق"} (${primary.title}): $hint');
         }
         if (isFollowUpTurn) {
           userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
@@ -825,7 +901,7 @@ class MedicalRagService {
               ? const []
               : (history.length > 4 ? history.sublist(history.length - 4) : history),
           maxTokens: targetMaxTokens,
-          temperature: 0.2,
+          temperature: 0.18,
         )) {
           sb.write(token);
           if (onStreamUpdate != null) {
@@ -1023,6 +1099,8 @@ class MedicalRagService {
   static String _formatMultiSymptomKbReply({
     required List<RetrievedMedicalChunk> chunks,
     required String intent,
+    Set<String> intents = const {},
+    bool showRedFlags = false,
     required bool isDetailed,
     required bool isEn,
     required bool hasSyndromeIntro,
@@ -1044,6 +1122,76 @@ class MedicalRagService {
     final lastReply = allPrevAssistant.isNotEmpty ? allPrevAssistant.last : '';
 
     final sb = StringBuffer();
+
+    // 0. Compound Multi-Intent Query (e.g., "ما فائدة فيتامين D وأعراض نقصه؟")
+    // Returns ONLY the exact sections the user asked for — never dumps the entire card!
+    const sectionIntents = {
+      'definition_benefit',
+      'symptoms',
+      'causes',
+      'diagnosis',
+      'treatment',
+      'prevention',
+    };
+    final requestedSections = intents.intersection(sectionIntents);
+    if (requestedSections.length >= 2) {
+      final orderedSections = [
+        'definition_benefit',
+        'symptoms',
+        'causes',
+        'diagnosis',
+        'treatment',
+        'prevention',
+      ].where((s) => requestedSections.contains(s)).toList();
+
+      final chosen = <String>[];
+      for (final sec in orderedSections) {
+        final secMatches = allLines.where((l) => _classifyLineSection(l) == sec).toList();
+        if (secMatches.isNotEmpty) {
+          for (final m in secMatches) {
+            if (!chosen.contains(m)) chosen.add(m);
+          }
+        } else if (sec == 'definition_benefit' && allLines.isNotEmpty && !chosen.contains(allLines.first)) {
+          chosen.add(allLines.first);
+        }
+      }
+      if (chosen.isNotEmpty) {
+        sb.writeln('**$shortTitle:**');
+        sb.writeln();
+        for (final line in chosen) {
+          sb.writeln('- $line');
+        }
+        if (showRedFlags && primary.redFlags.trim().isNotEmpty) {
+          sb.writeln();
+          sb.writeln(
+            isEn
+                ? '⚠️ **Warning signs:** ${primary.redFlags.trim()}'
+                : '⚠️ **علامات تستدعي الطبيب فوراً:** ${primary.redFlags.trim()}',
+          );
+        }
+        return sb.toString().trim();
+      }
+    }
+
+    // 0.1 Definition / Benefit / Use only (e.g., "ما هو السكري؟" or "ما فائدة فيتامين د؟")
+    if (intent == 'definition_benefit') {
+      sb.writeln('**$shortTitle:**');
+      sb.writeln();
+      final matched = allLines.where((l) => _classifyLineSection(l) == 'definition_benefit').toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.take(1).toList();
+      for (final line in chosen) {
+        sb.writeln('- $line');
+      }
+      if (showRedFlags && primary.redFlags.trim().isNotEmpty) {
+        sb.writeln();
+        sb.writeln(
+          isEn
+              ? '⚠️ **Warning signs:** ${primary.redFlags.trim()}'
+              : '⚠️ **علامات تستدعي الطبيب فوراً:** ${primary.redFlags.trim()}',
+        );
+      }
+      return sb.toString().trim();
+    }
 
     // 0A. Pregnancy & Children safety intent
     if (intent == 'pregnancy_kids') {
@@ -1289,7 +1437,7 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
-    // 7. Causes
+    // 7. Causes (section-aware)
     if (intent == 'causes') {
       sb.writeln(
         isEn
@@ -1297,11 +1445,18 @@ class MedicalRagService {
             : '**أبرز أسباب وعوامل خطر $shortTitle:**',
       );
       sb.writeln();
-      final matched = allLines
-          .where((l) => RegExp(r'(الاسباب|سبب|تسببها|ينتج عن|عوامل|عدوي|فيروس|بكتيريا|وراث|cause|factor|trigger|due to)')
-              .hasMatch(_normAr(l)))
-          .toList();
-      final chosen = matched.isNotEmpty ? matched : allLines.take(2).toList();
+      final bySection = allLines.where((l) => _classifyLineSection(l) == 'causes').toList();
+      final matched = bySection.isNotEmpty
+          ? bySection
+          : allLines
+              .where((l) {
+                final sec = _classifyLineSection(l);
+                if (sec == 'symptoms' || sec == 'prevention' || sec == 'safety') return false;
+                return RegExp(r'(الاسباب|سبب|تسببها|ينتج عن|عوامل|عدوي|فيروس|بكتيريا|وراث|cause|factor|trigger|due to)')
+                    .hasMatch(_normAr(l));
+              })
+              .toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.take(1).toList();
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
       }
@@ -1332,29 +1487,32 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
-    // 9. Treatment
+    // 9. Treatment (section-aware)
     if (intent == 'treatment') {
       sb.writeln(
         isEn ? '**Management & Care for $shortTitle:**' : '**العلاج والتعامل الطبي مع $shortTitle:**',
       );
       sb.writeln();
-      final matched = allLines
-          .where((l) {
-            final nl = _normAr(l);
-            if (nl.startsWith('التعريف:') || nl.startsWith('الاعراض')) return false;
-            return RegExp(r'(علاج|الاداره|الرعايه|التعامل|الارشادات|نصائح|الراحه|كمادات|دواء|تخفيف|الوقايه|تجنب|المصادر|treatment|manage|care|guidance)')
-                .hasMatch(nl);
-          })
-          .toList();
+      final bySection = allLines.where((l) => _classifyLineSection(l) == 'treatment').toList();
+      final matched = bySection.isNotEmpty
+          ? bySection
+          : allLines
+              .where((l) {
+                final sec = _classifyLineSection(l);
+                if (sec == 'definition_benefit' || sec == 'symptoms' || sec == 'safety') return false;
+                return RegExp(r'(علاج|الاداره|الرعايه|التعامل|الراحه|كمادات|دواء|تخفيف|treatment|manage|care|guidance)')
+                    .hasMatch(_normAr(l));
+              })
+              .toList();
       final nonDefLines = allLines
           .where((l) {
-            final nl = _normAr(l);
-            return !nl.startsWith('التعريف:') && !nl.startsWith('الاعراض');
+            final sec = _classifyLineSection(l);
+            return sec != 'definition_benefit' && sec != 'symptoms';
           })
           .toList();
       final chosen = matched.isNotEmpty
           ? matched
-          : (nonDefLines.isNotEmpty ? nonDefLines.reversed.take(2).toList().reversed.toList() : allLines.reversed.take(1).toList());
+          : (nonDefLines.isNotEmpty ? nonDefLines.take(2).toList() : allLines.reversed.take(1).toList());
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
       }
@@ -1363,7 +1521,7 @@ class MedicalRagService {
             ? '\n- Confirm the exact medication and dosage with a physician before starting treatment.'
             : '\n- يُنصح بتأكيد الدواء والجرعة المناسبة مع الطبيب المختص حسب حالتك.',
       );
-      if (primary.redFlags.trim().isNotEmpty) {
+      if (showRedFlags && primary.redFlags.trim().isNotEmpty) {
         sb.writeln();
         sb.writeln(
           isEn
@@ -1374,45 +1532,57 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
-    // 10. Prevention
+    // 10. Prevention (section-aware)
     if (intent == 'prevention') {
       sb.writeln(
         isEn ? '**How to Prevent $shortTitle:**' : '**طرق الوقاية من $shortTitle:**',
       );
       sb.writeln();
-      final matched = allLines
-          .where((l) {
-            final nl = _normAr(l);
-            if (nl.startsWith('التعريف:') || nl.startsWith('الاعراض')) return false;
-            return RegExp(r'(الوقايه|تجنب|المحفزات|الارشادات|نصائح|الغذاء|المصادر|نمط|لقاح|تطعيم|نظافه|prevent|avoid|lifestyle|vaccine)')
-                .hasMatch(nl);
-          })
-          .toList();
-      final nonDefPrev = allLines.where((l) => !_normAr(l).startsWith('التعريف:')).toList();
+      final bySection = allLines.where((l) => _classifyLineSection(l) == 'prevention').toList();
+      final matched = bySection.isNotEmpty
+          ? bySection
+          : allLines
+              .where((l) {
+                final sec = _classifyLineSection(l);
+                if (sec == 'definition_benefit' || sec == 'symptoms' || sec == 'safety') return false;
+                return RegExp(r'(الوقايه|تجنب|المحفزات|الارشادات|نصائح|الغذاء|المصادر|نمط|لقاح|تطعيم|نظافه|prevent|avoid|lifestyle|vaccine)')
+                    .hasMatch(_normAr(l));
+              })
+              .toList();
+      final nonDefPrev = allLines.where((l) => _classifyLineSection(l) != 'definition_benefit' && _classifyLineSection(l) != 'symptoms').toList();
       final chosen = matched.isNotEmpty
           ? matched
-          : (nonDefPrev.isNotEmpty ? nonDefPrev.reversed.take(2).toList().reversed.toList() : allLines.reversed.take(1).toList());
+          : (nonDefPrev.isNotEmpty ? nonDefPrev.take(2).toList() : allLines.reversed.take(1).toList());
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
       }
       return sb.toString().trim();
     }
 
-    // 11. Symptoms
+    // 11. Symptoms (strictly section-aware — fixes "الم" matching unrelated words & excludes definition/prevention/safety!)
     if (intent == 'symptoms') {
       sb.writeln(
         isEn ? '**Key Symptoms of $shortTitle:**' : '**أبرز أعراض $shortTitle:**',
       );
       sb.writeln();
-      final matched = allLines
-          .where((l) => RegExp(r'(الاعراض|العلامات|التعريف|يشعر|الم|حمى|سعال|symptom|sign)')
-              .hasMatch(_normAr(l)))
-          .toList();
-      final chosen = matched.isNotEmpty ? matched : allLines.take(3).toList();
+      final bySection = allLines.where((l) => _classifyLineSection(l) == 'symptoms').toList();
+      final matched = bySection.isNotEmpty
+          ? bySection
+          : allLines
+              .where((l) {
+                final sec = _classifyLineSection(l);
+                if (sec == 'definition_benefit' || sec == 'prevention' || sec == 'safety' || sec == 'treatment') {
+                  return false;
+                }
+                return RegExp(r'(الاعراض|العلامات|يشعر|(?<![\u0621-\u064A])(?:الم|الام)(?![\u0621-\u064A])|حمي|سعال|صداع|غثيان|symptom|sign)')
+                    .hasMatch(_normAr(l));
+              })
+              .toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.take(2).toList();
       for (final line in chosen) {
         sb.writeln('- $line');
       }
-      if (primary.redFlags.trim().isNotEmpty) {
+      if (showRedFlags && primary.redFlags.trim().isNotEmpty) {
         sb.writeln();
         sb.writeln(
           isEn
@@ -1423,9 +1593,9 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
-    // 12. General or Multi-Symptom synthesis (strictly 1 chunk on follow-up!)
-    final maxLinesPerChunk = chunks.length > 1 && !isFollowUp ? 2 : (isDetailed ? 6 : 4);
-    final chunksToShow = (hasSyndromeIntro || isFollowUp) ? chunks.take(1).toList() : chunks.take(3).toList();
+    // 12. General overview: concise 1-2 lines instead of dumping the full 6-line card + red flags
+    final maxLinesPerChunk = chunks.length > 1 && !isFollowUp ? 1 : 2;
+    final chunksToShow = (hasSyndromeIntro || isFollowUp) ? chunks.take(1).toList() : chunks.take(2).toList();
 
     for (int idx = 0; idx < chunksToShow.length; idx++) {
       final c = chunksToShow[idx];
@@ -1441,18 +1611,20 @@ class MedicalRagService {
       }
     }
 
-    final redFlags = chunksToShow
-        .map((c) => c.redFlags.trim())
-        .where((r) => r.isNotEmpty)
-        .toSet()
-        .toList();
-    if (redFlags.isNotEmpty) {
-      sb.writeln();
-      sb.writeln(
-        isEn
-            ? '⚠️ **Seek urgent care if:** ${redFlags.join(' • ')}'
-            : '⚠️ **راجع الطبيب فوراً عند:** ${redFlags.join(' • ')}',
-      );
+    if (showRedFlags) {
+      final redFlags = chunksToShow
+          .map((c) => c.redFlags.trim())
+          .where((r) => r.isNotEmpty)
+          .toSet()
+          .toList();
+      if (redFlags.isNotEmpty) {
+        sb.writeln();
+        sb.writeln(
+          isEn
+              ? '⚠️ **Seek urgent care if:** ${redFlags.join(' • ')}'
+              : '⚠️ **راجع الطبيب فوراً عند:** ${redFlags.join(' • ')}',
+        );
+      }
     }
 
     final candidate = sb.toString().trim();
