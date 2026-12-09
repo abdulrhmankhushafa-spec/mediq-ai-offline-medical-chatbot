@@ -732,12 +732,12 @@ class HybridRagEngine {
       final titleHit = hitCount > 0;
       titleHitById[id] = titleHit;
 
-      // Exact Medical Qualifier Mismatch Guard: NEVER return Vitamin D for Vitamin A,
-      // Hepatitis B for Hepatitis A/C, or Type 2 Diabetes for Type 1!
+      // Strict Medical Qualifier Guard: when user specifies an exact vitamin/hepatitis/diabetes type
+      // (e.g. "فيتامين a"), ONLY records matching that exact family & code are allowed (never "نقص الأكسجة" or "فيتامين د"!)
       if (!isFollowUp && queryQualifier != null) {
         final candQual = _extractMedicalQualifier('${m['title'] ?? ''} ${m['english_term'] ?? ''}');
-        if (candQual != null &&
-            candQual.family == queryQualifier.family &&
+        if (candQual == null ||
+            candQual.family != queryQualifier.family ||
             candQual.code != queryQualifier.code) {
           continue;
         }

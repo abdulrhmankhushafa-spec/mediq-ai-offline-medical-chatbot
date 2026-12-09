@@ -31,13 +31,83 @@ class MediqDatabase {
     final dir = await getApplicationDocumentsDirectory();
     final dbPath = p.join(dir.path, _dbFileName);
 
-    if (!await File(dbPath).exists()) {
+    final existed = await File(dbPath).exists();
+    if (!existed) {
       final data = await rootBundle.load('assets/knowledge/$_dbFileName');
       final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
       await File(dbPath).writeAsBytes(bytes, flush: true);
     }
 
-    return openDatabase(dbPath, version: 1);
+    final db = await openDatabase(dbPath, version: 1);
+
+    // Auto-sync newly bundled KB records on APK upgrade (e.g. 178 -> 181) without losing user chats!
+    if (existed) {
+      try {
+        final cnt = Sqflite.firstIntValue(
+              await db.rawQuery('SELECT COUNT(*) FROM medical_knowledge'),
+            ) ??
+            0;
+        if (cnt < 181) {
+          await _syncNewBundledRecords(db, dir.path);
+        }
+      } catch (_) {}
+    }
+
+    return db;
+  }
+
+  Future<void> _syncNewBundledRecords(Database liveDb, String dirPath) async {
+    final tmpPath = p.join(dirPath, 'mediq_bundled_sync_tmp.db');
+    Database? srcDb;
+    try {
+      final data = await rootBundle.load('assets/knowledge/$_dbFileName');
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      await File(tmpPath).writeAsBytes(bytes, flush: true);
+      srcDb = await openDatabase(tmpPath, readOnly: true);
+
+      final existingRows = await liveDb.rawQuery('SELECT id FROM medical_knowledge');
+      final existingIds = existingRows.map((r) => r['id']?.toString() ?? '').toSet();
+
+      final srcKnowledge = await srcDb.query('medical_knowledge');
+      for (final row in srcKnowledge) {
+        final id = row['id']?.toString() ?? '';
+        if (id.isEmpty || existingIds.contains(id)) continue;
+
+        await liveDb.insert(
+          'medical_knowledge',
+          row,
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        await liveDb.rawInsert(
+          'INSERT INTO medical_knowledge_fts (knowledge_id, title, keywords, content, normalized_text) VALUES (?, ?, ?, ?, ?)',
+          [
+            id,
+            row['title'] ?? '',
+            row['keywords'] ?? '',
+            row['content'] ?? '',
+            row['normalized_text'] ?? '',
+          ],
+        );
+        final embRows = await srcDb.query(
+          'embeddings',
+          where: 'knowledge_id = ?',
+          whereArgs: [id],
+        );
+        for (final emb in embRows) {
+          await liveDb.insert(
+            'embeddings',
+            emb,
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+      }
+    } finally {
+      await srcDb?.close();
+      final tmpFile = File(tmpPath);
+      if (await tmpFile.exists()) {
+        await tmpFile.delete();
+      }
+    }
   }
 
   // ==================== Knowledge Base & FTS5 ====================
