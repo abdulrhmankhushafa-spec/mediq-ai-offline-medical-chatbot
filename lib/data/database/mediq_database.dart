@@ -94,17 +94,38 @@ class MediqDatabase {
 
   Future<List<Map<String, dynamic>>> searchFts5(String normalizedQuery, {int limit = 15}) async {
     final db = await database;
-    final tokens = normalizedQuery
+    const ftsStopWords = {
+      'كم', 'ما', 'ماهو', 'ماهي', 'هل', 'كيف', 'متى', 'متي', 'لماذا',
+      'نسبة', 'نسبه', 'معدل', 'قيمة', 'قيمه', 'درجة', 'درجه', 'مستوى', 'مستوي',
+      'عندي', 'لدي', 'يوجد', 'هناك', 'احس', 'أحس', 'اشعر', 'أشعر',
+      'في', 'من', 'عن', 'على', 'الى', 'إلى', 'مع', 'او', 'أو', 'هذا', 'هذه',
+      'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level',
+    };
+
+    final rawTokens = normalizedQuery
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
         .split(RegExp(r'\s+'))
-        .where((t) => t.length >= 2)
-        .map((t) => t.replaceAll(RegExp(r'["*():^]'), ''))
-        .where((t) => t.isNotEmpty)
+        .map((t) => t.replaceAll(RegExp(r'["*():^؟?!.,،]'), '').trim())
+        .where((t) => t.length >= 2 && !ftsStopWords.contains(t))
         .take(8)
         .toList();
 
-    if (tokens.isEmpty) return [];
+    if (rawTokens.isEmpty) return [];
 
-    final ftsMatch = tokens.map((t) => '"$t"*').join(' OR ');
+    // Expand Arabic definite-article prefix ("الضغط" -> "الضغط"* OR "ضغط"*) so FTS5 always matches!
+    final expanded = <String>{};
+    for (final t in rawTokens) {
+      expanded.add('"$t"*');
+      if (t.startsWith('ال') && t.length >= 4) {
+        expanded.add('"${t.substring(2)}"*');
+      } else if (t.startsWith('وال') && t.length >= 5) {
+        expanded.add('"${t.substring(3)}"*');
+      } else if (t.startsWith('بال') && t.length >= 5) {
+        expanded.add('"${t.substring(3)}"*');
+      }
+    }
+
+    final ftsMatch = expanded.join(' OR ');
 
     try {
       return await db.rawQuery('''

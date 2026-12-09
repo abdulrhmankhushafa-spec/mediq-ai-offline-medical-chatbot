@@ -226,7 +226,18 @@ class HybridRagEngine {
     return prev[n];
   }
 
-  /// تصحيح الأخطاء الإملائية تلقائياً بمقارنة كلمات السؤال مع قاموس قاعدة المعرفة (< 1ms)
+  static const Set<String> _protectedCommonWords = {
+    'نسبه', 'معدل', 'قيمه', 'درجه', 'قراءه', 'مستوي', 'حدود', 'طبيعي', 'طبيعيه',
+    'مرتفع', 'مرتفعه', 'منخفض', 'منخفضه', 'عالي', 'عاليه', 'نازل', 'نازله',
+    'تحليل', 'فحص', 'فحوص', 'علاج', 'دواء', 'ادويه', 'حبوب', 'جرعه', 'وقت',
+    'اعراض', 'اسباب', 'وقايه', 'طريقه', 'استخدام', 'استعمال', 'تداخل', 'اثار',
+    'جانبي', 'جانبيه', 'حامل', 'اطفال', 'طفل', 'رضيع', 'مرضع', 'بديل', 'سعر',
+    'خطير', 'خطيره', 'مضاعف', 'تشخيص', 'يستمر', 'يشفي', 'طبيب', 'طوارئ',
+    'عندي', 'لدي', 'يوجد', 'هناك', 'اشعر', 'احس', 'اعاني', 'بسبب', 'متكرر',
+    'normal', 'level', 'rate', 'range', 'value', 'high', 'low', 'test', 'check',
+  };
+
+  /// تصحيح إملائي احتياطي آمن (يُستدعى فقط عند فشل البحث الأصلي ولا يمس الكلمات الشائعة أو القصيرة)
   String _fuzzyCorrectQuery(String query) {
     final vocab = _kbVocab;
     if (vocab == null || vocab.isEmpty) return query;
@@ -235,11 +246,11 @@ class HybridRagEngine {
     final corrected = <String>[];
     for (final w in words) {
       final stem = lightStemArabic(w);
-      if (stem.length < 4 || vocab.contains(stem)) {
+      if (stem.length < 5 || _protectedCommonWords.contains(stem) || vocab.contains(stem)) {
         corrected.add(w);
         continue;
       }
-      final maxDist = stem.length >= 6 ? 2 : 1;
+      final maxDist = stem.length >= 7 ? 2 : 1;
       String best = w;
       int bestDist = maxDist + 1;
       for (final cand in vocab) {
@@ -418,7 +429,10 @@ class HybridRagEngine {
       'لدي', 'عندي', 'احس', 'أحس', 'اشعر', 'أشعر', 'هناك', 'يوجد', 'مع',
       'أقي', 'اقي', 'نفسي', 'منه', 'منها',
       'أراجع', 'اراجع', 'الطبيب', 'الوقاية', 'تجنب', 'افضل', 'أفضل', 'وقت',
-      'what', 'is', 'are', 'the', 'of', 'for', 'how', 'to', 'treat', 'treatment',
+      'كم', 'نسبة', 'نسبه', 'معدل', 'قيمة', 'قيمه', 'درجة', 'درجه', 'مستوى', 'مستوي',
+      'حد', 'حدود', 'مقدار', 'كمية', 'كميه', 'قراءة', 'قراءه', 'طبيعي', 'طبيعيه',
+      'عادي', 'عاديه', 'سليم', 'سليمه', 'جيد', 'جيده',
+      'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level', 'rate', 'range', 'to', 'treat', 'treatment',
       'symptoms', 'causes', 'about', 'me', 'tell', 'explain', 'and', 'or', 'in',
       'with', 'prevent', 'doctor', 'visit', 'have', 'my', 'it', 'its',
     };
@@ -529,22 +543,72 @@ class HybridRagEngine {
         ? normalizeDialect(conversationTopic.trim())
         : normalizeDialect(query.trim());
 
-    // Apply Levenshtein fuzzy typo correction before retrieval
-    final String effectiveQuery = _fuzzyCorrectQuery(rawEffective);
-    final normalized = SemanticEmbedderService.normalizeText(effectiveQuery);
-    if (normalized.isEmpty) {
+    // Pass 1: Search with the user's exact query FIRST (no speculative fuzzy mutation!)
+    final pass1 = await _executeSearchPass(
+      rawEffective,
+      cached: cached,
+      topK: topK,
+      isFollowUp: isFollowUp,
+    );
+
+    if (pass1.isHighConfidence) {
       sw.stop();
       return HybridSearchResult(
-        chunks: const [],
+        chunks: pass1.chunks,
         retrievalLatencyMs: sw.elapsedMilliseconds,
+        isHighConfidence: true,
+      );
+    }
+
+    // Pass 2: Safe Fallback Fuzzy Correction ONLY when Pass 1 found no confident match
+    final fuzzyQuery = _fuzzyCorrectQuery(rawEffective);
+    if (fuzzyQuery != rawEffective) {
+      final pass2 = await _executeSearchPass(
+        fuzzyQuery,
+        cached: cached,
+        topK: topK,
+        isFollowUp: isFollowUp,
+      );
+      if (pass2.isHighConfidence) {
+        sw.stop();
+        return HybridSearchResult(
+          chunks: pass2.chunks,
+          retrievalLatencyMs: sw.elapsedMilliseconds,
+          isHighConfidence: true,
+        );
+      }
+    }
+
+    sw.stop();
+    return HybridSearchResult(
+      chunks: const [],
+      retrievalLatencyMs: sw.elapsedMilliseconds,
+      isHighConfidence: false,
+    );
+  }
+
+  Future<HybridSearchResult> _executeSearchPass(
+    String effectiveQuery, {
+    required List<_CachedEmbedding> cached,
+    required int topK,
+    required bool isFollowUp,
+  }) async {
+    final normalized = SemanticEmbedderService.normalizeText(effectiveQuery);
+    if (normalized.isEmpty) {
+      return const HybridSearchResult(
+        chunks: [],
+        retrievalLatencyMs: 0,
         isHighConfidence: false,
       );
     }
 
     final queryStemTokens = _meaningfulTokens(effectiveQuery);
+    final normArQuery = stripDiacritics(effectiveQuery).toLowerCase();
+    final asksNormalRange = RegExp(r'(نسبه|معدل|طبيعي|قراءه|مستوي|حدود|كم|normal|range|level|chart)')
+        .hasMatch(normArQuery);
 
-    // Stage 1A: Lexical Search via SQLite FTS5
-    final ftsRows = await MediqDatabase.instance.searchFts5(normalized, limit: 12);
+    // Stage 1A: Lexical Search via Smart Stemmed SQLite FTS5
+    final ftsRows = await MediqDatabase.instance.searchFts5(normalized, limit: 14);
     final ftsRankById = <String, int>{};
     for (int i = 0; i < ftsRows.length; i++) {
       final id = ftsRows[i]['id']?.toString() ?? '';
@@ -580,13 +644,15 @@ class HybridRagEngine {
       }
     }
 
-    // Stage 2: Weighted RRF Fusion + Stage 3: Two-Stage Clinical Re-Ranker
+    // Stage 2: Weighted RRF Fusion + Stage 3: Strict Title/Keyword Clinical Re-Ranker
     final candidateIds = <String>{
       ...ftsRankById.keys,
       ...scoredVec.take(12).map((e) => e.item.id),
     };
 
     final fused = <RetrievedMedicalChunk>[];
+    final titleHitById = <String, bool>{};
+
     for (final id in candidateIds) {
       final fRank = ftsRankById[id];
       final vRank = vecRankById[id];
@@ -595,45 +661,72 @@ class HybridRagEngine {
       final cItem = cachedById[id];
 
       final titleStemmed = cItem?.stemmedTitleTokens ??
-          '${m['title'] ?? ''} ${m['english_term'] ?? ''}'
+          '${m['title'] ?? ''} ${m['english_term'] ?? ''} ${m['keywords'] ?? ''}'
               .split(RegExp(r'[\s،,()\-/]+'))
               .map(lightStemArabic)
-              .where((t) => t.length >= 3)
+              .where((t) => t.length >= 2)
               .toSet();
 
-      // Calculate stemmed token coverage ratio in title/keywords
+      // Strict stemmed token match against title/english_term/keywords (no noisy 3-char substring matches!)
       int hitCount = 0;
       for (final tok in queryStemTokens) {
-        if (titleStemmed.any((t) => t == tok || t.contains(tok) || tok.contains(t))) {
-          hitCount++;
-        }
+        final matched = titleStemmed.any((t) =>
+            t == tok ||
+            (tok.length >= 4 && (t.startsWith(tok) || tok.startsWith(t))));
+        if (matched) hitCount++;
       }
       final coverage = queryStemTokens.isEmpty ? 0.0 : hitCount / queryStemTokens.length;
       final titleHit = hitCount > 0;
+      titleHitById[id] = titleHit;
 
-      // Dynamic confidence noise gate
-      if (!titleHit && vSim < 0.23) {
-        if (fRank == null || vSim < 0.16) continue;
+      // Zero-Wrong-Topic Gate: reject records that don't match ANY core token in title/keywords
+      // unless semantic vector similarity is very strong (>= 0.52)
+      if (!isFollowUp && queryStemTokens.isNotEmpty && !titleHit && vSim < 0.52) {
+        continue;
       }
 
       double score = 0.0;
       if (fRank != null) score += _weightFts / (_rrfK + fRank);
       if (vRank != null && vSim > 0.08) score += _weightVec / (_rrfK + vRank);
 
-      // Two-Stage Clinical Re-Ranker feature boosts + Specific-Disease Guard
       final category = m['category']?.toString() ?? '';
       final qLower = effectiveQuery.toLowerCase();
-      if (titleHit) score += 0.014 + (0.018 * coverage);
+
+      // Direct Title vs Keywords distinction: matching the actual title/english_term
+      // always beats an incidental mention in another record's keywords!
+      final pureTitleStems = '${m['title'] ?? ''} ${m['english_term'] ?? ''}'
+          .split(RegExp(r'[\s،,()\-/]+'))
+          .map(lightStemArabic)
+          .where((t) => t.length >= 2)
+          .toSet();
+      int pureTitleHits = 0;
+      for (final tok in queryStemTokens) {
+        if (pureTitleStems.any((t) => t == tok || (tok.length >= 4 && (t.startsWith(tok) || tok.startsWith(t))))) {
+          pureTitleHits++;
+        }
+      }
+      final pureTitleCov = queryStemTokens.isEmpty ? 0.0 : pureTitleHits / queryStemTokens.length;
+
+      // Strong Title & Keyword Precision Boost
+      if (titleHit) score += 0.022 + (0.026 * coverage);
+      if (pureTitleHits > 0) score += 0.020 + (0.018 * pureTitleCov);
       if (vSim >= 0.45) score += 0.008;
 
-      // Prefer general Symptom records ('الأعراض') when user describes general symptoms
-      if (category == 'الأعراض' && titleHit) {
-        score += 0.022;
+      // Normal-Range / Reference Chart Boost (e.g. "نسبة الضغط الطبيعي", "كم السكر الطبيعي", "النبض الطبيعي")
+      if (asksNormalRange && titleHit && (id.startsWith('lab_') || id == 'term_vital_signs' || category == 'الفحوصات')) {
+        score += 0.032;
+      }
+      if (id == 'lab_blood_pressure_chart' && asksNormalRange && (normArQuery.contains('ضغط') || normArQuery.contains('pressure'))) {
+        score += 0.045;
       }
 
-      // Direct canonical anchors for core symptoms so bare "حمى" never jumps to Typhoid
-      // and "ألم الصدر" never jumps to Gastritis/GERD!
-      if (id == 'sym_fever' && (qLower.contains('حمى') || qLower.contains('حرارة') || qLower.contains('fever'))) {
+      // Mild symptom tie-breaker ONLY when title tokens genuinely cover the query (>= 50%)
+      if (category == 'الأعراض' && titleHit && coverage >= 0.5) {
+        score += 0.010;
+      }
+
+      // Direct canonical anchors ONLY when user explicitly mentions that symptom
+      if (id == 'sym_fever' && (qLower.contains('حمى') || qLower.contains('حرارة') || qLower.contains('سخون') || qLower.contains('fever'))) {
         score += 0.035;
       }
       if ((id == 'sym_chest_pain' || id == 'sym_chest_pain_diff') &&
@@ -681,13 +774,13 @@ class HybridRagEngine {
 
     fused.sort((a, b) => b.rrfScore.compareTo(a.rrfScore));
     final topChunks = fused.take(topK).toList();
+    final topHasTitleHit = topChunks.isNotEmpty && (titleHitById[topChunks.first.id] == true);
     final highConf = topChunks.isNotEmpty &&
-        (topChunks.first.vectorSimilarity >= 0.24 || topChunks.first.rrfScore >= 0.019);
+        (topHasTitleHit || topChunks.first.vectorSimilarity >= 0.52);
 
-    sw.stop();
     return HybridSearchResult(
       chunks: topChunks,
-      retrievalLatencyMs: sw.elapsedMilliseconds,
+      retrievalLatencyMs: 0,
       isHighConfidence: highConf,
     );
   }
