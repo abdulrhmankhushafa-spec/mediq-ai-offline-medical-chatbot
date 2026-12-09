@@ -82,7 +82,9 @@ class OcrService {
       if (Platform.isAndroid || Platform.isIOS) {
         final XFile? file = await _picker.pickImage(
           source: fromCamera ? ImageSource.camera : ImageSource.gallery,
-          imageQuality: 92,
+          imageQuality: 90,
+          maxWidth: 1600,
+          maxHeight: 1600,
         );
         if (file == null) {
           return const OcrExtractionResult(

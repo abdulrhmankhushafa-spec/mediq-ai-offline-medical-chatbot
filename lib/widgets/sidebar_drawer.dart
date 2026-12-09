@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../controllers/app_controller.dart';
 import '../core/l10n/app_strings.dart';
+import 'emergency_medical_id_dialog.dart';
 import 'mediq_logo.dart';
 
 class SidebarDrawer extends StatelessWidget {
@@ -27,10 +28,25 @@ class SidebarDrawer extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              MediqLogo(
-                size: 40,
-                forceDark: true,
-                customSubtitle: AppStrings.appSubtitle,
+              Row(
+                children: [
+                  Expanded(
+                    child: MediqLogo(
+                      size: 40,
+                      forceDark: true,
+                      customSubtitle: AppStrings.appSubtitle,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: AppStrings.t('تبديل الوضع الداكن', 'Toggle Dark Mode'),
+                    icon: Icon(
+                      appController.isDarkMode ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,
+                      color: const Color(0xFF38BDF8),
+                      size: 20,
+                    ),
+                    onPressed: appController.toggleTheme,
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
 
@@ -132,6 +148,12 @@ class SidebarDrawer extends StatelessWidget {
                       title: AppStrings.t('بوابة طالب الطب', 'Medical Student Hub'),
                       active: selectedIndex == 4,
                       onTap: () => onSelectNav(4),
+                    ),
+                    _navItem(
+                      icon: Icons.medical_information_rounded,
+                      title: AppStrings.t('الهوية الطبية للطوارئ', 'Emergency Medical ID'),
+                      active: false,
+                      onTap: () => showEmergencyMedicalIdDialog(context),
                     ),
                     _navItem(
                       icon: Icons.tune_rounded,

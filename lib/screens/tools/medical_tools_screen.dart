@@ -53,6 +53,7 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
   final TextEditingController _weightCtrl = TextEditingController(text: '70');
   final TextEditingController _heightCtrl = TextEditingController(text: '175');
   String _bmiResult = '';
+  String? _selectedLabChartTest;
 
   @override
   void initState() {
@@ -663,9 +664,113 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
     );
   }
 
-  // ==================== 5. Lab Trends History & BMI ====================
+  Future<void> _showAddManualLabDialog() async {
+    final presets = [
+      ('Hemoglobin (Hb)', 'الهيموجلوبين', 'g/dL', 12.0, 17.5),
+      ('Fasting Blood Sugar', 'السكر الصائم', 'mg/dL', 70.0, 100.0),
+      ('HbA1c', 'السكر التراكمي', '%', 4.0, 5.6),
+      ('Systolic BP', 'الضغط الانقباضي', 'mmHg', 90.0, 129.0),
+      ('Total Cholesterol', 'الكوليسترول الكلي', 'mg/dL', 100.0, 200.0),
+      ('Creatinine', 'الكرياتينين', 'mg/dL', 0.6, 1.3),
+      ('TSH', 'هرمون الغدة الدرقية', 'mIU/L', 0.4, 4.5),
+    ];
+    int selectedIdx = 0;
+    final valCtrl = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Text(
+            AppStrings.t('إدخال قراءة فحص يدوياً', 'Add Lab Reading Manually'),
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<int>(
+                value: selectedIdx,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('نوع الفحص', 'Test Type'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  isDense: true,
+                ),
+                items: List.generate(presets.length, (i) {
+                  final pr = presets[i];
+                  return DropdownMenuItem(
+                    value: i,
+                    child: Text(
+                      AppStrings.isAr ? '${pr.$2} (${pr.$1})' : pr.$1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                }),
+                onChanged: (v) {
+                  if (v != null) setDlg(() => selectedIdx = v);
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: valCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: '${AppStrings.t("القيمة", "Value")} (${presets[selectedIdx].$3})',
+                  hintText: '${presets[selectedIdx].$4} - ${presets[selectedIdx].$5}',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(AppStrings.t('إلغاء', 'Cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final v = double.tryParse(valCtrl.text.trim().replaceAll(',', '.'));
+                if (v == null || v <= 0) return;
+                final pr = presets[selectedIdx];
+                await LabTrendService.instance.addManualEntry(
+                  nameEn: pr.$1,
+                  nameAr: pr.$2,
+                  value: v,
+                  unit: pr.$3,
+                  minNormal: pr.$4,
+                  maxNormal: pr.$5,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  setState(() => _selectedLabChartTest = pr.$1);
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0284C7),
+                foregroundColor: Colors.white,
+              ),
+              child: Text(AppStrings.t('حفظ القراءة', 'Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    valCtrl.dispose();
+  }
+
+  // ==================== 5. Lab Trends History, Chart & BMI ====================
   Widget _buildTrendsAndBmi(bool isDark) {
     final labHist = LabTrendService.instance.history;
+    final distinctTests = LabTrendService.instance.distinctTestNames;
+    final activeTest = (_selectedLabChartTest != null && distinctTests.contains(_selectedLabChartTest))
+        ? _selectedLabChartTest
+        : (distinctTests.isNotEmpty ? distinctTests.first : null);
+    final chartSeries = activeTest != null
+        ? LabTrendService.instance.seriesForTest(activeTest)
+        : const <LabTrendEntry>[];
+
     return Column(
       children: [
         _card(
@@ -673,21 +778,74 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                AppStrings.t('سجل مقارنة الفحوصات المصوّرة', 'Scanned Lab Trend History'),
-                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      AppStrings.t('سجل ومتابعة الفحوصات المخبرية', 'Lab Results & Trend Chart'),
+                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _showAddManualLabDialog,
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                    label: Text(AppStrings.t('إدخال يدوي', 'Add Manual')),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF0284C7),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
+              if (distinctTests.isNotEmpty) ...[
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: distinctTests.map((t) {
+                      final sel = t == activeTest;
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 6, right: 6, bottom: 8),
+                        child: ChoiceChip(
+                          label: Text(t, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          selected: sel,
+                          onSelected: (_) => setState(() => _selectedLabChartTest = t),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                if (chartSeries.isNotEmpty)
+                  Container(
+                    height: 145,
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF0B1120) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: CustomPaint(
+                      painter: _LabTrendChartPainter(
+                        entries: chartSeries,
+                        isDark: isDark,
+                      ),
+                    ),
+                  ),
+              ],
               if (labHist.isEmpty)
                 Text(
                   AppStrings.t(
-                    'عند تصوير أي فحص مخبري في المحادثة سيتم حفظ نتائجه هنا تلقائياً لمقارنتها مستقبلاً.',
-                    'Scanned lab reports from Chat are automatically saved here to track trends over time.',
+                    'اضغط «إدخال يدوي» لتسجيل قراءاتك (السكر، الهيموجلوبين، الضغط) أو صوّر أي فحص في المحادثة لمتابعة التغيّر بالرسم البياني.',
+                    'Tap "Add Manual" to log readings (Sugar, Hb, BP) or scan lab photos in Chat to track trends over time.',
                   ),
                   style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
                 )
               else
-                ...labHist.take(10).map((h) {
+                ...labHist.take(12).map((h) {
                   final col = h.status == 'normal'
                       ? const Color(0xFF10B981)
                       : const Color(0xFFEA580C);
@@ -805,4 +963,100 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
       child: child,
     );
   }
+}
+
+
+class _LabTrendChartPainter extends CustomPainter {
+  final List<LabTrendEntry> entries;
+  final bool isDark;
+
+  _LabTrendChartPainter({required this.entries, required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (entries.isEmpty) return;
+
+    final values = entries.map((e) => e.value).toList();
+    double minV = values.reduce((a, b) => a < b ? a : b);
+    double maxV = values.reduce((a, b) => a > b ? a : b);
+    if ((maxV - minV).abs() < 0.001) {
+      minV -= 1;
+      maxV += 1;
+    }
+
+    final padLeft = 18.0;
+    final padRight = 18.0;
+    final padTop = 20.0;
+    final padBottom = 22.0;
+    final chartW = (size.width - padLeft - padRight).clamp(20.0, size.width);
+    final chartH = (size.height - padTop - padBottom).clamp(20.0, size.height);
+
+    final gridPaint = Paint()
+      ..color = (isDark ? Colors.white12 : const Color(0xFFE2E8F0))
+      ..strokeWidth = 1;
+
+    canvas.drawLine(
+      Offset(padLeft, padTop),
+      Offset(padLeft + chartW, padTop),
+      gridPaint,
+    );
+    canvas.drawLine(
+      Offset(padLeft, padTop + chartH),
+      Offset(padLeft + chartW, padTop + chartH),
+      gridPaint,
+    );
+
+    final points = <Offset>[];
+    for (int i = 0; i < entries.length; i++) {
+      final dx = entries.length == 1
+          ? padLeft + chartW / 2
+          : padLeft + (chartW * i / (entries.length - 1));
+      final norm = (entries[i].value - minV) / (maxV - minV);
+      final dy = padTop + chartH - (norm * chartH);
+      points.add(Offset(dx, dy));
+    }
+
+    if (points.length >= 2) {
+      final linePaint = Paint()
+        ..color = const Color(0xFF0284C7)
+        ..strokeWidth = 2.6
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+      final path = Path()..moveTo(points.first.dx, points.first.dy);
+      for (int i = 1; i < points.length; i++) {
+        path.lineTo(points[i].dx, points[i].dy);
+      }
+      canvas.drawPath(path, linePaint);
+    }
+
+    for (int i = 0; i < points.length; i++) {
+      final e = entries[i];
+      final dotColor = e.status == 'normal'
+          ? const Color(0xFF10B981)
+          : const Color(0xFFEA580C);
+      canvas.drawCircle(points[i], 5.0, Paint()..color = dotColor);
+      canvas.drawCircle(
+        points[i],
+        2.2,
+        Paint()..color = isDark ? const Color(0xFF0B1120) : Colors.white,
+      );
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: e.value.toStringAsFixed(e.value % 1 == 0 ? 0 : 1),
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            color: isDark ? Colors.white70 : const Color(0xFF0F172A),
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(points[i].dx - tp.width / 2, points[i].dy - 17));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LabTrendChartPainter oldDelegate) =>
+      oldDelegate.entries != entries || oldDelegate.isDark != isDark;
 }

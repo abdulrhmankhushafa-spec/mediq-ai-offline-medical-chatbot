@@ -37,7 +37,7 @@ class LabTrendEntry {
       );
 }
 
-/// خدمة حفظ ومقارنة الفحوصات المخبرية عبر الزمن محلياً في SQLite
+/// خدمة حفظ ومقارنة وتتبع الفحوصات المخبرية عبر الزمن محلياً في SQLite
 class LabTrendService {
   LabTrendService._();
   static final LabTrendService instance = LabTrendService._();
@@ -46,6 +46,26 @@ class LabTrendService {
   List<LabTrendEntry> _history = [];
 
   List<LabTrendEntry> get history => List.unmodifiable(_history);
+
+  List<String> get distinctTestNames {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final h in _history) {
+      if (h.nameEn.isNotEmpty && seen.add(h.nameEn)) {
+        out.add(h.nameEn);
+      }
+    }
+    return out;
+  }
+
+  /// إرجاع قراءات فحص محدد مرتّبة زمنياً (من الأقدم إلى الأحدث للرسم البياني)
+  List<LabTrendEntry> seriesForTest(String nameEn) {
+    return _history
+        .where((e) => e.nameEn == nameEn)
+        .toList()
+        .reversed
+        .toList();
+  }
 
   Future<void> load() async {
     try {
@@ -57,6 +77,66 @@ class LabTrendService {
             .toList();
       }
     } catch (_) {}
+  }
+
+  Future<void> _persist() async {
+    if (_history.length > 100) {
+      _history = _history.sublist(0, 100);
+    }
+    await MediqDatabase.instance.setSetting(
+      _key,
+      jsonEncode(_history.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  /// إدخال قراءة مخبرية يدوياً (مثل السكر المنزلي، الهيموجلوبين، التراكمي، الضغط)
+  Future<void> addManualEntry({
+    required String nameEn,
+    required String nameAr,
+    required double value,
+    required String unit,
+    required double minNormal,
+    required double maxNormal,
+  }) async {
+    if (_history.isEmpty) await load();
+    final now = DateTime.now();
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final status = value < minNormal
+        ? 'low'
+        : value > maxNormal
+            ? 'high'
+            : 'normal';
+
+    _history.insert(
+      0,
+      LabTrendEntry(
+        nameEn: nameEn,
+        nameAr: nameAr,
+        value: value,
+        unit: unit,
+        status: status,
+        date: dateStr,
+      ),
+    );
+    await _persist();
+  }
+
+  Future<void> deleteEntry(int index) async {
+    if (index < 0 || index >= _history.length) return;
+    _history.removeAt(index);
+    await _persist();
+  }
+
+  List<Map<String, dynamic>> exportList() =>
+      _history.map((e) => e.toJson()).toList();
+
+  Future<void> importList(List<dynamic> items) async {
+    _history = items
+        .whereType<Map<String, dynamic>>()
+        .map(LabTrendEntry.fromJson)
+        .toList();
+    await _persist();
   }
 
   /// تسجيل نتائج فحص جديد وإرجاع مقارنة مع آخر قراءة سابقة لكل مؤشر
@@ -75,7 +155,6 @@ class LabTrendService {
       final val = (card['value'] as num?)?.toDouble() ?? 0.0;
       final copy = Map<String, dynamic>.from(card);
 
-      // Find most recent previous reading for this marker
       LabTrendEntry? prev;
       for (final h in _history) {
         if (h.nameEn == nameEn) {
@@ -93,7 +172,6 @@ class LabTrendService {
 
       enriched.add(copy);
 
-      // Prepend newest reading
       _history.insert(
         0,
         LabTrendEntry(
@@ -107,16 +185,7 @@ class LabTrendService {
       );
     }
 
-    // Keep last 80 lab entries
-    if (_history.length > 80) {
-      _history = _history.sublist(0, 80);
-    }
-
-    await MediqDatabase.instance.setSetting(
-      _key,
-      jsonEncode(_history.map((e) => e.toJson()).toList()),
-    );
-
+    await _persist();
     return enriched;
   }
 }

@@ -42,6 +42,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String _pendingQuestion = '';
   String? _pendingImagePath;
   String _streamingPreview = '';
+  DateTime _lastStreamUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   String? _activeTopic;
   String? _conversationId;
 
@@ -172,7 +173,9 @@ class _ChatScreenState extends State<ChatScreen> {
       ocrRawText: ocrText,
       imagePath: imgPath,
       onStreamUpdate: (partial) {
-        if (mounted) {
+        final now = DateTime.now();
+        if (mounted && now.difference(_lastStreamUiUpdate).inMilliseconds >= 60) {
+          _lastStreamUiUpdate = now;
           setState(() => _streamingPreview = partial);
           _scrollToBottom();
         }

@@ -15,7 +15,12 @@ class PdfExportService {
         .replaceAll('🚨', '[!!]')
         .replaceAll('✓', '[OK]')
         .replaceAll('↑', '(High)')
-        .replaceAll('↓', '(Low)');
+        .replaceAll('↓', '(Low)')
+        .replaceAll('—', '-')
+        .replaceAll('–', '-')
+        // Strip non-BMP emojis and special symbols not present in NotoSansArabic
+        .replaceAll(RegExp(r'[\u{1F000}-\u{1FFFF}\u2600-\u27BF]', unicode: true), '')
+        .trim();
   }
 
   static Future<String> _savePdfBytes(List<int> bytes, String prefix) async {
@@ -67,8 +72,8 @@ class PdfExportService {
     String reportTitleEn = 'Doctor Visit Summary — MEDIQ AI',
     String filePrefix = 'MEDIQ_Doctor_Summary',
   }) async {
-    final regularData = await rootBundle.load('assets/fonts/NotoKufiArabic-Regular.ttf');
-    final boldData = await rootBundle.load('assets/fonts/NotoKufiArabic-Bold.ttf');
+    final regularData = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
+    final boldData = await rootBundle.load('assets/fonts/NotoSansArabic-Bold.ttf');
     final fontReg = pw.Font.ttf(regularData);
     final fontBold = pw.Font.ttf(boldData);
 

@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 import '../data/database/mediq_database.dart';
 import 'semantic_embedder_service.dart';
@@ -47,21 +48,21 @@ class HybridSearchResult {
 
 class _CachedEmbedding {
   final String id;
-  final Float32List vec;
+  final Float32List unitVec; // Pre-normalized L2 unit vector for ultra-fast dot product
   final Map<String, dynamic> meta;
 
   const _CachedEmbedding({
     required this.id,
-    required this.vec,
+    required this.unitVec,
     required this.meta,
   });
 }
 
-/// محرك البحث الهجين السريع (Hybrid Retrieval Engine v1.3)
-/// - تطبيع اللهجات العربية والأخطاء الإملائية الشائعة قبل البحث
-/// - كاش في الذاكرة لمتجهات 384d (~2ms)
-/// - تثبيت موضوع المحادثة عند أسئلة المتابعة (مثل: "ماهو علاجه؟"، "كيف أقي نفسي منه؟")
-/// - عتبة ثقة دقيقة لمنع استرجاع مواضيع غير ذات صلة
+/// محرك البحث الهجين السريع (Hybrid Retrieval Engine v1.4)
+/// - تطبيع اللهجات العربية والأخطاء الإملائية الشائعة (مثل "وجع في السطر" → "ألم الصدر")
+/// - متجهات مُطبّعة مسبقاً (Pre-normalized Unit Vectors) لحساب التشابه خلال ~1ms
+/// - دعم التحميل الكسول (Lazy Warmup) وتفريغ الذاكرة عند ضغط الرام
+/// - بحث متعدد الأعراض (Multi-Symptom Decomposition) لاسترجاع سجل موثق لكل عَرض
 class HybridRagEngine {
   HybridRagEngine._();
   static final HybridRagEngine instance = HybridRagEngine._();
@@ -71,9 +72,22 @@ class HybridRagEngine {
   static const int _rrfK = 60;
 
   List<_CachedEmbedding>? _cachedEmbeddings;
+  bool _warmingUp = false;
 
-  /// قاموس تطبيع اللهجة اليمنية والعربية الدارجة إلى المصطلح الطبي الفصيح
+  /// قاموس تطبيع اللهجة اليمنية والعربية الدارجة والأخطاء الإملائية الشائعة
   static const Map<String, String> _dialectMap = {
+    'وجع في السطر': 'ألم الصدر',
+    'ألم في السطر': 'ألم الصدر',
+    'الم في السطر': 'ألم الصدر',
+    'وجع سطر': 'ألم الصدر',
+    'وجع في الصدر': 'ألم الصدر',
+    'ألم في الصدر': 'ألم الصدر',
+    'الم في الصدر': 'ألم الصدر',
+    'وجع صدر': 'ألم الصدر',
+    'وجع في البطن': 'ألم البطن',
+    'ألم في البطن': 'ألم البطن',
+    'الم في البطن': 'ألم البطن',
+    'وجع بطن': 'ألم البطن',
     'وجع راس': 'صداع',
     'وجع رأس': 'صداع',
     'راسي يوجعني': 'صداع',
@@ -97,7 +111,6 @@ class HybridRagEngine {
     'مغص بالمعدة': 'ألم البطن التهاب المعدة مغص',
     'مغص في البطن': 'ألم البطن مغص القولون',
     'مغص': 'ألم البطن مغص',
-    'وجع بطن': 'ألم البطن',
     'وجع معدة': 'التهاب المعدة ألم البطن',
     'حرقان': 'ارتجاع المريء الحموضة',
     'حرقان معدة': 'ارتجاع المريء الحموضة',
@@ -128,9 +141,49 @@ class HybridRagEngine {
     'لوز': 'التهاب اللوزتين الحلق',
   };
 
-  /// مسح الكاش عند تثبيت حزمة تحديث جديدة لقاعدة المعرفة
+  /// مسح الكاش عند تثبيت حزمة تحديث جديدة أو ضغط الذاكرة
   void invalidateCache() {
     _cachedEmbeddings = null;
+  }
+
+  void clearMemoryCache() {
+    _cachedEmbeddings = null;
+  }
+
+  /// تحميل مسبق كسول بالخلفية بعد فتح التطبيق لتقليص زمن الإقلاع
+  Future<void> warmupCache() async {
+    if (_cachedEmbeddings != null || _warmingUp) return;
+    _warmingUp = true;
+    try {
+      await SemanticEmbedderService.instance.initialize();
+      await _getEmbeddingsCache();
+    } catch (_) {
+    } finally {
+      _warmingUp = false;
+    }
+  }
+
+  static Float32List _toUnitVector(Float32List v) {
+    double sumSq = 0.0;
+    for (int i = 0; i < v.length; i++) {
+      sumSq += v[i] * v[i];
+    }
+    if (sumSq <= 1e-12) return v;
+    final invNorm = 1.0 / sqrt(sumSq);
+    final out = Float32List(v.length);
+    for (int i = 0; i < v.length; i++) {
+      out[i] = v[i] * invNorm;
+    }
+    return out;
+  }
+
+  static double _fastDot(Float32List a, Float32List b) {
+    final len = a.length < b.length ? a.length : b.length;
+    double dot = 0.0;
+    for (int i = 0; i < len; i++) {
+      dot += a[i] * b[i];
+    }
+    return dot;
   }
 
   /// تطبيع اللهجة العامية والأخطاء الشائعة
@@ -152,10 +205,11 @@ class HybridRagEngine {
       final id = row['knowledge_id']?.toString() ?? '';
       final blob = row['vector_blob'];
       if (id.isNotEmpty && blob is Uint8List && blob.isNotEmpty) {
+        final rawVec = SemanticEmbedderService.blobToFloat32(blob);
         list.add(
           _CachedEmbedding(
             id: id,
-            vec: SemanticEmbedderService.blobToFloat32(blob),
+            unitVec: _toUnitVector(rawVec),
             meta: row,
           ),
         );
@@ -165,7 +219,7 @@ class HybridRagEngine {
     return list;
   }
 
-  /// كشف دقيق لأسئلة المتابعة التي تشير للموضوع السابق (لمنع القفز لمواضيع خاطئة مثل "نفسي" → الصحة النفسية)
+  /// كشف دقيق لأسئلة المتابعة التي تشير للموضوع السابق
   static bool isFollowUpQuery(String q) {
     final trimmed = q.trim().toLowerCase().replaceAll('؟', '').replaceAll('?', '');
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
@@ -191,22 +245,91 @@ class HybridRagEngine {
     return false;
   }
 
-  /// استخراج الكلمات المفتاحية المفيدة باستبعاد كلمات التوقف العامة
   static Set<String> _meaningfulTokens(String text) {
     const stopWords = {
       'ما', 'ماهو', 'ماهي', 'هو', 'هي', 'في', 'من', 'عن', 'على', 'الى', 'إلى',
       'هل', 'كيف', 'متى', 'لماذا', 'علاج', 'علاجه', 'دواء', 'اعراض', 'أعراض',
       'اسباب', 'أسباب', 'فحص', 'مرض', 'المرض', 'طبي', 'معلومة', 'اشرح', 'لي',
-      'لدي', 'عندي', 'احس', 'أحس', 'اشعر', 'أشعر', 'أقي', 'اقي', 'نفسي', 'منه', 'منها',
+      'لدي', 'عندي', 'احس', 'أحس', 'اشعر', 'أشعر', 'هناك', 'يوجد', 'مع',
+      'أقي', 'اقي', 'نفسي', 'منه', 'منها',
       'أراجع', 'اراجع', 'الطبيب', 'الوقاية', 'تجنب', 'افضل', 'أفضل', 'وقت',
       'what', 'is', 'are', 'the', 'of', 'for', 'how', 'to', 'treat', 'treatment',
       'symptoms', 'causes', 'about', 'me', 'tell', 'explain', 'and', 'or', 'in',
-      'prevent', 'doctor', 'visit', 'have', 'my', 'it', 'its',
+      'with', 'prevent', 'doctor', 'visit', 'have', 'my', 'it', 'its',
     };
     return SemanticEmbedderService.normalizeText(text)
         .split(RegExp(r'\s+'))
         .where((w) => w.length >= 2 && !stopWords.contains(w))
         .toSet();
+  }
+
+  /// تفكيك الاستفسار متعدد الأعراض ("حمى ووجع في البطن ووجع في الصدر") إلى عبارات مستقلة
+  static List<String> extractSymptomClauses(String rawQuery) {
+    final norm = normalizeDialect(rawQuery);
+    final rawParts = norm.split(RegExp(r'(?:\s+مع\s+|\s+و(?=[\u0600-\u06FF])|[،,؛;]|\s+and\s+|\s+with\s+)', caseSensitive: false));
+    final clauses = <String>[];
+    for (var part in rawParts) {
+      part = part
+          .replaceAll(RegExp(r'^(هناك|يوجد|لدي|عندي|أعاني من|اعاني من|أشعر بـ?|اشعر بـ?|أحس بـ?|احس بـ?)\s*'), '')
+          .trim();
+      if (part.length >= 2 && _meaningfulTokens(part).isNotEmpty) {
+        clauses.add(part);
+      }
+    }
+    return clauses;
+  }
+
+  /// بحث متعدد الأعراض: يسترجع أفضل سجل موثق لكل عَرض مذكور (حتى 3 سجلات متميزة)
+  Future<HybridSearchResult> searchMultiSymptom(
+    String query, {
+    String? conversationTopic,
+  }) async {
+    final sw = Stopwatch()..start();
+    final isFollowUp = conversationTopic != null &&
+        conversationTopic.trim().isNotEmpty &&
+        isFollowUpQuery(query);
+
+    if (isFollowUp) {
+      return search(query, topK: 2, conversationTopic: conversationTopic);
+    }
+
+    final clauses = extractSymptomClauses(query);
+    if (clauses.length <= 1) {
+      return search(query, topK: 3, conversationTopic: conversationTopic);
+    }
+
+    final seenIds = <String>{};
+    final combined = <RetrievedMedicalChunk>[];
+
+    // 1. Search each individual symptom clause so every symptom gets its own verified record!
+    for (final clause in clauses.take(4)) {
+      final res = await search(clause, topK: 1);
+      if (res.chunks.isNotEmpty) {
+        final top = res.chunks.first;
+        if ((top.vectorSimilarity >= 0.22 || top.rrfScore >= 0.018) &&
+            seenIds.add(top.id)) {
+          combined.add(top);
+        }
+      }
+    }
+
+    // 2. Also run full-query search in case a single combined record exists
+    if (combined.length < 2) {
+      final fullRes = await search(query, topK: 3);
+      for (final c in fullRes.chunks) {
+        if (seenIds.add(c.id)) {
+          combined.add(c);
+        }
+      }
+    }
+
+    sw.stop();
+    final top3 = combined.take(3).toList();
+    return HybridSearchResult(
+      chunks: top3,
+      retrievalLatencyMs: sw.elapsedMilliseconds,
+      isHighConfidence: top3.isNotEmpty,
+    );
   }
 
   Future<HybridSearchResult> search(
@@ -221,9 +344,6 @@ class HybridRagEngine {
         conversationTopic.trim().isNotEmpty &&
         isFollowUpQuery(query);
 
-    // If this is a follow-up question ("ماهو علاجه؟", "كيف أقي نفسي منه؟"),
-    // lock the retrieval strictly onto the established conversationTopic so generic
-    // words like "نفسي" never hijack the search to an unrelated article!
     final String effectiveQuery = isFollowUp
         ? normalizeDialect(conversationTopic.trim())
         : normalizeDialect(query.trim());
@@ -248,13 +368,13 @@ class HybridRagEngine {
       if (id.isNotEmpty) ftsRankById[id] = i + 1;
     }
 
-    // 2. Cached 384d Dense Semantic Vector Search (~2ms)
-    final queryVec = SemanticEmbedderService.instance.embed(effectiveQuery);
+    // 2. Pre-normalized 384d Dense Semantic Vector Search (~1ms dot product)
+    final queryUnitVec = _toUnitVector(SemanticEmbedderService.instance.embed(effectiveQuery));
     final cached = await _getEmbeddingsCache();
 
     final scoredVec = <({_CachedEmbedding item, double sim})>[];
     for (final item in cached) {
-      final sim = SemanticEmbedderService.cosineSimilarity(queryVec, item.vec);
+      final sim = _fastDot(queryUnitVec, item.unitVec);
       scoredVec.add((item: item, sim: sim));
     }
     scoredVec.sort((a, b) => b.sim.compareTo(a.sim));
@@ -296,7 +416,6 @@ class HybridRagEngine {
       final titleHit = queryTokens.isNotEmpty &&
           queryTokens.any((tok) => titleNorm.contains(tok));
 
-      // Strict noise gate: prevent generic words from pulling unrelated articles
       if (!titleHit && vSim < 0.24) {
         if (fRank == null || vSim < 0.16) continue;
       }
@@ -326,7 +445,7 @@ class HybridRagEngine {
     fused.sort((a, b) => b.rrfScore.compareTo(a.rrfScore));
     final topChunks = fused.take(topK).toList();
     final highConf = topChunks.isNotEmpty &&
-        (topChunks.first.vectorSimilarity >= 0.25 || topChunks.first.rrfScore >= 0.020);
+        (topChunks.first.vectorSimilarity >= 0.24 || topChunks.first.rrfScore >= 0.019);
 
     sw.stop();
     return HybridSearchResult(

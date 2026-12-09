@@ -2,9 +2,40 @@ import 'package:flutter/material.dart';
 import '../controllers/app_controller.dart';
 import '../core/theme/app_theme.dart';
 import '../screens/splash/splash_screen.dart';
+import '../services/hybrid_rag_engine.dart';
+import '../services/medical_rag_service.dart';
 
-class MediqAiApp extends StatelessWidget {
+class MediqAiApp extends StatefulWidget {
   const MediqAiApp({super.key});
+
+  @override
+  State<MediqAiApp> createState() => _MediqAiAppState();
+}
+
+class _MediqAiAppState extends State<MediqAiApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Lazy background warmup of pre-normalized vectors after first frame
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      HybridRagEngine.instance.warmupCache();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    // Automatically release in-memory caches if Android warns of low RAM
+    HybridRagEngine.instance.clearMemoryCache();
+    MedicalRagService.clearAnswerCache();
+    super.didHaveMemoryPressure();
+  }
 
   @override
   Widget build(BuildContext context) {

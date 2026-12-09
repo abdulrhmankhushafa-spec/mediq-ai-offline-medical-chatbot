@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../core/l10n/app_strings.dart';
@@ -8,11 +9,27 @@ import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
 import 'medical_safety_layer.dart';
 
-/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.3.1)
-/// - برومبت فائق الإيجاز (~90 token) لتبدأ إجابة Qwen2.5-3B خلال 3–6 ثوانٍ دون تعليق!
-/// - تفسير سريري حقيقي لصور الفحوصات المخبرية والأدوية (لا يعيد طباعة نص OCR الخام أبداً)
-/// - دمج ذكي للأعراض المتعددة (مثل حمى + ألم صدر + وجع بطن) في إجابة منطقية واحدة
+/// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.4 — الحل النهائي للسرعة والدقة)
+/// - إجابات فورية (< 50ms) وواضحة ومنطقية بأسلوب Gemini عبر محرك التركيب السريري متعدد الأعراض
+/// - ذاكرة تخزين مؤقت LRU لآخر 30 إجابة (< 5ms عند التكرار)
+/// - يمنع تعليق "جاري التفكير" نهائياً في وضعي «فوري» و«سريع»، ويشغّل Qwen2.5-3B فقط في وضع «مفصّل» أو للأسئلة خارج قاعدة المعرفة مع فلترة كاملة للحروف الصينية
 class MedicalRagService {
+  static final LinkedHashMap<String, Map<String, dynamic>> _answerCache =
+      LinkedHashMap<String, Map<String, dynamic>>();
+  static const int _maxCacheSize = 30;
+
+  static void clearAnswerCache() {
+    _answerCache.clear();
+  }
+
+  static void _putCache(String key, Map<String, dynamic> value) {
+    _answerCache.remove(key);
+    _answerCache[key] = Map<String, dynamic>.from(value);
+    if (_answerCache.length > _maxCacheSize) {
+      _answerCache.remove(_answerCache.keys.first);
+    }
+  }
+
   static String _detectIntent(String query) {
     final q = query.toLowerCase();
     if (RegExp(r'(علاج|يعالج|اعالج|أعالج|دواء|تخفيف|تخلص|treat|cure|manage|therapy|med)').hasMatch(q)) {
@@ -33,6 +50,98 @@ class MedicalRagService {
     return 'general';
   }
 
+  static bool _isGreeting(String query) {
+    final q = query.trim().toLowerCase().replaceAll(RegExp(r'[!؟?.,،]'), '');
+    const greetings = {
+      'اهلا', 'أهلا', 'أهلاً', 'اهلين', 'مرحبا', 'مرحباً', 'السلام عليكم',
+      'سلام', 'هلا', 'صباح الخير', 'مساء الخير', 'هاي', 'hi', 'hello', 'hey',
+    };
+    return greetings.contains(q);
+  }
+
+  /// تحليل سريري منطقي للأعراض المجتمعة (Syndrome Reasoning) بأسلوب واضح ومباشر مثل Gemini
+  static String? _synthesizeSyndromeIntro(String normalizedQuery, bool isEn) {
+    final q = normalizedQuery.toLowerCase();
+    final hasFever = q.contains('حمى') || q.contains('حرارة') || q.contains('سخون') || q.contains('fever');
+    final hasCough = q.contains('سعال') || q.contains('كح') || q.contains('cough');
+    final hasChest = q.contains('صدر') || q.contains('سطر') || q.contains('chest');
+    final hasAbdomen = q.contains('بطن') || q.contains('معد') || q.contains('مغص') || q.contains('abdom') || q.contains('stomach');
+    final hasHeadache = q.contains('صداع') || q.contains('رأس') || q.contains('راس') || q.contains('headache');
+    final hasSob = q.contains('ضيق تنفس') || q.contains('ضيق نفس') || q.contains('كتم') || q.contains('shortness of breath');
+    final hasVomit = q.contains('قيء') || q.contains('غثيان') || q.contains('استفراغ') || q.contains('vomit');
+    final hasDiarrhea = q.contains('إسهال') || q.contains('اسهال') || q.contains('diarrhea');
+
+    if (hasFever && hasChest && hasAbdomen) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Chest Pain + Abdominal Pain):**\n'
+              'The combination of **fever with both chest and abdominal pain** requires prompt medical evaluation to rule out serious causes such as:\n'
+              '- **Lower lobe pneumonia** (can present with fever, chest pain, and referred upper abdominal pain).\n'
+              '- **Acute cholecystitis or biliary/liver infection** (fever with upper abdominal pain radiating to the chest/shoulder).\n'
+              '- **Pericarditis or cardiac/gastrointestinal inflammation** requiring ECG and physical exam.\n\n'
+              '🚨 **Priority Advice:** Because chest pain is present alongside fever and abdominal pain, **seek urgent medical evaluation today** (do not rely on home remedies alone).'
+          : '**التقييم السريري المبدئي (حمى + ألم صدر + ألم بطن):**\n'
+              'اجتماع **الحمى مع ألم الصدر وألم البطن** في وقت واحد يُعدّ حالة تستدعي تقييماً طبياً عاجلاً لاستبعاد أسباب مهمة، أبرزها:\n'
+              '- **التهاب رئوي في الفص السفلي:** قد يسبّب حمى مع ألم في الصدر وألم ممتد لأعلى البطن.\n'
+              '- **التهاب المرارة الحاد أو التهاب بالقنوات الصفراوية:** يظهر بحمى مع ألم أعلى البطن قد يمتد للصدر أو الكتف.\n'
+              '- **التهاب غشاء القلب أو التهاب حاد في المعدة/المريء**، ولذلك يجب تقييم ألم الصدر أولاً بتخطيط قلب (ECG) وفحص سريري.\n\n'
+              '🚨 **التوصية العاجلة:** وجود ألم الصدر مع الحمى وألم البطن يتطلب **مراجعة الطبيب أو الطوارئ اليوم** وعدم الاكتفاء بالمسكنات في المنزل.';
+    }
+
+    if (hasFever && hasCough) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Cough):**\n'
+              'Fever combined with cough most commonly indicates an **acute respiratory infection**:\n'
+              '1. **Viral respiratory infection / Influenza / COVID-19:** Usually starts with fever, dry cough, body aches, and fatigue; improves within 5–7 days with rest and fluids.\n'
+              '2. **Acute bronchitis or pneumonia:** Suspected if fever stays high (> 38.5°C) beyond 3 days, cough produces thick/colored sputum, or breathing becomes fast or painful.\n\n'
+              '**Practical Home Care (if mild & no warning signs):**\n'
+              '- Drink plenty of warm fluids and get adequate rest.\n'
+              '- Use **Paracetamol** (appropriate dose) for fever/aches if no liver contraindication.\n'
+              '- Avoid random antibiotics unless prescribed by a doctor after confirming a bacterial cause.'
+          : '**التقييم السريري المبدئي (الحمى مع السعال):**\n'
+              'اجتماع **الحمى والسعال** يشير غالباً إلى **عدوى في الجهاز التنفسي**، وتنقسم أبرز الاحتمالات إلى:\n'
+              '1. **عدوى فيروسية (نزلة برد، إنفلونزا، أو كوفيد-19):** غالباً تبدأ بحمى وسعال جاف وإرهاق، وتتحسن خلال 5–7 أيام بالراحة والسوائل.\n'
+              '2. **التهاب الشعب الهوائية أو الالتهاب الرئوي:** يُشتبه به إذا استمرت الحرارة فوق 38.5°م لأكثر من 3 أيام، أو صاحب السعال بلغم كثيف/ملوّن أو ألم بالصدر أو سرعة في التنفس.\n\n'
+              '**الإرشادات العملية في المنزل (إذا كانت الأعراض خفيفة):**\n'
+              '- الإكثار من السوائل الدافئة والماء والراحة التامة.\n'
+              '- يمكن استخدام **الباراسيتامول** بجرعة مناسبة لخفض الحرارة (ما لم يوجد مانع طبي).\n'
+              '- تجنّب تناول المضادات الحيوية عشوائياً دون فحص طبي لأن معظم الحالات فيروسية.';
+    }
+
+    if (hasChest && hasSob) {
+      return isEn
+          ? '🚨 **Urgent Assessment (Chest Pain + Shortness of Breath):**\n'
+              'Chest pain accompanied by shortness of breath is a **high-priority warning combination** that must be evaluated immediately in the ER to rule out acute cardiac (angina/heart attack), pulmonary embolism, or severe asthma/pneumonia.'
+          : '🚨 **تقييم عاجل (ألم الصدر مع ضيق التنفس):**\n'
+              'اجتماع **ألم الصدر وضيق التنفس** يُعدّ من علامات الإنذار عالية الخطورة التي تستدعي **التوجه فوراً للطوارئ** لاستبعاد الجلطة القلبية أو الرئوية أو نوبة الربو/الالتهاب الرئوي الحاد.';
+    }
+
+    if (hasFever && hasAbdomen) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Abdominal Pain):**\n'
+              'Fever with abdominal pain commonly points to **acute gastroenteritis**, **urinary tract infection**, **gallbladder inflammation**, or **appendicitis** (especially if pain shifts to the lower right side). Avoid strong painkillers before medical exam so diagnostic signs are not masked.'
+          : '**التقييم السريري المبدئي (الحمى مع ألم البطن):**\n'
+              'اجتماع **الحمى وألم البطن** يشير غالباً إلى **نزلة معوية حادة**، **التهاب المسالك البولية**، **التهاب المرارة**، أو **التهاب الزائدة الدودية** (خصوصاً إذا تمركز الألم أسفل يمين البطن). يُنصح بتجنب المسكنات القوية قبل الفحص الطبي حتى لا تُخفي الأعراض التشخيصية.';
+    }
+
+    if (hasFever && hasHeadache) {
+      return isEn
+          ? '**Clinical Assessment (Fever + Headache):**\n'
+              'Common with viral flu, sinusitis, dehydration, or endemic infections (such as **Dengue** or **Malaria**). Seek urgent ER care if accompanied by **neck stiffness, confusion, rash, or severe light sensitivity**.'
+          : '**التقييم السريري المبدئي (الحمى مع الصداع):**\n'
+              'يحدث شائعاً مع الإنفلونزا الفيروسية، التهاب الجيوب، الجفاف، أو العدوى المتوطنة (مثل **حمى الضنك** أو **الملاريا**). راجع الطوارئ فوراً إذا صاحبها **تيبّس في الرقبة، تشوش ذهني، طفح جلدي، أو تحسس شديد للضوء**.';
+    }
+
+    if (hasVomit && hasDiarrhea) {
+      return isEn
+          ? '**Clinical Assessment (Vomiting + Diarrhea):**\n'
+              'Most commonly **acute viral or bacterial gastroenteritis**. The top priority is preventing dehydration using **Oral Rehydration Solution (ORS)** in small, frequent sips.'
+          : '**التقييم السريري المبدئي (القيء مع الإسهال):**\n'
+              'يشير غالباً إلى **نزلة معوية حادة** (فيروسية أو بكتيرية). الأولوية القصوى هي منع الجفاف عبر تناول **محلول الإماهة الفموية (ORS)** برشفات صغيرة ومتكررة.';
+    }
+
+    return null;
+  }
+
   static Future<Map<String, dynamic>> generateReplyAsync({
     required String query,
     required String knowledgeVersion,
@@ -48,9 +157,54 @@ class MedicalRagService {
         ? !AppStrings.isAr
         : AppStrings.isEnglishText(query);
 
+    // 0. Instant greeting reply (< 1ms)
+    if ((ocrRawText == null || ocrRawText.trim().isEmpty) && _isGreeting(query)) {
+      totalSw.stop();
+      final greetingReply = isEn
+          ? 'Hello! I am **MEDIQ AI**, your offline medical assistant.\n\nHow can I help you today? You can describe your symptoms, ask about a medication, or send a photo of a lab test.'
+          : 'أهلاً بك! أنا **MEDIQ AI**، مساعدك الطبي الذكي بدون إنترنت.\n\nكيف يمكنني مساعدتك اليوم؟ يمكنك وصف الأعراض التي تشعر بها، أو السؤال عن أي دواء، أو إرسال صورة فحص مخبري لتفسيرها لك.';
+      return {
+        'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+        'category': isEn ? 'Medical AI' : 'استشارة طبية',
+        'title': query.trim(),
+        'subtitle': isEn ? 'Welcome' : 'ترحيب',
+        'topic': conversationTopic ?? '',
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.auto_awesome_rounded,
+        'color': 0xFF0284C7,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': '',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': isEn
+            ? ['I have fever and cough', 'Explain a lab test', 'Check drug interactions']
+            : ['لدي حمى وسعال', 'فسّر لي فحص دم', 'فحص تداخل الأدوية'],
+        'answerText': greetingReply,
+        'answerIntro': greetingReply,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'instant_greeting',
+        'latencyMs': totalSw.elapsedMilliseconds,
+      };
+    }
+
     final intent = _detectIntent(query);
     final isDetailed = responseMode == 'detailed';
     final isInstantOnly = responseMode == 'instant';
+
+    // 0.5 Smart LRU Answer Cache lookup (< 5ms for repeated questions without image)
+    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${conversationTopic ?? ""}_${query.trim().toLowerCase()}';
+    if (ocrRawText == null && _answerCache.containsKey(cacheKey)) {
+      final cached = Map<String, dynamic>.from(_answerCache[cacheKey]!);
+      cached['id'] = 'chat_${DateTime.now().millisecondsSinceEpoch}';
+      cached['time'] = isEn ? 'Now' : 'الآن';
+      cached['latencyMs'] = totalSw.elapsedMilliseconds;
+      cached['engineMode'] = 'smart_cache_instant';
+      return cached;
+    }
 
     // 1. فحص السلامة والطوارئ
     final safety = MedicalSafetyLayer.inspectInput(query);
@@ -70,7 +224,7 @@ class MedicalRagService {
     final personalWarnings = profile.checkPersonalWarnings(combinedForChecks, inEnglish: isEn);
     final interactions = DrugInteractionService.checkTextForMultipleDrugs(combinedForChecks);
 
-    // 4. البحث الهجين السريع في قاعدة المعرفة المحلية (~2ms)
+    // 4. البحث الهجين متعدد الأعراض في قاعدة المعرفة المحلية (~2-4ms)
     final searchQuery = ocrAnalysis != null && ocrAnalysis.medications.isNotEmpty
         ? ocrAnalysis.medications.first.genericName
         : (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty
@@ -81,29 +235,44 @@ class MedicalRagService {
                     ? ocrRawText.trim().split(RegExp(r'\s+')).take(12).join(' ')
                     : query)));
 
-    final searchRes = await HybridRagEngine.instance.search(
+    final searchRes = await HybridRagEngine.instance.searchMultiSymptom(
       searchQuery,
-      topK: 2,
       conversationTopic: conversationTopic,
     );
 
     final hasGroundedMatch = searchRes.isHighConfidence && searchRes.chunks.isNotEmpty;
     final primary = hasGroundedMatch ? searchRes.chunks.first : null;
-    final secondary = (hasGroundedMatch && searchRes.chunks.length > 1) ? searchRes.chunks[1] : null;
+    final normalizedQuery = HybridRagEngine.normalizeDialect(query);
+    final syndromeIntro = ocrAnalysis == null ? _synthesizeSyndromeIntro(normalizedQuery, isEn) : null;
 
-    // 5. التوليد المحلي السريع عبر Qwen2.5-3B ببرومبت مضغوط (~90 token) لتقليص زمن التفكير إلى 3-6 ثوانٍ
+    // 5. القرار الذكي للسرعة والجودة (الحل النهائي!):
+    // - في وضعي «فوري» و«سريع»: إذا لدينا إجابة سريرية موثّقة (قاعدة المعرفة / أعراض متعددة / تحليل فحص مخبري)
+    //   نرد فوراً خلال < 50ms بدون أي انتظار على "جاري التفكير" وبدون أي حروف صينية أو أخطاء ترجمة!
+    // - نستدعي Qwen2.5-3B تلقائياً فقط في حالتين:
+    //   (أ) وضع «مفصّل» (Detailed AI)
+    //   (ب) سؤال عام خارج قاعدة المعرفة الـ 178 أو صورة فحص لم تتطابق رقمياً
+    final hasInstantVerifiedAnswer =
+        (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) ||
+        syndromeIntro != null ||
+        hasGroundedMatch;
+
+    final shouldInvokeLocalLlm = !isInstantOnly &&
+        Platform.isAndroid &&
+        LocalLlmService.instance.isReady &&
+        (isDetailed || !hasInstantVerifiedAnswer);
+
     String? llmAnswer;
-    String engineMode = isInstantOnly ? 'instant_kb_5ms' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 340 : 170;
+    String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
+    final targetMaxTokens = isDetailed ? 280 : 170;
 
-    if (!isInstantOnly && Platform.isAndroid && LocalLlmService.instance.isReady) {
+    if (shouldInvokeLocalLlm) {
       final systemPrompt = ocrAnalysis != null
           ? (isEn
-              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean for the patient clearly in short bullet points. Do NOT copy raw OCR text.'
-              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات المخبرية. اشرح للمريض معنى نتائج الفحص (الطبيعي وغير الطبيعي والخطوة التالية) في نقاط واضحة وموجزة، ولا تعيد نسخ نص التقرير الخام.')
+              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean clearly in short bullet points in English only. Do NOT copy raw OCR text.'
+              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات. اكتب بالعربية الفصحى فقط دون أي حروف أجنبية أو صينية. اشرح معنى النتائج والخطوة التالية في 3-4 نقاط واضحة.')
           : (isEn
-              ? 'You are MEDIQ AI, a clear, logical medical assistant like Gemini. Answer ALL parts of the user question directly in 3-5 crisp bullet points using **bold** terms.'
-              : 'أنت MEDIQ AI، طبيب مساعد ذكي بأسلوب Gemini. أجب بدقة ومنطقية على جميع الأعراض أو الأسئلة المذكورة مباشرة في 3 إلى 5 نقاط واضحة باستخدام **عريض**.');
+              ? 'You are MEDIQ AI, a clear medical assistant. Answer in clean English only using 3-5 concise bullet points with **bold** terms.'
+              : 'أنت MEDIQ AI، طبيب مساعد. اكتب بالعربية الفصحى السليمة فقط (يُمنع منعاً باتاً استخدام أي حروف صينية). أجب بوضوح ومنطقية في 3-5 نقاط مرتبة.');
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -121,7 +290,6 @@ class MedicalRagService {
                   : 'فسّر نتائج هذا الفحص الطبي للمريض بوضوح واذكر ما يحتاج متابعة:'),
         );
       } else {
-        // Keep reference hint ultra-compact (max 150 chars) so prefill stays lightning fast!
         if (primary != null) {
           final firstLine = primary.content.split('\n').first.trim();
           final hint = firstLine.length > 150 ? '${firstLine.substring(0, 150)}...' : firstLine;
@@ -132,7 +300,7 @@ class MedicalRagService {
             HybridRagEngine.isFollowUpQuery(query)) {
           userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
         } else {
-          userBuf.writeln(query);
+          userBuf.writeln(normalizedQuery);
         }
       }
 
@@ -143,7 +311,7 @@ class MedicalRagService {
           userPrompt: userBuf.toString().trim(),
           history: ocrAnalysis != null ? const [] : history,
           maxTokens: targetMaxTokens,
-          temperature: 0.25,
+          temperature: 0.2,
         )) {
           sb.write(token);
           if (onStreamUpdate != null) {
@@ -151,14 +319,14 @@ class MedicalRagService {
           }
         }
         final sanitized = MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString());
-        if (sanitized.length >= 12) {
+        if (sanitized.length >= 16) {
           llmAnswer = sanitized;
           engineMode = 'qwen2.5_3b_local';
         }
       } catch (_) {}
     }
 
-    // 6. تجميع النص النهائي النظيف والمنطقي
+    // 6. تجميع النص النهائي المنطقي والواضح
     final outBuf = StringBuffer();
 
     if (personalWarnings.isNotEmpty) {
@@ -183,11 +351,11 @@ class MedicalRagService {
     String verifiedSource = '';
 
     if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
-      // Structured clinical interpretation (normal vs abnormal + meaning)
       final structured = ocrAnalysis.formatStructuredSummary(inEnglish: isEn);
       if (structured.isNotEmpty) outBuf.writeln(structured);
       if (llmAnswer != null) {
         outBuf.writeln();
+        outBuf.writeln(isEn ? '**Additional AI Clinical Note:**' : '**ملاحظة سريرية إضافية:**');
         outBuf.writeln(llmAnswer);
       } else {
         outBuf.writeln();
@@ -198,26 +366,33 @@ class MedicalRagService {
         );
       }
       if (primary != null) verifiedSource = primary.sourceName;
+    } else if (syndromeIntro != null || hasGroundedMatch) {
+      if (syndromeIntro != null) {
+        outBuf.writeln(syndromeIntro);
+        if (searchRes.chunks.isNotEmpty) outBuf.writeln();
+      }
+      if (searchRes.chunks.isNotEmpty) {
+        outBuf.writeln(_formatMultiSymptomKbReply(
+          chunks: searchRes.chunks,
+          intent: intent,
+          isDetailed: isDetailed,
+          isEn: isEn,
+          hasSyndromeIntro: syndromeIntro != null,
+        ));
+        verifiedSource = searchRes.chunks.first.sourceName;
+      }
+      if (llmAnswer != null && isDetailed) {
+        outBuf.writeln();
+        outBuf.writeln(isEn ? '**Extended Local AI Insight:**' : '**توضيح إضافي من الذكاء المحلي:**');
+        outBuf.writeln(llmAnswer);
+      }
     } else if (llmAnswer != null) {
       outBuf.writeln(llmAnswer);
-      if (primary != null) verifiedSource = primary.sourceName;
-    } else if (primary != null) {
-      // Smart multi-symptom / intent-aware KB synthesis (never raw single-card dump!)
-      outBuf.writeln(_formatIntentAwareKbReply(
-        chunk: primary,
-        secondary: secondary,
-        query: query,
-        intent: intent,
-        isDetailed: isDetailed,
-        isEn: isEn,
-      ));
-      verifiedSource = primary.sourceName;
     } else if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
-      // Never dump raw OCR text back as the answer! Give helpful clinical guidance instead.
       outBuf.writeln(
         isEn
-            ? '**Lab Report Analysis:**\n\n- Could not match standard numeric reference ranges automatically from this photo layout.\n- Tap the **pencil icon** on the photo preview to verify the test name & number (e.g., `Hb 11.2`, `FBS 135`), or ensure the local AI model is loaded in **Settings** for full free-text interpretation.'
-            : '**تفسير صورة الفحص المخبري:**\n\n- لم تتطابق أرقام الفحص تلقائياً مع القيم المرجعية القياسية بسبب تنسيق الجدول أو وضوح الصورة.\n- للحصول على تفسير فوري ودقيق:\n1. تأكد من تحميل النموذج الذكي المحلي من **الإعدادات ← فحص التنزيلات**.\n2. أو اضغط على **أيقونة القلم** في معاينة الصورة لكتابة اسم الفحص والرقم بوضوح (مثل `Hb 11.2` أو `FBS 135`).',
+            ? '**Lab Report Analysis:**\n\n- Could not match standard numeric reference ranges automatically from this photo layout.\n- Tap the **pencil icon** on the photo preview to enter the test name & number (e.g., `Hb 11.2`, `FBS 135`), or load the local AI model in **Settings**.'
+            : '**تفسير صورة الفحص المخبري:**\n\n- لم تتطابق أرقام الفحص تلقائياً مع القيم المرجعية القياسية بسبب تنسيق الجدول أو وضوح الصورة.\n- للحصول على تفسير فوري ودقيق:\n1. اضغط على **أيقونة القلم** في معاينة الصورة لكتابة اسم الفحص والرقم بوضوح (مثل `Hb 11.2` أو `FBS 135`).\n2. أو حمّل النموذج الذكي المحلي من **الإعدادات ← فحص التنزيلات** للتفسير الحر.',
       );
     } else {
       outBuf.writeln(
@@ -245,7 +420,7 @@ class MedicalRagService {
     totalSw.stop();
     final displayTitle = query.length > 32 ? '${query.substring(0, 32)}...' : query;
 
-    return {
+    final result = {
       'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
       'category': category,
       'title': displayTitle,
@@ -269,17 +444,24 @@ class MedicalRagService {
       'engineMode': engineMode,
       'latencyMs': totalSw.elapsedMilliseconds,
     };
+
+    if (ocrRawText == null && finalAnswerText.isNotEmpty) {
+      _putCache(cacheKey, result);
+    }
+
+    return result;
   }
 
-  static String _formatIntentAwareKbReply({
-    required RetrievedMedicalChunk chunk,
-    RetrievedMedicalChunk? secondary,
-    required String query,
+  /// تركيب إجابة سريرية متكاملة ومنظمة تغطي جميع الأعراض المسترجعة + علامات الطوارئ المدمجة
+  static String _formatMultiSymptomKbReply({
+    required List<RetrievedMedicalChunk> chunks,
     required String intent,
     required bool isDetailed,
     required bool isEn,
+    required bool hasSyndromeIntro,
   }) {
-    final allLines = chunk.content
+    final primary = chunks.first;
+    final allLines = primary.content
         .split('\n')
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
@@ -290,15 +472,15 @@ class MedicalRagService {
     if (intent == 'red_flags') {
       sb.writeln(
         isEn
-            ? '**When to see a doctor for ${chunk.title}:**'
-            : '**متى يجب مراجعة الطبيب بخصوص ${chunk.title}؟**',
+            ? '**When to see a doctor for ${primary.title}:**'
+            : '**متى يجب مراجعة الطبيب بخصوص ${primary.title}؟**',
       );
       sb.writeln();
-      if (chunk.redFlags.trim().isNotEmpty) {
+      if (primary.redFlags.trim().isNotEmpty) {
         sb.writeln(
           isEn
-              ? '🚨 **Seek urgent medical care if:** ${chunk.redFlags.trim()}'
-              : '🚨 **راجع الطبيب فوراً عند ظهور:** ${chunk.redFlags.trim()}',
+              ? '🚨 **Seek urgent medical care if:** ${primary.redFlags.trim()}'
+              : '🚨 **راجع الطبيب فوراً عند ظهور:** ${primary.redFlags.trim()}',
         );
       } else {
         sb.writeln(
@@ -312,7 +494,7 @@ class MedicalRagService {
 
     if (intent == 'treatment') {
       sb.writeln(
-        isEn ? '**Management & Care for ${chunk.title}:**' : '**العلاج والتعامل الطبي مع ${chunk.title}:**',
+        isEn ? '**Management & Care for ${primary.title}:**' : '**العلاج والتعامل الطبي مع ${primary.title}:**',
       );
       sb.writeln();
       final matched = allLines.where((l) => RegExp(r'(علاج|الإدارة|الرعاية|التعامل|الوقاية|دواء|تخفيف|تجنب|treatment|manage|care)').hasMatch(l.toLowerCase())).toList();
@@ -325,12 +507,12 @@ class MedicalRagService {
             ? '\n- Confirm the exact medication and dosage with a physician before starting treatment.'
             : '\n- يُنصح بتأكيد الدواء والجرعة المناسبة مع الطبيب المختص حسب حالتك.',
       );
-      if (chunk.redFlags.trim().isNotEmpty) {
+      if (primary.redFlags.trim().isNotEmpty) {
         sb.writeln();
         sb.writeln(
           isEn
-              ? '⚠️ **Seek care if:** ${chunk.redFlags.trim()}'
-              : '⚠️ **راجع الطبيب فوراً عند:** ${chunk.redFlags.trim()}',
+              ? '⚠️ **Seek care if:** ${primary.redFlags.trim()}'
+              : '⚠️ **راجع الطبيب فوراً عند:** ${primary.redFlags.trim()}',
         );
       }
       return sb.toString().trim();
@@ -338,7 +520,7 @@ class MedicalRagService {
 
     if (intent == 'prevention') {
       sb.writeln(
-        isEn ? '**How to Prevent ${chunk.title}:**' : '**طرق الوقاية من ${chunk.title}:**',
+        isEn ? '**How to Prevent ${primary.title}:**' : '**طرق الوقاية من ${primary.title}:**',
       );
       sb.writeln();
       final matched = allLines.where((l) => RegExp(r'(الوقاية|تجنب|نصائح|الغذاء|نمط|prevent|avoid|lifestyle)').hasMatch(l.toLowerCase())).toList();
@@ -351,7 +533,7 @@ class MedicalRagService {
 
     if (intent == 'symptoms') {
       sb.writeln(
-        isEn ? '**Key Symptoms of ${chunk.title}:**' : '**أبرز أعراض ${chunk.title}:**',
+        isEn ? '**Key Symptoms of ${primary.title}:**' : '**أبرز أعراض ${primary.title}:**',
       );
       sb.writeln();
       final matched = allLines.where((l) => RegExp(r'(الأعراض|العلامات|التعريف|symptom|sign)').hasMatch(l.toLowerCase())).toList();
@@ -359,44 +541,50 @@ class MedicalRagService {
       for (final line in chosen) {
         sb.writeln('- $line');
       }
-      if (chunk.redFlags.trim().isNotEmpty) {
+      if (primary.redFlags.trim().isNotEmpty) {
         sb.writeln();
         sb.writeln(
           isEn
-              ? '⚠️ **Warning signs:** ${chunk.redFlags.trim()}'
-              : '⚠️ **علامات تستدعي الطبيب فوراً:** ${chunk.redFlags.trim()}',
+              ? '⚠️ **Warning signs:** ${primary.redFlags.trim()}'
+              : '⚠️ **علامات تستدعي الطبيب فوراً:** ${primary.redFlags.trim()}',
         );
       }
       return sb.toString().trim();
     }
 
-    // General response: include secondary chunk summary when user asks about multiple symptoms!
-    final isMultiSymptom = query.contains(' و') || query.contains(' مع ') || query.toLowerCase().contains(' and ');
-    sb.writeln('**${chunk.title}**');
-    sb.writeln();
-    for (final line in allLines.take(isDetailed ? 6 : 3)) {
-      sb.writeln('- $line');
-    }
-    if (isMultiSymptom && secondary != null && secondary.vectorSimilarity >= 0.22) {
-      sb.writeln();
-      sb.writeln('**${secondary.title}**');
-      final secLines = secondary.content
+    // General or Multi-Symptom synthesis: cover ALL matched chunks cleanly!
+    final maxLinesPerChunk = chunks.length > 1 ? 2 : (isDetailed ? 6 : 4);
+    final chunksToShow = hasSyndromeIntro ? chunks.take(2).toList() : chunks.take(3).toList();
+
+    for (int idx = 0; idx < chunksToShow.length; idx++) {
+      final c = chunksToShow[idx];
+      if (idx > 0) sb.writeln();
+      sb.writeln('**${c.title}**');
+      final lines = c.content
           .split('\n')
           .map((l) => l.trim())
           .where((l) => l.isNotEmpty)
-          .take(2);
-      for (final l in secLines) {
-        sb.writeln('- $l');
+          .take(maxLinesPerChunk);
+      for (final line in lines) {
+        sb.writeln('- $line');
       }
     }
-    if (chunk.redFlags.trim().isNotEmpty) {
+
+    // Merge unique red flags from all matched symptoms
+    final redFlags = chunksToShow
+        .map((c) => c.redFlags.trim())
+        .where((r) => r.isNotEmpty)
+        .toSet()
+        .toList();
+    if (redFlags.isNotEmpty) {
       sb.writeln();
       sb.writeln(
         isEn
-            ? '⚠️ **Seek care if:** ${chunk.redFlags.trim()}'
-            : '⚠️ **راجع الطبيب فوراً عند:** ${chunk.redFlags.trim()}',
+            ? '⚠️ **Seek urgent care if:** ${redFlags.join(' • ')}'
+            : '⚠️ **راجع الطبيب فوراً عند:** ${redFlags.join(' • ')}',
       );
     }
+
     return sb.toString().trim();
   }
 

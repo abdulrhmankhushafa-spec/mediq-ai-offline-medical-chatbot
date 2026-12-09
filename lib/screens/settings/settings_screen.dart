@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../../controllers/app_controller.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../services/local_auth_service.dart';
+import '../../services/local_backup_service.dart';
 import '../../services/local_llm_service.dart';
 import '../../widgets/mediq_common_widgets.dart';
+import '../../widgets/emergency_medical_id_dialog.dart';
 import '../../widgets/health_profile_sheet.dart';
 import '../splash/splash_screen.dart';
 
@@ -46,6 +48,13 @@ class SettingsScreen extends StatelessWidget {
                     ? AppStrings.t('مُفعّل ✓', 'Active ✓')
                     : AppStrings.t('إعداد', 'Set Up'),
                 () => showSmartHealthProfileSheet(context),
+              ),
+              _tile(
+                context,
+                Icons.medical_information_rounded,
+                AppStrings.t('الهوية الطبية للطوارئ', 'Emergency Medical ID'),
+                AppStrings.t('عرض', 'View'),
+                () => showEmergencyMedicalIdDialog(context),
               ),
               const SizedBox(height: 12),
               _sectionHeader(AppStrings.t('إعدادات العرض واللغة', 'Display & Language')),
@@ -92,6 +101,46 @@ class SettingsScreen extends StatelessWidget {
                     await _showSetPinDialog(context);
                   } else {
                     await appController.toggleLocalLock(false);
+                  }
+                },
+              ),
+              _tile(
+                context,
+                Icons.backup_outlined,
+                AppStrings.t('نسخ احتياطي محلي (JSON)', 'Local Backup (JSON)'),
+                AppStrings.t('تصدير', 'Export'),
+                () async {
+                  final path = await LocalBackupService.exportBackup();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          AppStrings.t('تم حفظ النسخة الاحتياطية في: $path', 'Backup saved: $path'),
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
+              _tile(
+                context,
+                Icons.restore_rounded,
+                AppStrings.t('استعادة نسخة احتياطية محلية', 'Restore Local Backup'),
+                AppStrings.t('استيراد', 'Import'),
+                () async {
+                  final res = await FilePicker.platform.pickFiles(
+                    type: FileType.custom,
+                    allowedExtensions: ['json'],
+                  );
+                  final path = res?.files.single.path;
+                  if (path == null) return;
+                  final out = await LocalBackupService.importBackupFromFile(path);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(AppStrings.isAr ? out.messageAr : out.messageEn),
+                      ),
+                    );
                   }
                 },
               ),

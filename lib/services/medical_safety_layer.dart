@@ -22,7 +22,7 @@ class SafetyCheckResult {
 /// طبقة الأمان والسلامة الطبية (ثنائية اللغة: عربي / إنجليزي)
 /// - ترصد العلامات الحمراء الطارئة فوراً (Red Flags)
 /// - تمنع الأسئلة غير الطبية تماماً
-/// - تسمح بالإجابة التعليمية الواضحة على أي سؤال طبي أو دوائي أو عن طرق العلاج
+/// - تنظّف مخرجات النموذج المحلي من أي حروف صينية/كورية/يابانية أو رموز مشوهة (مثل 足够)
 class MedicalSafetyLayer {
   static const String fixedMedicalDisclaimer =
       'معلومة للتثقيف الصحي العام ولا تغني عن استشارة الطبيب المختص.';
@@ -70,11 +70,11 @@ class MedicalSafetyLayer {
           'source': '',
           'question': q,
           'answerText': isEn
-              ? '⚠️ **Urgent Medical Alert**\n\nYour message mentions critical emergency symptoms that require immediate in-person medical care:\n\n'
+              ? '🚨 **Urgent Medical Alert**\n\nYour message mentions critical emergency symptoms that require immediate in-person medical care:\n\n'
                   '- **Call emergency services or go to the nearest ER immediately.**\n'
                   '- Do not drive yourself if you have chest pain, dizziness, or breathing difficulty.\n'
                   '- Keep the person in a safe position and monitor breathing and consciousness until help arrives.'
-              : '⚠️ **تنبيه طوارئ طبي فوري**\n\nسؤالك يتضمن أعراضاً حرجة تتطلب تدخلاً طبياً عاجلاً ولا يجوز الانتظار:\n\n'
+              : '🚨 **تنبيه طوارئ طبي فوري**\n\nسؤالك يتضمن أعراضاً حرجة تتطلب تدخلاً طبياً عاجلاً ولا يجوز الانتظار:\n\n'
                   '- **توجّه فوراً إلى أقرب قسم طوارئ أو اتصل بالإسعاف.**\n'
                   '- لا تقُد السيارة بنفسك إذا كان هناك ألم صدري حاد أو دوار أو ضيق تنفس.\n'
                   '- أبقِ المصاب في وضعية آمنة وراقب التنفس والوعي حتى وصول الرعاية الطبية.',
@@ -121,11 +121,21 @@ class MedicalSafetyLayer {
     return const SafetyCheckResult(decision: SafetyDecision.allow);
   }
 
+  /// إزالة أي حروف صينية/يابانية/كورية أو رموز تحكم قد تتسرب من نموذج Qwen2.5-3B
   static String sanitizeGeneratedOutput(String rawOutput) {
     var result = rawOutput
         .replaceAll('<|im_end|>', '')
         .replaceAll('<|endoftext|>', '')
         .replaceAll('<|im_start|>', '')
+        // Strip CJK Unified Ideographs, Hiragana, Katakana, Hangul, CJK punctuation, Fullwidth forms
+        .replaceAll(
+          RegExp(r'[\u2E80-\u2EFF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]+'),
+          ' ',
+        )
+        // Strip replacement char
+        .replaceAll('\uFFFD', '')
+        // Collapse accidental double spaces left after stripping
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
         .trim();
     return result;
   }
