@@ -587,6 +587,58 @@ class HybridRagEngine {
     );
   }
 
+  /// استخراج المحدّد الطبي الدقيق (نوع الفيتامين / نوع التهاب الكبد / نوع السكري)
+  /// يمنع مطابقة فيتامين A مع فيتامين D، أو التهاب الكبد A مع B، أو السكري النوع 1 مع 2!
+  static ({String family, String code})? _extractMedicalQualifier(String text) {
+    final t = stripDiacritics(text).toLowerCase();
+    // 1. Vitamin family
+    if (t.contains('فيتامين') || t.contains('vitamin')) {
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:b\s*12|ب\s*12|12)\b').hasMatch(t)) {
+        return (family: 'vitamin', code: 'b12');
+      }
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:b\s*9|ب\s*9)|فوليك|folic').hasMatch(t)) {
+        return (family: 'vitamin', code: 'b9');
+      }
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:a|ا)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'vitamin', code: 'a');
+      }
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:c|ج|سي)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'vitamin', code: 'c');
+      }
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:d|د|دي)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'vitamin', code: 'd');
+      }
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:e|ه|اي)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'vitamin', code: 'e');
+      }
+      if (RegExp(r'(?:فيتامين|vitamin)\s*(?:k|ك|كي)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'vitamin', code: 'k');
+      }
+    }
+    // 2. Hepatitis family
+    if (t.contains('كبد') || t.contains('hepatitis')) {
+      if (RegExp(r'(?:الكبد|كبد|فيروسي|hepatitis)\s*(?:a|ا)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'hepatitis', code: 'a');
+      }
+      if (RegExp(r'(?:الكبد|كبد|فيروسي|hepatitis)\s*(?:b|ب|بي)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'hepatitis', code: 'b');
+      }
+      if (RegExp(r'(?:الكبد|كبد|فيروسي|hepatitis)\s*(?:c|ج|سي)(?:\b|\s|\$)').hasMatch(t)) {
+        return (family: 'hepatitis', code: 'c');
+      }
+    }
+    // 3. Diabetes Type 1 vs Type 2
+    if (t.contains('سكري') || t.contains('diabetes')) {
+      if (RegExp(r'(النوع\s*الاول|النوع\s*1|نوع\s*1|type\s*1)').hasMatch(t)) {
+        return (family: 'diabetes_type', code: '1');
+      }
+      if (RegExp(r'(النوع\s*الثاني|النوع\s*2|نوع\s*2|type\s*2)').hasMatch(t)) {
+        return (family: 'diabetes_type', code: '2');
+      }
+    }
+    return null;
+  }
+
   Future<HybridSearchResult> _executeSearchPass(
     String effectiveQuery, {
     required List<_CachedEmbedding> cached,
@@ -604,6 +656,7 @@ class HybridRagEngine {
 
     final queryStemTokens = _meaningfulTokens(effectiveQuery);
     final normArQuery = stripDiacritics(effectiveQuery).toLowerCase();
+    final queryQualifier = _extractMedicalQualifier(effectiveQuery);
     final asksNormalRange = RegExp(r'(نسبه|معدل|طبيعي|قراءه|مستوي|حدود|كم|normal|range|level|chart)')
         .hasMatch(normArQuery);
 
@@ -679,6 +732,17 @@ class HybridRagEngine {
       final titleHit = hitCount > 0;
       titleHitById[id] = titleHit;
 
+      // Exact Medical Qualifier Mismatch Guard: NEVER return Vitamin D for Vitamin A,
+      // Hepatitis B for Hepatitis A/C, or Type 2 Diabetes for Type 1!
+      if (!isFollowUp && queryQualifier != null) {
+        final candQual = _extractMedicalQualifier('${m['title'] ?? ''} ${m['english_term'] ?? ''}');
+        if (candQual != null &&
+            candQual.family == queryQualifier.family &&
+            candQual.code != queryQualifier.code) {
+          continue;
+        }
+      }
+
       // Zero-Wrong-Topic Gate: reject records that don't match ANY core token in title/keywords
       // unless semantic vector similarity is very strong (>= 0.52)
       if (!isFollowUp && queryStemTokens.isNotEmpty && !titleHit && vSim < 0.52) {
@@ -711,6 +775,14 @@ class HybridRagEngine {
       if (titleHit) score += 0.022 + (0.026 * coverage);
       if (pureTitleHits > 0) score += 0.020 + (0.018 * pureTitleCov);
       if (vSim >= 0.45) score += 0.008;
+      if (queryQualifier != null) {
+        final candQual = _extractMedicalQualifier('${m['title'] ?? ''} ${m['english_term'] ?? ''}');
+        if (candQual != null &&
+            candQual.family == queryQualifier.family &&
+            candQual.code == queryQualifier.code) {
+          score += 0.045;
+        }
+      }
 
       // Normal-Range / Reference Chart Boost (e.g. "نسبة الضغط الطبيعي", "كم السكر الطبيعي", "النبض الطبيعي")
       if (asksNormalRange && titleHit && (id.startsWith('lab_') || id == 'term_vital_signs' || category == 'الفحوصات')) {

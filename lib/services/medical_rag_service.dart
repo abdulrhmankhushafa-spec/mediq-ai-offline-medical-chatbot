@@ -69,7 +69,7 @@ class MedicalRagService {
     if (RegExp(r'(فحوصات|فحص|تشخيص|كيف يشخص|تحليل|تحاليل|diagnos|test|lab|workup)').hasMatch(q)) {
       return 'diagnosis';
     }
-    if (RegExp(r'(الاكل المسموح|الاكل الممنوع|غذاء|طعام|نظام غذائي|مشروب|رياضه|نمط حياه|diet|food|eat|lifestyle)').hasMatch(q)) {
+    if (RegExp(r'(الاكل المسموح|الاكل الممنوع|كيف احسن|تحسين هذه النتائج|غذاء|طعام|نظام غذائي|مشروب|رياضه|نمط حياه|diet|food|eat|lifestyle|improve)').hasMatch(q)) {
       return 'diet_lifestyle';
     }
     if (RegExp(r'(كم يستمر|كم يدوم|مده الشفاء|متي يشفي|هل يشفي|مزمن|how long|duration|recovery|prognosis)').hasMatch(q)) {
@@ -474,7 +474,14 @@ class MedicalRagService {
 
     // 0.2 Direct Clinical Answers for Lab Report Follow-Up Buttons (diacritic-insensitive & instant!)
     final qClean = _normAr(query);
+    final isPhotoLabSession = recentLabCards.isNotEmpty ||
+        conversationTopic == null ||
+        conversationTopic.trim().isEmpty ||
+        conversationTopic == 'نتائج الفحوصات' ||
+        conversationTopic == 'Lab Results';
+
     if (ocrRawText == null &&
+        isPhotoLabSession &&
         (qClean.contains('كيف احسن هذه النتائج') ||
             qClean.contains('تحسين هذه النتائج') ||
             qClean.contains('improve these levels'))) {
@@ -527,6 +534,7 @@ class MedicalRagService {
     }
 
     if (ocrRawText == null &&
+        isPhotoLabSession &&
         (qClean.contains('ما الفحوصات المكمله') ||
             qClean.contains('الفحوصات المكمله') ||
             qClean.contains('follow-up tests'))) {
@@ -1163,6 +1171,14 @@ class MedicalRagService {
         for (int i = 0; i < matched.length; i++) {
           sb.writeln('${i + 1}. ${matched[i]}');
         }
+      } else if (_normAr('${primary.title} ${primary.englishTerm}').contains('ضغط') ||
+          _normAr('${primary.title} ${primary.englishTerm}').contains('hypertension') ||
+          _normAr('${primary.title} ${primary.englishTerm}').contains('blood pressure')) {
+        sb.writeln(
+          isEn
+              ? '1. **Kidney Function & Electrolytes:** Creatinine, Urea, and Potassium/Sodium to check kidney health.\n2. **Metabolic Panel:** Fasting Blood Sugar (FBS/HbA1c) and Lipid Profile (Cholesterol & Triglycerides).\n3. **Urinalysis (Albumin/Protein):** To detect early kidney strain.\n4. **ECG (Electrocardiogram):** To assess heart rhythm and left ventricular strain, plus a 7-day home BP log.'
+              : '1. **وظائف الكلى والأملاح:** فحص الكرياتينين (Creatinine) واليوريا والبوتاسيوم للاطمئنان على سلامة الكلى.\n2. **السكر ودهون الدم:** فحص السكر الصائم (أو التراكمي HbA1c) وملف الدهون والكوليسترول.\n3. **فحص البول العام (الزلال):** للكشف المبكر عن أي تأثر في الكلى.\n4. **تخطيط القلب (ECG) وجدول قياس منزلي:** لتقييم عضلة القلب وتسجيل قراءات الضغط صباحاً ومساءً لمدة أسبوع.',
+        );
       } else {
         sb.writeln(
           isEn
@@ -1189,6 +1205,14 @@ class MedicalRagService {
         for (final line in matched) {
           sb.writeln('- $line');
         }
+      } else if (_normAr('${primary.title} ${primary.englishTerm}').contains('ضغط') ||
+          _normAr('${primary.title} ${primary.englishTerm}').contains('hypertension') ||
+          _normAr('${primary.title} ${primary.englishTerm}').contains('blood pressure')) {
+        sb.writeln(
+          isEn
+              ? '- **Reduce Salt (Sodium):** Keep daily salt intake under 5g (about 1 teaspoon) and avoid processed/canned foods.\n- **Regular Activity:** Walk briskly for 30 minutes most days of the week and maintain a healthy weight.\n- **Avoid Triggers:** Cut down smoking, excessive caffeine, and unmanaged stress, and track morning/evening readings.'
+              : '- **تقليل الملح والصوديوم:** لا تتجاوز ملعقة شاي صغيرة من الملح يومياً، وتجنب المخللات والمعلبات والوجبات السريعة.\n- **النشاط البدني:** المشي السريع 30 دقيقة يومياً وتقليل الوزن الزائد يساعدان على خفض الضغط بوضوح.\n- **تجنب المحفزات:** الإقلاع عن التدخين وتقليل القات والمنبهات، وقياس الضغط بانتظام في أوقات ثابتة.',
+        );
       } else {
         sb.writeln(
           isEn
@@ -1275,10 +1299,22 @@ class MedicalRagService {
       );
       sb.writeln();
       final matched = allLines
-          .where((l) => RegExp(r'(علاج|الاداره|الرعايه|التعامل|الوقايه|دواء|تخفيف|تجنب|treatment|manage|care)')
-              .hasMatch(_normAr(l)))
+          .where((l) {
+            final nl = _normAr(l);
+            if (nl.startsWith('التعريف:') || nl.startsWith('الاعراض')) return false;
+            return RegExp(r'(علاج|الاداره|الرعايه|التعامل|الارشادات|نصائح|الراحه|كمادات|دواء|تخفيف|الوقايه|تجنب|المصادر|treatment|manage|care|guidance)')
+                .hasMatch(nl);
+          })
           .toList();
-      final chosen = matched.isNotEmpty ? matched : allLines.take(3).toList();
+      final nonDefLines = allLines
+          .where((l) {
+            final nl = _normAr(l);
+            return !nl.startsWith('التعريف:') && !nl.startsWith('الاعراض');
+          })
+          .toList();
+      final chosen = matched.isNotEmpty
+          ? matched
+          : (nonDefLines.isNotEmpty ? nonDefLines.reversed.take(2).toList().reversed.toList() : allLines.reversed.take(1).toList());
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
       }
@@ -1305,10 +1341,17 @@ class MedicalRagService {
       );
       sb.writeln();
       final matched = allLines
-          .where((l) => RegExp(r'(الوقايه|تجنب|نصائح|الغذاء|نمط|لقاح|تطعيم|نظافه|prevent|avoid|lifestyle|vaccine)')
-              .hasMatch(_normAr(l)))
+          .where((l) {
+            final nl = _normAr(l);
+            if (nl.startsWith('التعريف:') || nl.startsWith('الاعراض')) return false;
+            return RegExp(r'(الوقايه|تجنب|المحفزات|الارشادات|نصائح|الغذاء|المصادر|نمط|لقاح|تطعيم|نظافه|prevent|avoid|lifestyle|vaccine)')
+                .hasMatch(nl);
+          })
           .toList();
-      final chosen = matched.isNotEmpty ? matched : allLines.reversed.take(2).toList().reversed.toList();
+      final nonDefPrev = allLines.where((l) => !_normAr(l).startsWith('التعريف:')).toList();
+      final chosen = matched.isNotEmpty
+          ? matched
+          : (nonDefPrev.isNotEmpty ? nonDefPrev.reversed.take(2).toList().reversed.toList() : allLines.reversed.take(1).toList());
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
       }
