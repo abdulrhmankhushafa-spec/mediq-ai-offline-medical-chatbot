@@ -538,7 +538,23 @@ class MedicalOcrAnalyzer {
     );
   }
 
-  static LabFinding _buildLabFinding(_LabSpec spec, double val) {
+  static double _correctMissedDecimal(_LabSpec spec, double val) {
+    // If OCR missed a faint decimal dot (e.g. RBC 4.90 read as 49.0, Hb 13.5 read as 135, HbA1c 6.5 as 65)
+    if (val > spec.maxNormal * 3.0) {
+      final div10 = val / 10.0;
+      if (div10 >= spec.minNormal * 0.45 && div10 <= spec.maxNormal * 2.2) {
+        return double.parse(div10.toStringAsFixed(2));
+      }
+      final div100 = val / 100.0;
+      if (div100 >= spec.minNormal * 0.45 && div100 <= spec.maxNormal * 2.2) {
+        return double.parse(div100.toStringAsFixed(2));
+      }
+    }
+    return val;
+  }
+
+  static LabFinding _buildLabFinding(_LabSpec spec, double rawVal) {
+    final val = _correctMissedDecimal(spec, rawVal);
     final status = val < spec.min
         ? 'low'
         : val > spec.max

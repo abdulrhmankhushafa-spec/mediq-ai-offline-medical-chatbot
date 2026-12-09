@@ -343,6 +343,100 @@ class MedicalRagService {
       };
     }
 
+    // 0.2 Direct Clinical Answers for Lab Report Follow-Up Buttons (always instant & logical!)
+    final qClean = query.trim().toLowerCase().replaceAll('؟', '').replaceAll('?', '');
+    if (ocrRawText == null &&
+        (qClean.contains('كيف أحسن هذه النتائج') ||
+            qClean.contains('كيف احسن هذه النتائج') ||
+            qClean.contains('improve these levels'))) {
+      totalSw.stop();
+      final labImproveAns = isEn
+          ? '**How to Improve Your Lab Results Safely:**\n\n'
+              '1. **Hydration & Nutrition:** Drink 2–2.5L of water daily (especially important if RBC/Hematocrit or Creatinine is mildly elevated) and focus on balanced iron-rich and leafy foods if Hemoglobin is low.\n'
+              '2. **Address Root Causes:** Elevated WBC or CRP usually normalizes once the underlying infection or inflammation is treated by your doctor.\n'
+              '3. **Lifestyle & Medications:** Limit excess sugar/refined carbs (for FBS/HbA1c), reduce saturated fats (for Cholesterol), and avoid unnecessary NSAID painkillers (to protect kidneys and liver).\n'
+              '4. **Follow-Up Testing:** Repeat the abnormal test after 2–4 weeks (or as advised by your doctor) to track improvement in your **Lab Trend Chart**.\n\n'
+              '⚠️ **Note:** Do not start iron, vitamins, or prescription drugs without confirming the exact cause with your doctor.'
+          : '**كيف تحسّن نتائج فحوصاتك المخبرية بأمان؟**\n\n'
+              '1. **شرب الماء والتغذية المتوازنة:** الإكثار من شرب الماء (2–2.5 لتر يومياً) يساعد على توازن مؤشرات الدم والكلى، بينما يدعم الغذاء الغني بالحديد والخضار الورقية تحسين الهيموجلوبين.\n'
+              '2. **معالجة السبب الأساسي:** ارتفاع كريات الدم البيضاء أو مؤشرات الالتهاب يعود للطبيعي تلقائياً بعد علاج الالتهاب أو العدوى تحت إشراف الطبيب.\n'
+              '3. **تعديل نمط الحياة:** تقليل السكريات والنشويات (لتحسين السكر والتراكمي)، وتقليل الدهون المشبعة (للكوليسترول)، وتجنّب المسكنات العشوائية لحماية الكلى والكبد.\n'
+              '4. **إعادة الفحص للمتابعة:** أعد الفحص غير الطبيعي بعد 2–4 أسابيع حسب توجيه الطبيب وسجّله في **سجل الفحوصات** لمتابعة التحسن بالرسم البياني.\n\n'
+              '⚠️ **تنبيه:** لا تتناول مكملات الحديد أو أدوية دون تأكيد السبب مع الطبيب المختص.';
+      return {
+        'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+        'category': 'الفحوصات',
+        'title': query.trim(),
+        'subtitle': isEn ? 'Improving Lab Results' : 'تحسين نتائج الفحوصات',
+        'topic': conversationTopic ?? (isEn ? 'Lab Results' : 'نتائج الفحوصات'),
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.biotech_rounded,
+        'color': 0xFF7C3AED,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': isEn ? 'Clinical Lab Guidelines (WHO)' : 'إرشادات الفحوصات السريرية',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': isEn
+            ? ['What follow-up tests are needed?', 'When should I see a doctor?']
+            : ['ما الفحوصات المكملة؟', 'متى أراجع الطبيب؟'],
+        'answerText': labImproveAns,
+        'answerIntro': labImproveAns,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'clinical_lab_followup',
+        'latencyMs': totalSw.elapsedMilliseconds,
+      };
+    }
+
+    if (ocrRawText == null &&
+        (qClean.contains('ما الفحوصات المكملة') ||
+            qClean.contains('الفحوصات المكمله') ||
+            qClean.contains('follow-up tests'))) {
+      totalSw.stop();
+      final labFollowAns = isEn
+          ? '**Recommended Follow-Up Tests (Depending on Which Value Was Abnormal):**\n\n'
+              '- **If Hemoglobin / MCV / MCH is low:** Serum **Ferritin**, Iron/TIBC, and Vitamin B12.\n'
+              '- **If WBC is high or low:** **CRP / ESR** and a blood smear (or Dengue/Malaria test if fever is present).\n'
+              '- **If Blood Sugar (FBS) is high:** **HbA1c** (3-month average) and Lipid Profile.\n'
+              '- **If Creatinine / Urea is high:** **Urinalysis** and Kidney Ultrasound.\n'
+              '- **If Liver Enzymes (ALT/AST) are high:** **Bilirubin**, **HBsAg / Anti-HCV**, and Abdominal Ultrasound.'
+          : '**أبرز الفحوصات المكملة (بحسب القيمة غير الطبيعية في تقريرك):**\n\n'
+              '- **في حال انخفاض الهيموجلوبين أو MCV:** فحص **مخزون الحديد (Ferritin)** وفيتامين **B12**.\n'
+              '- **في حال ارتفاع أو انخفاض كريات الدم البيضاء:** فحص **CRP** (مؤشر الالتهاب) أو فحص الضنك/الملاريا عند وجود حمى.\n'
+              '- **في حال ارتفاع السكر الصائم:** فحص **السكر التراكمي (HbA1c)** ودهون الدم.\n'
+              '- **في حال ارتفاع الكرياتينين أو اليوريا:** **فحص بول عام** وسونار للكلى.\n'
+              '- **في حال ارتفاع إنزيمات الكبد (ALT/AST):** فحص **الصفراء (Bilirubin)** وفيروسات الكبد وسونار للبطن.';
+      return {
+        'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+        'category': 'الفحوصات',
+        'title': query.trim(),
+        'subtitle': isEn ? 'Follow-Up Lab Tests' : 'الفحوصات المكملة',
+        'topic': conversationTopic ?? (isEn ? 'Lab Results' : 'نتائج الفحوصات'),
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.biotech_rounded,
+        'color': 0xFF7C3AED,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': isEn ? 'Clinical Lab Guidelines (WHO)' : 'إرشادات الفحوصات السريرية',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': isEn
+            ? ['How can I improve these levels?', 'When should I see a doctor?']
+            : ['كيف أحسّن هذه النتائج؟', 'متى أراجع الطبيب؟'],
+        'answerText': labFollowAns,
+        'answerIntro': labFollowAns,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'clinical_lab_followup',
+        'latencyMs': totalSw.elapsedMilliseconds,
+      };
+    }
+
     final intent = _detectIntent(query);
     final isDetailed = responseMode == 'detailed';
     final isInstantOnly = responseMode == 'instant';
@@ -577,7 +671,7 @@ class MedicalRagService {
       'category': category,
       'title': displayTitle,
       'subtitle': primary?.title ?? displayTitle,
-      'topic': primary?.title ?? conversationTopic ?? query,
+      'topic': primary?.title ?? (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty ? ocrAnalysis.labFindings.first.nameEn : (conversationTopic ?? query)),
       'time': isEn ? 'Now' : 'الآن',
       'icon': _iconForCategory(category),
       'color': _colorForCategory(category),
