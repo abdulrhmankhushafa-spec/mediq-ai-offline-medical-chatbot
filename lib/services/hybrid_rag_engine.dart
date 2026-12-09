@@ -323,25 +323,41 @@ class HybridRagEngine {
     return list;
   }
 
+  static String stripDiacritics(String input) {
+    return input
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي');
+  }
+
   static bool isFollowUpQuery(String q) {
-    final trimmed = q.trim().toLowerCase().replaceAll('؟', '').replaceAll('?', '');
+    final trimmed = stripDiacritics(q)
+        .trim()
+        .toLowerCase()
+        .replaceAll('؟', '')
+        .replaceAll('?', '');
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.length <= 6) {
+    if (words.length <= 7) {
       const followUpMarkers = [
-        'علاجه', 'علاجها', 'اعراضه', 'أعراضه', 'اعراضها', 'أعراضها',
-        'اسبابه', 'أسبابه', 'اسبابها', 'أسبابها', 'الوقاية منه', 'الوقاية منها',
-        'كيف أقي نفسي منه', 'كيف اقي نفسي منه', 'كيف أقي نفسي منها', 'كيف اقي نفسي منها',
-        'أقي نفسي منه', 'اقي نفسي منه', 'وقايته', 'الوقايه منه',
-        'هل هو خطير', 'هل هي خطيرة', 'ماهو علاجه', 'ما هو علاجه',
-        'كيف يعالج', 'كيف اعالجه', 'كيف أعالجه', 'كيف اتعامل معه', 'كيف أتعامل معه',
-        'جرعته', 'مضاعفاته', 'فحوصاته', 'تشخيصه', 'الآثار الجانبية', 'الاثار الجانبية',
-        'تداخلات دوائية', 'أفضل وقت لتناوله', 'افضل وقت لتناوله',
-        'متى أراجع الطبيب', 'متى اراجع الطبيب', 'متى ازور الطبيب', 'متى أزور الطبيب',
-        'كيف أحسن هذه النتائج', 'كيف احسن هذه النتائج', 'ما الفحوصات المكملة',
+        'علاجه', 'علاجها', 'اعراضه', 'اعراضها', 'اسبابه', 'اسبابها',
+        'الوقايه منه', 'الوقايه منها', 'كيف اقي نفسي منه', 'كيف اقي نفسي منها',
+        'اقي نفسي منه', 'اقي نفسي منها', 'وقايته', 'وقايتها',
+        'هل هو خطير', 'هل هي خطيره', 'ماهو علاجه', 'ما هو علاجه',
+        'كيف يعالج', 'كيف اعالجه', 'كيف اتعامل معه', 'كيف اتعامل معها',
+        'جرعته', 'جرعتها', 'مضاعفاته', 'مضاعفاتها', 'فحوصاته', 'فحوصاتها',
+        'تشخيصه', 'تشخيصها', 'كيف يشخص', 'الاثار الجانبيه', 'اعراض جانبيه',
+        'تداخلات', 'تفاعلات', 'يتعارض', 'افضل وقت لتناوله', 'وقت لتناوله',
+        'كيف يوخذ', 'قبل ام بعد الاكل', 'الاكل المسموح', 'الاكل الممنوع',
+        'كم يستمر', 'كم يدوم', 'متي يشفي', 'متي اراجع الطبيب', 'متي ازور الطبيب',
+        'كيف احسن هذه النتائج', 'ما الفحوصات المكمله', 'الفحوصات المكمله',
         'treatment', 'its treatment', 'symptoms', 'causes', 'prevention', 'prevent it',
         'how to prevent', 'side effects', 'how to treat', 'is it dangerous', 'cure',
         'when to visit a doctor', 'when should i see a doctor', 'drug interactions',
-        'best time to take', 'improve these levels', 'follow-up tests',
+        'any drug interactions', 'best time to take', 'improve these levels',
+        'follow-up tests', 'how is it diagnosed', 'how long does it last', 'allowed foods',
       ];
       if (followUpMarkers.any((m) => trimmed.contains(m))) return true;
     }
@@ -392,7 +408,8 @@ class HybridRagEngine {
         isFollowUpQuery(query);
 
     if (isFollowUp) {
-      return search(query, topK: 2, conversationTopic: conversationTopic);
+      // Single-Topic Lock: follow-up questions stay strictly locked to the 1 active topic
+      return search(query, topK: 1, conversationTopic: conversationTopic);
     }
 
     final clauses = extractSymptomClauses(query);

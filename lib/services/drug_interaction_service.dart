@@ -211,4 +211,34 @@ class DrugInteractionService {
     }
     return matches;
   }
+
+  /// فحص التداخلات الدوائية لدواء واحد (مثلاً عند سؤال: هل له تداخلات دوائية؟)
+  static List<DrugInteractionMatch> findInteractionsForSingleDrug(String text) {
+    final lower = text
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+        .toLowerCase();
+    final matches = <DrugInteractionMatch>[];
+    final seen = <String>{};
+    for (final rule in _rules) {
+      final hasA = rule.groupA.any((k) => lower.contains(k));
+      final hasB = rule.groupB.any((k) => lower.contains(k));
+      if (hasA || hasB) {
+        final key = '${rule.labelA}|${rule.labelB}';
+        if (seen.add(key)) {
+          matches.add(
+            DrugInteractionMatch(
+              drugA: rule.labelA,
+              drugB: rule.labelB,
+              severity: rule.severity,
+              summaryAr: rule.summaryAr,
+              summaryEn: rule.summaryEn,
+              actionAr: rule.actionAr,
+              actionEn: rule.actionEn,
+            ),
+          );
+        }
+      }
+    }
+    return matches;
+  }
 }

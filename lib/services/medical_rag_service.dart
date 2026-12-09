@@ -30,22 +30,50 @@ class MedicalRagService {
     }
   }
 
+  static String _normAr(String s) {
+    return HybridRagEngine.stripDiacritics(s)
+        .trim()
+        .toLowerCase()
+        .replaceAll('؟', '')
+        .replaceAll('?', '')
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  /// مصنف النوايا الشامل (12 نية طبية تغطي جميع المحادثات: أدوية، أمراض، أعراض، فحوصات، إسعافات)
   static String _detectIntent(String query) {
-    final q = query.toLowerCase();
-    if (RegExp(r'(علاج|يعالج|اعالج|أعالج|دواء|تخفيف|تخلص|treat|cure|manage|therapy|med)').hasMatch(q)) {
+    final q = _normAr(query);
+    if (RegExp(r'(تداخل|تفاعل|يتعارض|تعارض|مع ادويه|interact)').hasMatch(q)) {
+      return 'interactions';
+    }
+    if (RegExp(r'(اثار جانبي|اعراض جانبي|اضرار|مخاطر الدواء|side effect|adverse)').hasMatch(q)) {
+      return 'side_effects';
+    }
+    if (RegExp(r'(افضل وقت|وقت تناول|وقت لتناول|قبل الاكل|بعد الاكل|جرعه|جرعته|جرعتها|كيف يوخذ|كم حبه|best time|dosage|dose|how to take|before food|after food)').hasMatch(q)) {
+      return 'timing_dosage';
+    }
+    if (RegExp(r'(فحوصات|فحص|تشخيص|كيف يشخص|تحليل|تحاليل|diagnos|test|lab|workup)').hasMatch(q)) {
+      return 'diagnosis';
+    }
+    if (RegExp(r'(الاكل المسموح|الاكل الممنوع|غذاء|طعام|نظام غذائي|مشروب|رياضه|نمط حياه|diet|food|eat|lifestyle)').hasMatch(q)) {
+      return 'diet_lifestyle';
+    }
+    if (RegExp(r'(كم يستمر|كم يدوم|مده الشفاء|متي يشفي|هل يشفي|مزمن|how long|duration|recovery|prognosis)').hasMatch(q)) {
+      return 'duration_prognosis';
+    }
+    if (RegExp(r'(متي اراجع|متي ازور|خطير|طوارئ|علامات الخطر|see a doctor|visit a doctor|emergency|red flag)').hasMatch(q)) {
+      return 'red_flags';
+    }
+    if (RegExp(r'(علاج|يعالج|اعالج|تخفيف|تخلص|كيف اتعامل|treat|cure|manage|therapy)').hasMatch(q)) {
       return 'treatment';
     }
-    if (RegExp(r'(وقاي|أقي|اقي|تجنب|منع|prevent|avoid|protect)').hasMatch(q)) {
+    if (RegExp(r'(وقاي|اقي|تجنب|منع|prevent|avoid|protect)').hasMatch(q)) {
       return 'prevention';
     }
-    if (RegExp(r'(أعراض|اعراض|علامات|symptom|sign)').hasMatch(q)) {
+    if (RegExp(r'(اعراض|علامات|symptom|sign)').hasMatch(q)) {
       return 'symptoms';
     }
-    if (RegExp(r'(أسباب|اسباب|سبب|لماذا|cause|why)').hasMatch(q)) {
+    if (RegExp(r'(اسباب|سبب|لماذا|cause|why)').hasMatch(q)) {
       return 'causes';
-    }
-    if (RegExp(r'(متى أراجع|متى اراجع|متى أزور|خطير|طوارئ|see a doctor|visit a doctor|emergency|red flag)').hasMatch(q)) {
-      return 'red_flags';
     }
     return 'general';
   }
@@ -343,11 +371,11 @@ class MedicalRagService {
       };
     }
 
-    // 0.2 Direct Clinical Answers for Lab Report Follow-Up Buttons (always instant & logical!)
-    final qClean = query.trim().toLowerCase().replaceAll('؟', '').replaceAll('?', '');
+    // 0.2 Direct Clinical Answers for Lab Report Follow-Up Buttons (diacritic-insensitive & instant!)
+    final qClean = _normAr(query);
     if (ocrRawText == null &&
-        (qClean.contains('كيف أحسن هذه النتائج') ||
-            qClean.contains('كيف احسن هذه النتائج') ||
+        (qClean.contains('كيف احسن هذه النتائج') ||
+            qClean.contains('تحسين هذه النتائج') ||
             qClean.contains('improve these levels'))) {
       totalSw.stop();
       final labImproveAns = isEn
@@ -378,9 +406,14 @@ class MedicalRagService {
         'question': query,
         'imagePath': '',
         'labCards': const <Map<String, dynamic>>[],
-        'suggestedFollowUps': isEn
-            ? ['What follow-up tests are needed?', 'When should I see a doctor?']
-            : ['ما الفحوصات المكملة؟', 'متى أراجع الطبيب؟'],
+        'suggestedFollowUps': _buildSuggestedFollowUps(
+          category: 'الفحوصات',
+          ocrType: 'lab_report',
+          intent: 'diet_lifestyle',
+          inEnglish: isEn,
+          history: history,
+          currentQuery: query,
+        ),
         'answerText': labImproveAns,
         'answerIntro': labImproveAns,
         'bullets': <String>[],
@@ -392,7 +425,7 @@ class MedicalRagService {
     }
 
     if (ocrRawText == null &&
-        (qClean.contains('ما الفحوصات المكملة') ||
+        (qClean.contains('ما الفحوصات المكمله') ||
             qClean.contains('الفحوصات المكمله') ||
             qClean.contains('follow-up tests'))) {
       totalSw.stop();
@@ -424,11 +457,66 @@ class MedicalRagService {
         'question': query,
         'imagePath': '',
         'labCards': const <Map<String, dynamic>>[],
-        'suggestedFollowUps': isEn
-            ? ['How can I improve these levels?', 'When should I see a doctor?']
-            : ['كيف أحسّن هذه النتائج؟', 'متى أراجع الطبيب؟'],
+        'suggestedFollowUps': _buildSuggestedFollowUps(
+          category: 'الفحوصات',
+          ocrType: 'lab_report',
+          intent: 'diagnosis',
+          inEnglish: isEn,
+          history: history,
+          currentQuery: query,
+        ),
         'answerText': labFollowAns,
         'answerIntro': labFollowAns,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'clinical_lab_followup',
+        'latencyMs': totalSw.elapsedMilliseconds,
+      };
+    }
+
+
+    if (ocrRawText == null &&
+        (conversationTopic == 'نتائج الفحوصات' || conversationTopic == 'Lab Results') &&
+        (qClean.contains('متي اراجع الطبيب') ||
+            qClean.contains('متي ازور الطبيب') ||
+            qClean.contains('see a doctor') ||
+            qClean.contains('visit a doctor'))) {
+      totalSw.stop();
+      final labDocAns = isEn
+          ? '**When to See a Doctor About Your Lab Results:**\n\n'
+              '- **Urgently (same day):** If you have fever, chest pain, severe weakness/dizziness, yellowing of eyes/skin, unusual bleeding, or severely abnormal values (e.g., Hb < 8 g/dL, very high WBC, or FBS > 250 mg/dL).\n'
+              '- **Soon (within a few days):** If any lab value is outside the normal range even without symptoms, so your doctor can confirm the cause and order targeted follow-up tests.\n'
+              '- **Routine follow-up:** If all results are borderline and you feel well, repeat the test in 2–4 weeks as advised.'
+          : '**متى يجب مراجعة الطبيب بخصوص نتائج الفحوصات؟**\n\n'
+              '- **مراجعة عاجلة (اليوم):** إذا صاحب النتائج غير الطبيعية حمى، ألم في الصدر، دوار أو تعب شديد، اصفرار العينين، نزيف غير مبرر، أو قيم مرتفعة/منخفضة بشكل حاد (مثل هيموجلوبين أقل من 8 أو سكر فوق 250).\n'
+              '- **مراجعة قريبة (خلال أيام):** إذا كانت أي قيمة خارج المعدل الطبيعي حتى دون أعراض واضحة، لتحديد السبب بدقة وطلب الفحوصات المكملة.\n'
+              '- **متابعة دورية:** إذا كانت القيم على الحدّ الطبيعي ولا توجد أعراض، يُنصح بإعادة الفحص بعد 2–4 أسابيع.';
+      return {
+        'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+        'category': 'الفحوصات',
+        'title': query.trim(),
+        'subtitle': isEn ? 'When to See a Doctor' : 'متى أراجع الطبيب',
+        'topic': conversationTopic ?? (isEn ? 'Lab Results' : 'نتائج الفحوصات'),
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.biotech_rounded,
+        'color': 0xFF7C3AED,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': isEn ? 'Clinical Lab Guidelines (WHO)' : 'إرشادات الفحوصات السريرية',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': _buildSuggestedFollowUps(
+          category: 'الفحوصات',
+          ocrType: 'lab_report',
+          intent: 'red_flags',
+          inEnglish: isEn,
+          history: history,
+          currentQuery: query,
+        ),
+        'answerText': labDocAns,
+        'answerIntro': labDocAns,
         'bullets': <String>[],
         'importantNote': '',
         'footer': '',
@@ -442,7 +530,7 @@ class MedicalRagService {
     final isInstantOnly = responseMode == 'instant';
 
     // 0.5 Smart LRU Answer Cache lookup (< 5ms for repeated questions without image)
-    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${conversationTopic ?? ""}_${query.trim().toLowerCase()}';
+    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${conversationTopic ?? ""}_${intent}_${_normAr(query)}';
     if (ocrRawText == null && _answerCache.containsKey(cacheKey)) {
       final cached = Map<String, dynamic>.from(_answerCache[cacheKey]!);
       cached['id'] = 'chat_${DateTime.now().millisecondsSinceEpoch}';
@@ -618,12 +706,17 @@ class MedicalRagService {
         if (searchRes.chunks.isNotEmpty) outBuf.writeln();
       }
       if (searchRes.chunks.isNotEmpty) {
+        final isFollowUpTurn = conversationTopic != null &&
+            conversationTopic.trim().isNotEmpty &&
+            HybridRagEngine.isFollowUpQuery(query);
         outBuf.writeln(_formatMultiSymptomKbReply(
           chunks: searchRes.chunks,
           intent: intent,
           isDetailed: isDetailed,
           isEn: isEn,
           hasSyndromeIntro: syndromeIntro != null,
+          isFollowUp: isFollowUpTurn,
+          history: history,
         ));
         verifiedSource = searchRes.chunks.first.sourceName;
       }
@@ -661,17 +754,27 @@ class MedicalRagService {
       ocrType: ocrAnalysis?.type,
       intent: intent,
       inEnglish: isEn,
+      history: history,
+      currentQuery: query,
     );
 
     totalSw.stop();
     final displayTitle = query.length > 32 ? '${query.substring(0, 32)}...' : query;
+    final isFollowUpQueryNow = HybridRagEngine.isFollowUpQuery(query);
+    // Topic Preservation Guard: never overwrite active conversationTopic with an unmatched follow-up question
+    final preservedTopic = primary?.title ??
+        (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty
+            ? ocrAnalysis.labFindings.first.nameEn
+            : (conversationTopic != null && conversationTopic.trim().isNotEmpty
+                ? conversationTopic
+                : (isFollowUpQueryNow ? '' : query)));
 
     final result = {
       'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
       'category': category,
       'title': displayTitle,
       'subtitle': primary?.title ?? displayTitle,
-      'topic': primary?.title ?? (ocrAnalysis != null && ocrAnalysis.labFindings.isNotEmpty ? ocrAnalysis.labFindings.first.nameEn : (conversationTopic ?? query)),
+      'topic': preservedTopic,
       'time': isEn ? 'Now' : 'الآن',
       'icon': _iconForCategory(category),
       'color': _colorForCategory(category),
@@ -698,13 +801,86 @@ class MedicalRagService {
     return result;
   }
 
-  /// تركيب إجابة سريرية متكاملة ومنظمة تغطي جميع الأعراض المسترجعة + علامات الطوارئ المدمجة
+  /// مقارنة التشابه النصي لمنع تكرار نفس الإجابة عند اختلاف السؤال
+  static double _textOverlapRatio(String a, String b) {
+    final ta = _normAr(a).split(RegExp(r'\s+')).where((w) => w.length >= 3).toSet();
+    final tb = _normAr(b).split(RegExp(r'\s+')).where((w) => w.length >= 3).toSet();
+    if (ta.isEmpty || tb.isEmpty) return 0.0;
+    final inter = ta.intersection(tb).length;
+    final denom = ta.length < tb.length ? ta.length : tb.length;
+    return inter / denom;
+  }
+
+  static String _lastAssistantMessage(List<Map<String, String>> history) {
+    for (int i = history.length - 1; i >= 0; i--) {
+      final role = history[i]['role'] ?? '';
+      if (role == 'assistant' || role == 'model') {
+        return history[i]['content'] ?? '';
+      }
+    }
+    return '';
+  }
+
+  /// إرشادات ذكية لأفضل وقت لتناول الأدوية الشائعة
+  static String? _smartDrugTimingTip(String drugText, bool isEn) {
+    final t = _normAr(drugText);
+    if (t.contains('اسبرين') || t.contains('aspirin')) {
+      return isEn
+          ? '- **With or right after a meal** with a full glass of water to reduce stomach irritation.\n- Take at the **same time daily** (many doctors prefer evening or after dinner for low-dose cardiac aspirin unless advised otherwise).'
+          : '- **مع الطعام أو بعد الأكل مباشرة** مع كوب كامل من الماء لتقليل تهيّج المعدة.\n- يُفضّل تناوله في **نفس الوقت يومياً** بانتظام حسب توجيه الطبيب (وعدم مضغ الأقراص المغلّفة معوياً).';
+    }
+    if (t.contains('ميتفورمين') || t.contains('جلوكوفاج') || t.contains('metformin')) {
+      return isEn
+          ? '- **With meals or immediately after eating** to significantly reduce nausea, stomach upset, and diarrhea.\n- Extended-release (XR) tablets are usually taken **once daily with the evening meal**.'
+          : '- **أثناء الطعام أو بعد الأكل مباشرة** لتقليل الغثيان واضطراب المعدة والإسهال بشكل ملحوظ.\n- أقراص المفعول الممتد (XR) تُؤخذ عادةً **مرة واحدة يومياً مع وجبة العشاء**.';
+    }
+    if (t.contains('اوميبرازول') || t.contains('بانتوبرازول') || t.contains('ايسوميبرازول') || t.contains('omeprazole') || t.contains('pantoprazole')) {
+      return isEn
+          ? '- **30 to 60 minutes before breakfast** on an empty stomach for maximum acid suppression.'
+          : '- **قبل وجبة الإفطار بـ 30 إلى 60 دقيقة** على معدة فارغة لتحقيق أفضل فعالية في تقليل حموضة المعدة.';
+    }
+    if (t.contains('اتورفاستاتين') || t.contains('سيمفاستاتين') || t.contains('روسوفاستاتين') || t.contains('statin')) {
+      return isEn
+          ? '- **Simvastatin/Lovastatin:** Best taken **in the evening** (cholesterol synthesis peaks at night).\n- **Atorvastatin/Rosuvastatin:** Can be taken **any time of day**, with or without food, at a consistent daily hour.'
+          : '- **سيمفاستاتين:** يُفضّل تناوله **مساءً** لأن تصنيع الكوليسترول يبلغ ذروته ليلاً.\n- **أتورفاستاتين / روسوفاستاتين:** يمكن تناوله في **أي وقت من اليوم** مع أو بدون طعام، المهم الالتزام بنفس الموعد يومياً.';
+    }
+    if (t.contains('ليفوثيروكسين') || t.contains('ثيروكسين') || t.contains('levothyroxine')) {
+      return isEn
+          ? '- **First thing in the morning on an empty stomach** with plain water, **30–60 minutes before breakfast** and at least 4 hours away from iron or calcium supplements.'
+          : '- **صباحاً على الريق** مع ماء فقط، و**قبل الإفطار بـ 30–60 دقيقة**، مع فصله بـ 4 ساعات على الأقل عن مكملات الحديد أو الكالسيوم.';
+    }
+    if (t.contains('ايبوبروفين') || t.contains('ديكلوفيناك') || t.contains('بروفين') || t.contains('فولتارين') || t.contains('ibuprofen') || t.contains('diclofenac')) {
+      return isEn
+          ? '- **After food or with milk** to protect the stomach lining, using the lowest effective dose for the shortest duration.'
+          : '- **بعد الأكل أو مع كوب حليب** لحماية بطانة المعدة، وبأقل جرعة فعالة ولأقصر مدة ممكنة.';
+    }
+    if (t.contains('باراسيتامول') || t.contains('بنادول') || t.contains('paracetamol') || t.contains('acetaminophen')) {
+      return isEn
+          ? '- Can be taken **with or without food** every **6–8 hours as needed** (do not exceed 4 grams / 24 hours in healthy adults).'
+          : '- يمكن تناوله **مع الطعام أو بدونه** كل **6 إلى 8 ساعات عند الحاجة** (مع عدم تجاوز 4 غرامات خلال 24 ساعة للبالغين الأصحاء).';
+    }
+    if (t.contains('حديد') || t.contains('فيروس') || t.contains('iron') || t.contains('ferrous')) {
+      return isEn
+          ? '- Best absorbed **on an empty stomach with Vitamin C (orange juice)**, avoiding tea, coffee, and dairy for 2 hours. If it upsets your stomach, take with a small meal.'
+          : '- يُمتص بشكل أفضل **على معدة فارغة مع عصير غني بفيتامين C**، مع تجنّب الشاي والقهوة والحليب لساعتين. وإذا سبّب غثياناً يمكن تناوله مع وجبة خفيفة.';
+    }
+    if (t.contains('اموكسيسيلين') || t.contains('ازيثرومايسين') || t.contains('مضاد حيوي') || t.contains('amoxicillin') || t.contains('azithromycin')) {
+      return isEn
+          ? '- Take at **evenly spaced intervals** (e.g., every 8 or 12 hours) and **complete the full prescribed course** even if symptoms improve early.'
+          : '- يُؤخذ في **مواعيد منتظمة متباعدة** (مثلاً كل 8 أو 12 ساعة) مع ضرورة **إكمال كامل المدة الموصوفة** حتى لو تحسنت الأعراض مبكراً.';
+    }
+    return null;
+  }
+
+  /// تركيب إجابة سريرية متكاملة ومنظمة تغطي جميع النوايا الـ 12 + منع التكرار + قفل الموضوع
   static String _formatMultiSymptomKbReply({
     required List<RetrievedMedicalChunk> chunks,
     required String intent,
     required bool isDetailed,
     required bool isEn,
     required bool hasSyndromeIntro,
+    bool isFollowUp = false,
+    List<Map<String, String>> history = const [],
   }) {
     final primary = chunks.first;
     final allLines = primary.content
@@ -712,9 +888,216 @@ class MedicalRagService {
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
+    final lastReply = _lastAssistantMessage(history);
 
     final sb = StringBuffer();
 
+    // 1. Drug Interactions (live cross-check with DrugInteractionService!)
+    if (intent == 'interactions') {
+      sb.writeln(
+        isEn
+            ? '**Drug Interactions for ${primary.title}:**'
+            : '**التداخلات الدوائية المحتملة لـ ${primary.title}:**',
+      );
+      sb.writeln();
+      final matches = DrugInteractionService.findInteractionsForSingleDrug(
+        '${primary.title} ${primary.englishTerm} ${primary.content}',
+      );
+      if (matches.isNotEmpty) {
+        for (final m in matches) {
+          final sev = m.severity == 'high'
+              ? (isEn ? 'High Risk' : 'تداخل عالي الخطورة')
+              : (isEn ? 'Moderate' : 'تداخل متوسط');
+          sb.writeln(
+            isEn
+                ? '- **${m.drugA} + ${m.drugB}** (*$sev*): ${m.summaryEn} — *${m.actionEn}*'
+                : '- **${m.drugA} + ${m.drugB}** (*$sev*): ${m.summaryAr} — *${m.actionAr}*',
+          );
+        }
+      }
+      final kbInterLines = allLines
+          .where((l) => RegExp(r'(تداخل|تفاعل|يتعارض|يمنع مع|مع ادويه|مسكنات|مميعات|interact|avoid with)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      for (final line in kbInterLines) {
+        sb.writeln('- $line');
+      }
+      if (matches.isEmpty && kbInterLines.isEmpty) {
+        sb.writeln(
+          isEn
+              ? '- Always inform your doctor or pharmacist about **all prescription drugs, OTC painkillers, and herbal supplements** you take before combining them with **${primary.title}**.\n- You can also test any exact drug pair directly in the **Tools → Drug Interaction Checker** tab.'
+              : '- أخبر الطبيب أو الصيدلي بجميع الأدوية والمسكنات والمكملات العشبية التي تتناولها قبل الجمع بينها وبين **${primary.title}**.\n- يمكنك أيضاً فحص أي دواءين معاً بدقة عبر تبويب **الحاسبات ← فاحص التداخلات الدوائية**.',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    // 2. Side Effects
+    if (intent == 'side_effects') {
+      sb.writeln(
+        isEn
+            ? '**Side Effects & Safety Precautions for ${primary.title}:**'
+            : '**الآثار الجانبية وتحذيرات السلامة لـ ${primary.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines
+          .where((l) => RegExp(r'(جانبي|تحذير|يمنع|خطر|نزيف|حساسيه|مضاعفات|اضطراب|غثيان|دوخه|side effect|warning|caution|risk)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      if (matched.isNotEmpty) {
+        for (final line in matched) {
+          sb.writeln('- $line');
+        }
+      } else {
+        sb.writeln(
+          isEn
+              ? '- Mild digestive upset, headache, or dizziness can occur depending on dose and individual sensitivity.\n- Stop use and consult a doctor if you develop rash, swelling, shortness of breath, or persistent symptoms.'
+              : '- قد تحدث آثار خفيفة مثل اضطراب المعدة أو الصداع أو الدوار حسب الجرعة وحساسية الجسم.\n- أوقف الاستخدام واستشر الطبيب فوراً عند ظهور طفح جلدي أو تورم أو ضيق تنفس أو أعراض غير معتادة.',
+        );
+      }
+      if (primary.redFlags.trim().isNotEmpty) {
+        sb.writeln();
+        sb.writeln(
+          isEn
+              ? '🚨 **Stop and seek urgent care if:** ${primary.redFlags.trim()}'
+              : '🚨 **أوقف الدواء وراجع الطبيب فوراً عند:** ${primary.redFlags.trim()}',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    // 3. Timing & Dosage
+    if (intent == 'timing_dosage') {
+      sb.writeln(
+        isEn
+            ? '**Best Time & How to Take ${primary.title}:**'
+            : '**أفضل وقت وطريقة تناول ${primary.title}:**',
+      );
+      sb.writeln();
+      final smartTip = _smartDrugTimingTip('${primary.title} ${primary.englishTerm}', isEn);
+      if (smartTip != null) {
+        sb.writeln(smartTip);
+      }
+      final matched = allLines
+          .where((l) => RegExp(r'(جرعه|وجب|اكل|طعام|صباح|مساء|قبل|بعد|يوميا|ساعات|dose|dosage|meal|food|morning|evening|daily)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      for (final line in matched) {
+        sb.writeln('- $line');
+      }
+      if (smartTip == null && matched.isEmpty) {
+        sb.writeln(
+          isEn
+              ? '- Follow the exact schedule printed on your prescription (take at consistent times daily).\n- Do not double a missed dose; consult your doctor or pharmacist before adjusting timing or dose.'
+              : '- التزم بالمواعيد المحددة في وصفتك الطبية واحرص على تناوله في نفس التوقيت يومياً.\n- لا تضاعف الجرعة عند النسيان، واستشر الطبيب أو الصيدلي قبل تعديل الجرعة أو التوقيت.',
+        );
+      }
+      sb.writeln(
+        isEn
+            ? '\n- *Final dosage must always be confirmed by your physician based on age, weight, and kidney/liver function.*'
+            : '\n- *تُحدَّد الجرعة النهائية دائماً من قِبل الطبيب حسب العمر والوزن ووظائف الكلى والكبد.*',
+      );
+      return sb.toString().trim();
+    }
+
+    // 4. Diagnosis & Tests
+    if (intent == 'diagnosis') {
+      sb.writeln(
+        isEn
+            ? '**Diagnosis & Recommended Tests for ${primary.title}:**'
+            : '**التشخيص والفحوصات المطلوبة لـ ${primary.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines
+          .where((l) => RegExp(r'(تشخيص|فحص|تحليل|اشعه|تخطيط|مخبر|دم|بول|سونار|diagnos|test|lab|x-ray|ecg|cbc)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      if (matched.isNotEmpty) {
+        for (int i = 0; i < matched.length; i++) {
+          sb.writeln('${i + 1}. ${matched[i]}');
+        }
+      } else {
+        sb.writeln(
+          isEn
+              ? '1. **Clinical History & Physical Exam:** The doctor evaluates symptom duration, severity, and vital signs.\n2. **Targeted Lab / Imaging Tests:** Chosen based on your presentation (such as CBC, CRP, urinalysis, or imaging if indicated).'
+              : '1. **التاريخ المرضي والفحص السريري:** يقيّم الطبيب مدة الأعراض وشدتها والعلامات الحيوية.\n2. **الفحوصات المخبرية أو التصويرية الموجهة:** تُطلب بحسب حالتك (مثل صورة الدم CBC، مؤشر الالتهاب، فحص البول، أو الأشعة عند الحاجة).',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    // 5. Diet & Lifestyle
+    if (intent == 'diet_lifestyle') {
+      sb.writeln(
+        isEn
+            ? '**Diet & Lifestyle Guidance for ${primary.title}:**'
+            : '**التغذية ونمط الحياة المناسب لـ ${primary.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines
+          .where((l) => RegExp(r'(غذاء|طعام|اكل|سوائل|ماء|ملح|سكر|دهون|رياضه|راحه|نوم|تدخين|diet|food|fluid|water|rest|lifestyle)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      if (matched.isNotEmpty) {
+        for (final line in matched) {
+          sb.writeln('- $line');
+        }
+      } else {
+        sb.writeln(
+          isEn
+              ? '- **Hydration & Rest:** Maintain adequate water/warm fluids and proper sleep to support recovery.\n- **Balanced Nutrition:** Focus on whole, light meals and limit excess sugar, salt, fried foods, and smoking/caffeine if they aggravate symptoms.'
+              : '- **السوائل والراحة:** احرص على شرب كمية كافية من الماء والسوائل الدافئة وأخذ قسط كافٍ من الراحة.\n- **تغذية متوازنة:** ركّز على الوجبات الخفيفة المتوازنة وقلّل السكريات والملح والأطعمة الدسمة والحارة والتدخين إذا كانت تزيد الأعراض.',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    // 6. Duration & Prognosis
+    if (intent == 'duration_prognosis') {
+      sb.writeln(
+        isEn
+            ? '**Expected Duration & Recovery for ${primary.title}:**'
+            : '**المدة المتوقعة ومسار التعافي لـ ${primary.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines
+          .where((l) => RegExp(r'(ايام|اسبوع|اسابيع|مده|يستمر|مزمن|يتحسن|شفاء|days|week|duration|chronic|recover)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      if (matched.isNotEmpty) {
+        for (final line in matched) {
+          sb.writeln('- $line');
+        }
+      } else {
+        sb.writeln(
+          isEn
+              ? '- Recovery time depends on the underlying cause, overall health, and adherence to medical care.\n- **Rule of thumb:** If symptoms do not start improving within **3–5 days** or worsen at any time, schedule a medical reassessment.'
+              : '- تعتمد مدة التحسن على السبب الأساسي والحالة الصحية العامة والالتزام بالخطة العلاجية.\n- **قاعدة عملية:** إذا لم يبدأ التحسن خلال **3 إلى 5 أيام** أو ساءت الأعراض في أي وقت، يُنصح بمراجعة الطبيب لإعادة التقييم.',
+        );
+      }
+      return sb.toString().trim();
+    }
+
+    // 7. Causes
+    if (intent == 'causes') {
+      sb.writeln(
+        isEn
+            ? '**Main Causes & Risk Factors of ${primary.title}:**'
+            : '**أبرز أسباب وعوامل خطر ${primary.title}:**',
+      );
+      sb.writeln();
+      final matched = allLines
+          .where((l) => RegExp(r'(الاسباب|سبب|تسببها|ينتج عن|عوامل|عدوي|فيروس|بكتيريا|وراث|cause|factor|trigger|due to)')
+              .hasMatch(_normAr(l)))
+          .toList();
+      final chosen = matched.isNotEmpty ? matched : allLines.take(2).toList();
+      for (int i = 0; i < chosen.length; i++) {
+        sb.writeln('${i + 1}. ${chosen[i]}');
+      }
+      return sb.toString().trim();
+    }
+
+    // 8. Red Flags
     if (intent == 'red_flags') {
       sb.writeln(
         isEn
@@ -738,12 +1121,16 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
+    // 9. Treatment
     if (intent == 'treatment') {
       sb.writeln(
         isEn ? '**Management & Care for ${primary.title}:**' : '**العلاج والتعامل الطبي مع ${primary.title}:**',
       );
       sb.writeln();
-      final matched = allLines.where((l) => RegExp(r'(علاج|الإدارة|الرعاية|التعامل|الوقاية|دواء|تخفيف|تجنب|treatment|manage|care)').hasMatch(l.toLowerCase())).toList();
+      final matched = allLines
+          .where((l) => RegExp(r'(علاج|الاداره|الرعايه|التعامل|الوقايه|دواء|تخفيف|تجنب|treatment|manage|care)')
+              .hasMatch(_normAr(l)))
+          .toList();
       final chosen = matched.isNotEmpty ? matched : allLines.take(3).toList();
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
@@ -764,12 +1151,16 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
+    // 10. Prevention
     if (intent == 'prevention') {
       sb.writeln(
         isEn ? '**How to Prevent ${primary.title}:**' : '**طرق الوقاية من ${primary.title}:**',
       );
       sb.writeln();
-      final matched = allLines.where((l) => RegExp(r'(الوقاية|تجنب|نصائح|الغذاء|نمط|prevent|avoid|lifestyle)').hasMatch(l.toLowerCase())).toList();
+      final matched = allLines
+          .where((l) => RegExp(r'(الوقايه|تجنب|نصائح|الغذاء|نمط|لقاح|تطعيم|نظافه|prevent|avoid|lifestyle|vaccine)')
+              .hasMatch(_normAr(l)))
+          .toList();
       final chosen = matched.isNotEmpty ? matched : allLines.reversed.take(2).toList().reversed.toList();
       for (int i = 0; i < chosen.length; i++) {
         sb.writeln('${i + 1}. ${chosen[i]}');
@@ -777,12 +1168,16 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
+    // 11. Symptoms
     if (intent == 'symptoms') {
       sb.writeln(
         isEn ? '**Key Symptoms of ${primary.title}:**' : '**أبرز أعراض ${primary.title}:**',
       );
       sb.writeln();
-      final matched = allLines.where((l) => RegExp(r'(الأعراض|العلامات|التعريف|symptom|sign)').hasMatch(l.toLowerCase())).toList();
+      final matched = allLines
+          .where((l) => RegExp(r'(الاعراض|العلامات|التعريف|يشعر|الم|حمى|سعال|symptom|sign)')
+              .hasMatch(_normAr(l)))
+          .toList();
       final chosen = matched.isNotEmpty ? matched : allLines.take(3).toList();
       for (final line in chosen) {
         sb.writeln('- $line');
@@ -798,9 +1193,9 @@ class MedicalRagService {
       return sb.toString().trim();
     }
 
-    // General or Multi-Symptom synthesis: cover ALL matched chunks cleanly!
-    final maxLinesPerChunk = chunks.length > 1 ? 2 : (isDetailed ? 6 : 4);
-    final chunksToShow = hasSyndromeIntro ? chunks.take(1).toList() : chunks.take(3).toList();
+    // 12. General or Multi-Symptom synthesis (strictly 1 chunk on follow-up!)
+    final maxLinesPerChunk = chunks.length > 1 && !isFollowUp ? 2 : (isDetailed ? 6 : 4);
+    final chunksToShow = (hasSyndromeIntro || isFollowUp) ? chunks.take(1).toList() : chunks.take(3).toList();
 
     for (int idx = 0; idx < chunksToShow.length; idx++) {
       final c = chunksToShow[idx];
@@ -816,7 +1211,6 @@ class MedicalRagService {
       }
     }
 
-    // Merge unique red flags from all matched symptoms
     final redFlags = chunksToShow
         .map((c) => c.redFlags.trim())
         .where((r) => r.isNotEmpty)
@@ -831,38 +1225,135 @@ class MedicalRagService {
       );
     }
 
-    return sb.toString().trim();
+    final candidate = sb.toString().trim();
+
+    // Anti-Repetition Guard: if a follow-up produced nearly identical text to the previous assistant turn,
+    // surface remaining unseen details from the record instead of repeating!
+    if (isFollowUp && lastReply.isNotEmpty && _textOverlapRatio(candidate, lastReply) > 0.78) {
+      final unseenLines = allLines.where((l) => _textOverlapRatio(l, lastReply) < 0.65).toList();
+      if (unseenLines.isNotEmpty) {
+        final fresh = StringBuffer();
+        fresh.writeln(isEn ? '**Additional Details on ${primary.title}:**' : '**تفاصيل إضافية حول ${primary.title}:**');
+        fresh.writeln();
+        for (final l in unseenLines.take(3)) {
+          fresh.writeln('- $l');
+        }
+        if (primary.redFlags.trim().isNotEmpty) {
+          fresh.writeln();
+          fresh.writeln(
+            isEn
+                ? '⚠️ **When to seek urgent care:** ${primary.redFlags.trim()}'
+                : '⚠️ **متى تراجع الطبيب فوراً:** ${primary.redFlags.trim()}',
+          );
+        }
+        return fresh.toString().trim();
+      }
+    }
+
+    return candidate;
   }
 
+  /// أزرار متابعة ذكية وديناميكية: تخفي تلقائياً أي سؤال سبق طرحه في نفس المحادثة وتعرض بدائل جديدة
   static List<String> _buildSuggestedFollowUps({
     required String category,
     String? ocrType,
     required String intent,
     required bool inEnglish,
+    List<Map<String, String>> history = const [],
+    String currentQuery = '',
   }) {
+    final List<String> pool;
     if (ocrType == 'lab_report' || category == 'الفحوصات') {
-      return inEnglish
-          ? ['How can I improve these levels?', 'What follow-up tests are needed?', 'When should I see a doctor?']
-          : ['كيف أحسّن هذه النتائج؟', 'ما الفحوصات المكملة؟', 'متى أراجع الطبيب؟'];
+      pool = inEnglish
+          ? [
+              'How can I improve these levels?',
+              'What follow-up tests are needed?',
+              'When should I see a doctor?',
+              'What foods should I eat or avoid?',
+            ]
+          : [
+              'كيف أحسّن هذه النتائج؟',
+              'ما الفحوصات المكملة؟',
+              'متى أراجع الطبيب؟',
+              'ما الأكل المسموح والممنوع؟',
+            ];
+    } else if (ocrType == 'medication' || category == 'الأدوية العامة') {
+      pool = inEnglish
+          ? [
+              'What are the side effects?',
+              'Any drug interactions?',
+              'Best time to take it?',
+              'When should I see a doctor?',
+            ]
+          : [
+              'ما هي الآثار الجانبية؟',
+              'هل له تداخلات دوائية؟',
+              'ما أفضل وقت لتناوله؟',
+              'متى أراجع الطبيب؟',
+            ];
+    } else if (intent == 'treatment') {
+      pool = inEnglish
+          ? [
+              'How to prevent it?',
+              'What are its main symptoms?',
+              'How is it diagnosed?',
+              'How long does it last?',
+              'When to visit a doctor?',
+            ]
+          : [
+              'كيف أقي نفسي منه؟',
+              'ما هي أعراضه؟',
+              'كيف يُشخّص؟',
+              'كم يستمر عادةً؟',
+              'متى أراجع الطبيب؟',
+            ];
+    } else if (intent == 'prevention') {
+      pool = inEnglish
+          ? [
+              'What is its treatment?',
+              'What are its causes?',
+              'What are its main symptoms?',
+              'When to visit a doctor?',
+            ]
+          : [
+              'ماهو علاجه؟',
+              'ما هي أسبابه؟',
+              'ما هي أعراضه؟',
+              'متى أراجع الطبيب؟',
+            ];
+    } else {
+      pool = inEnglish
+          ? [
+              'What is its treatment?',
+              'How to prevent it?',
+              'What are its causes?',
+              'How is it diagnosed?',
+              'When to visit a doctor?',
+            ]
+          : [
+              'ماهو علاجه؟',
+              'كيف أقي نفسي منه؟',
+              'ما هي أسبابه؟',
+              'كيف يُشخّص؟',
+              'متى أراجع الطبيب؟',
+            ];
     }
-    if (ocrType == 'medication' || category == 'الأدوية العامة') {
-      return inEnglish
-          ? ['What are the side effects?', 'Any drug interactions?', 'Best time to take it?']
-          : ['ما هي الآثار الجانبية؟', 'هل له تداخلات دوائية؟', 'ما أفضل وقت لتناوله؟'];
+
+    // Collect all normalized user questions already asked in this chat
+    final askedNorm = <String>{_normAr(currentQuery)};
+    for (final msg in history) {
+      if ((msg['role'] ?? '') == 'user') {
+        final c = _normAr(msg['content'] ?? '');
+        if (c.isNotEmpty) askedNorm.add(c);
+      }
     }
-    if (intent == 'treatment') {
-      return inEnglish
-          ? ['How to prevent it?', 'What are its main symptoms?', 'When to visit a doctor?']
-          : ['كيف أقي نفسي منه؟', 'ما هي أعراضه؟', 'متى أراجع الطبيب؟'];
-    }
-    if (intent == 'prevention') {
-      return inEnglish
-          ? ['What is its treatment?', 'What are its causes?', 'When to visit a doctor?']
-          : ['ماهو علاجه؟', 'ما هي أسبابه؟', 'متى أراجع الطبيب؟'];
-    }
-    return inEnglish
-        ? ['What is its treatment?', 'How to prevent it?', 'When to visit a doctor?']
-        : ['ماهو علاجه؟', 'كيف أقي نفسي منه؟', 'متى أراجع الطبيب؟'];
+
+    final filtered = pool.where((chip) {
+      final cn = _normAr(chip);
+      return !askedNorm.any((a) => a == cn || (a.length >= 6 && (a.contains(cn) || cn.contains(a))));
+    }).toList();
+
+    return filtered.take(3).toList();
   }
 
   static Map<String, dynamic> generateReply({
