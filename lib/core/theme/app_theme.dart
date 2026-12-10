@@ -8,6 +8,7 @@ class AppTheme {
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'NotoSansArabic',
       brightness: Brightness.light,
       scaffoldBackgroundColor: const Color(0xFFF8FAFC),
       primaryColor: primaryBlue,
@@ -31,6 +32,7 @@ class AppTheme {
   static ThemeData get darkTheme {
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'NotoSansArabic',
       brightness: Brightness.dark,
       scaffoldBackgroundColor: const Color(0xFF0B1120),
       primaryColor: accentCyan,

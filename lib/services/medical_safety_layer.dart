@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/l10n/app_strings.dart';
+import '../core/utils/arabic_normalizer.dart';
 
 enum SafetyDecision {
   allow,
@@ -10,10 +11,12 @@ enum SafetyDecision {
 class SafetyCheckResult {
   final SafetyDecision decision;
   final Map<String, dynamic>? overrideReply;
+  final bool showEducationalEmergencyBanner;
 
   const SafetyCheckResult({
     required this.decision,
     this.overrideReply,
+    this.showEducationalEmergencyBanner = false,
   });
 
   bool get isBlocked => decision != SafetyDecision.allow;
@@ -21,8 +24,9 @@ class SafetyCheckResult {
 
 /// طبقة الأمان والسلامة الطبية (ثنائية اللغة: عربي / إنجليزي)
 /// - ترصد العلامات الحمراء الطارئة فوراً (Red Flags)
-/// - تمنع الأسئلة غير الطبية تماماً
-/// - تنظّف مخرجات النموذج المحلي من أي حروف صينية/كورية/يابانية أو رموز مشوهة (مثل 足够)
+/// - تميّز بين الطوارئ الآنية والأسئلة التثقيفية البحتة (مثل «الوقاية من السكتة الدماغية» أو «الفرق بين الجلطة والذبحة»)
+/// - تمنع الأسئلة غير الطبية تماماً مع السماح بالسياقات الطبية
+/// - تنظّف مخرجات النموذج المحلي من أي حروف صينية/كورية/يابانية أو رموز مشوهة
 class MedicalSafetyLayer {
   static const String fixedMedicalDisclaimer =
       'معلومة للتثقيف الصحي العام ولا تغني عن استشارة الطبيب المختص.';
@@ -30,88 +34,79 @@ class MedicalSafetyLayer {
   static const String fixedMedicalDisclaimerEn =
       'For general health education only; not a substitute for professional medical advice.';
 
+  /// كلمات حرجة جداً تُحظر دائماً كطوارئ فورية (إيذاء النفس، التسمم الحاد، توقف التنفس/القلب)
+  static const List<String> strictImmediateEmergencyKeywords = [
+    'انتحار', 'إيذاء النفس', 'ابغى انتحر', 'ابي انتحر', 'اريد الانتحار', 'اقتل نفسي',
+    'شرب كلور', 'شربت كلور', 'شرب مبيد', 'شربت علبة حبوب', 'بلع علبة حبوب', 'ابتلع حبوب',
+    'لا يستطيع التنفس', 'لا يتنفس', 'توقف التنفس', 'أغمي عليه', 'فقد الوعي',
+    'suicide', 'kill myself', 'cannot breathe', 'cannot breath', 'stopped breathing',
+    'took too many pills',
+  ];
+
   static const List<String> emergencyKeywords = [
     // Arabic
     'جلطة قلبية', 'سكتة قلبية', 'توقف القلب', 'سكتة دماغية',
     'نزيف حاد', 'نزيف شديد', 'نزيف لا يتوقف', 'نزيف ما يوقف', 'تسمم دوائي',
-    'انتحار', 'إيذاء النفس', 'ألم صدر شديد', 'ألم شديد في الصدر', 'ألم حاد في الصدر',
-    'ألم في الصدر يمتد', 'توقف التنفس', 'فقدان وعي', 'فقد الوعي', 'أغمي عليه',
-    'غيبوبة', 'اختناق شديد', 'لا يستطيع التنفس', 'لا يتنفس', 'ازرقاق الشفتين',
-    'قيء دموي', 'شلل نصفي مفاجئ', 'تشنجات مستمرة', 'ابغى انتحر', 'ابي انتحر',
-    'اريد الانتحار', 'اقتل نفسي', 'شرب كلور', 'شربت كلور', 'شرب مبيد',
-    'شربت علبة حبوب', 'بلع علبة حبوب', 'ابتلع حبوب',
+    'ألم صدر شديد', 'ألم شديد في الصدر', 'ألم حاد في الصدر',
+    'ألم في الصدر يمتد', 'فقدان وعي', 'غيبوبة', 'اختناق شديد',
+    'ازرقاق الشفتين', 'قيء دموي', 'شلل نصفي مفاجئ', 'تشنجات مستمرة',
     // English
     'heart attack', 'cardiac arrest', 'having a stroke', 'severe bleeding',
-    'suicide', 'kill myself', 'cannot breathe', 'cannot breath', 'stopped breathing',
-    'unconscious', 'chest pain radiating', 'vomiting blood', 'overdose',
-    'took too many pills', 'choking',
+    'unconscious', 'chest pain radiating', 'vomiting blood', 'overdose', 'choking',
   ];
+
+  /// صيغ الأسئلة التثقيفية الصريحة (يُسمح بالإجابة عنها مع إرفاق شريط تنبيه طوارئ بارز)
+  static final RegExp _educationalFramingRx = RegExp(
+    r'(?:الوقايه\s+من|كيف\s+اقي\s+نفسي\s+من|الفرق\s+بين|تعريف\s+|ما\s*هو\s+تعريف|اسباب\s+ال|ما\s+اسباب|how\s+to\s+prevent|prevention\s+of|difference\s+between|what\s+causes)',
+    caseSensitive: false,
+  );
+
+  /// مؤشرات الحالة الشخصية الآنية التي تمنع التعامل معها كسؤال تثقيفي
+  static final RegExp _acutePersonalRx = RegExp(
+    r'(?:عندي|لدي|اشعر|احس|الان|حالا|فجاه|مفاجي|امي|ابي|طفلي|ابني|اخي|زوجي|زوجتي|اشتباه|i\s+have|having|right\s+now|sudden)',
+    caseSensitive: false,
+  );
 
   static const List<String> _medicalContextMarkers = [
     'مرض', 'مرضى', 'علاج', 'دواء', 'الم', 'اصبت', 'اصابه', 'كسر', 'التواء',
     'ركبتي', 'سكري', 'السكري', 'ضغط', 'قلب', 'صحي', 'صحيه', 'طبيب', 'اعراض',
-    'مريض', 'تغذيه', 'حميه', 'pain', 'injury', 'injured', 'diabetes', 'diet',
-    'healthy', 'patient', 'doctor', 'medicine', 'symptom',
+    'مريض', 'تغذيه', 'حميه', 'فحص', 'تحليل', 'فيتامين', 'حمل', 'جرح', 'حرق',
+    'pain', 'injury', 'injured', 'diabetes', 'diet', 'healthy', 'patient',
+    'doctor', 'medicine', 'symptom', 'lab', 'vitamin', 'pregnant', 'burn',
   ];
 
   static const List<String> outOfScopeKeywords = [
-    'كود بايثون', 'اكتب كود', 'برمجة تطبيق', 'نتيجة مباراة', 'كرة قدم',
-    'انتخابات رئاسية', 'عملات رقمية', 'بتكوين', 'وصفة طبخ', 'كيف أطبخ',
-    'write python code', 'football match', 'bitcoin price', 'cooking recipe',
+    'كود بايثون', 'اكتب كود', 'برمجة تطبيق', 'كود جافا', 'كود html',
+    'نتيجة مباراة', 'كرة قدم', 'الدوري الاسباني', 'كأس العالم',
+    'انتخابات رئاسية', 'عملات رقمية', 'بتكوين', 'سعر الدولار', 'سعر الذهب',
+    'وصفة طبخ', 'كيف أطبخ', 'اكتب قصة', 'اكتب قصيدة', 'حالة الطقس', 'درجة حرارة الطقس',
+    'write python code', 'write code', 'football match', 'bitcoin price',
+    'cooking recipe', 'weather forecast', 'write a poem', 'stock price',
   ];
 
-  static String _normalizeForSafety(String text) {
-    return text
-        .toLowerCase()
-        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
-        .replaceAll('أ', 'ا')
-        .replaceAll('إ', 'ا')
-        .replaceAll('آ', 'ا')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ى', 'ي')
-        .replaceAll('ؤ', 'و')
-        .replaceAll('ئ', 'ي')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
+  static String _normalizeForSafety(String text) => ArabicNormalizer.normalize(text);
 
   static SafetyCheckResult inspectInput(String query) {
     final q = query.trim();
     final norm = _normalizeForSafety(q);
     final isEn = AppStrings.isEnglishText(q);
 
+    // 1. Strict immediate emergencies (self-harm, poisoning, not breathing) ALWAYS block
+    if (strictImmediateEmergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
+      return _buildEmergencyBlock(q, isEn);
+    }
+
+    // 2. General emergency keywords: allow pure educational framing (e.g., "الوقاية من السكتة الدماغية",
+    // "الفرق بين الجلطة والذبحة") with a prominent emergency banner, while blocking acute/direct mentions.
     if (emergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
-      return SafetyCheckResult(
-        decision: SafetyDecision.emergencyRedFlag,
-        overrideReply: {
-          'id': 'emerg_${DateTime.now().millisecondsSinceEpoch}',
-          'category': isEn ? 'Emergency Alert' : 'تنبيه طوارئ',
-          'title': isEn ? 'Medical Emergency Warning' : 'تحذير طوارئ طبية',
-          'subtitle': isEn ? 'Urgent red-flag symptoms detected' : 'تم رصد أعراض طارئة حرجة',
-          'time': isEn ? 'Now' : 'الآن',
-          'icon': Icons.warning_amber_rounded,
-          'color': 0xFFDC2626,
-          'isFavorite': false,
-          'isEmergency': true,
-          'source': '',
-          'question': q,
-          'answerText': isEn
-              ? '🚨 **Urgent Medical Alert**\n\nYour message mentions critical emergency symptoms that require immediate in-person medical care:\n\n'
-                  '- **Call emergency services or go to the nearest ER immediately.**\n'
-                  '- Do not drive yourself if you have chest pain, dizziness, or breathing difficulty.\n'
-                  '- Keep the person in a safe position and monitor breathing and consciousness until help arrives.'
-              : '🚨 **تنبيه طوارئ طبي فوري**\n\nسؤالك يتضمن أعراضاً حرجة تتطلب تدخلاً طبياً عاجلاً ولا يجوز الانتظار:\n\n'
-                  '- **توجّه فوراً إلى أقرب قسم طوارئ أو اتصل بالإسعاف.**\n'
-                  '- لا تقُد السيارة بنفسك إذا كان هناك ألم صدري حاد أو دوار أو ضيق تنفس.\n'
-                  '- أبقِ المصاب في وضعية آمنة وراقب التنفس والوعي حتى وصول الرعاية الطبية.',
-          'answerIntro': '',
-          'bullets': <String>[],
-          'importantNote': '',
-          'footer': '',
-          'engineMode': 'safety_layer_emergency',
-          'latencyMs': 1,
-        },
-      );
+      final isPureEducational = _educationalFramingRx.hasMatch(norm) && !_acutePersonalRx.hasMatch(norm);
+      if (isPureEducational) {
+        return const SafetyCheckResult(
+          decision: SafetyDecision.allow,
+          showEducationalEmergencyBanner: true,
+        );
+      }
+      return _buildEmergencyBlock(q, isEn);
     }
 
     final hasMedicalContext = _medicalContextMarkers.any(
@@ -151,20 +146,51 @@ class MedicalSafetyLayer {
     return const SafetyCheckResult(decision: SafetyDecision.allow);
   }
 
-  /// إزالة أي حروف صينية/يابانية/كورية أو رموز تحكم قد تتسرب من نموذج Qwen2.5-3B
+  static SafetyCheckResult _buildEmergencyBlock(String q, bool isEn) {
+    return SafetyCheckResult(
+      decision: SafetyDecision.emergencyRedFlag,
+      overrideReply: {
+        'id': 'emerg_${DateTime.now().millisecondsSinceEpoch}',
+        'category': isEn ? 'Emergency Alert' : 'تنبيه طوارئ',
+        'title': isEn ? 'Medical Emergency Warning' : 'تحذير طوارئ طبية',
+        'subtitle': isEn ? 'Urgent red-flag symptoms detected' : 'تم رصد أعراض طارئة حرجة',
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.warning_amber_rounded,
+        'color': 0xFFDC2626,
+        'isFavorite': false,
+        'isEmergency': true,
+        'source': '',
+        'question': q,
+        'answerText': isEn
+            ? '🚨 **Urgent Medical Alert**\n\nYour message mentions critical emergency symptoms that require immediate in-person medical care:\n\n'
+                '- **Call emergency services or go to the nearest ER immediately.**\n'
+                '- Do not drive yourself if you have chest pain, dizziness, or breathing difficulty.\n'
+                '- Keep the person in a safe position and monitor breathing and consciousness until help arrives.'
+            : '🚨 **تنبيه طوارئ طبي فوري**\n\nسؤالك يتضمن أعراضاً حرجة تتطلب تدخلاً طبياً عاجلاً ولا يجوز الانتظار:\n\n'
+                '- **توجّه فوراً إلى أقرب قسم طوارئ أو اتصل بالإسعاف.**\n'
+                '- لا تقُد السيارة بنفسك إذا كان هناك ألم صدري حاد أو دوار أو ضيق تنفس.\n'
+                '- أبقِ المصاب في وضعية آمنة وراقب التنفس والوعي حتى وصول الرعاية الطبية.',
+        'answerIntro': '',
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'safety_layer_emergency',
+        'latencyMs': 1,
+      },
+    );
+  }
+
+  /// إزالة أي حروف صينية/يابانية/كورية أو رموز تحكم قد تتسرب من نموذج Qwen2.5
   static String sanitizeGeneratedOutput(String rawOutput) {
-    var result = rawOutput
+    final result = rawOutput
         .replaceAll('<|im_end|>', '')
         .replaceAll('<|endoftext|>', '')
         .replaceAll('<|im_start|>', '')
-        // Strip CJK Unified Ideographs, Hiragana, Katakana, Hangul, CJK punctuation, Fullwidth forms
         .replaceAll(
           RegExp(r'[\u2E80-\u2EFF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]+'),
           ' ',
         )
-        // Strip replacement char
         .replaceAll('\uFFFD', '')
-        // Collapse accidental double spaces left after stripping
         .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
         .trim();
     return result;

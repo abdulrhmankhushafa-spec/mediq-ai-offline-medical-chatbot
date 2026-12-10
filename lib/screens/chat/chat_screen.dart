@@ -299,6 +299,14 @@ class _ChatScreenState extends State<ChatScreen> {
                           AppStrings.scanSub,
                           style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
+                        const SizedBox(height: 4),
+                        Text(
+                          AppStrings.t(
+                            'لأعلى دقة: صوّر الجهة الإنجليزية لتقرير التحليل أو علبة الدواء بإضاءة جيدة.',
+                            'Best accuracy: photograph the English side of lab reports or medicine boxes in good light.',
+                          ),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7), fontWeight: FontWeight.w600),
+                        ),
                       ],
                     ),
                   ),
@@ -478,6 +486,95 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _openModeSelectorSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final current = appController.responseMode;
+    final modes = [
+      (
+        id: 'instant',
+        title: AppStrings.t('فوري (Instant)', 'Instant'),
+        sub: AppStrings.t('إجابة فورية خلال < 5 مللي ثانية من قاعدة المعرفة الموثّقة بدون استهلاك RAM', 'Sub-5ms verified offline KB answers with zero RAM overhead'),
+        icon: Icons.flash_on_rounded,
+        color: const Color(0xFF10B981),
+      ),
+      (
+        id: 'fast',
+        title: AppStrings.t('سريع (Fast — مُوصى به)', 'Fast (Recommended)'),
+        sub: AppStrings.t('إجابة سريرية موثّقة فورية مع استدعاء الذكاء المحلي للأسئلة الحرة فقط', 'Instant clinical KB answers + local AI only for open-ended queries'),
+        icon: Icons.bolt_rounded,
+        color: const Color(0xFF0284C7),
+      ),
+      (
+        id: 'detailed',
+        title: AppStrings.t('مفصّل (Detailed AI)', 'Detailed AI'),
+        sub: AppStrings.t('يضيف توضيحاً مخصصاً من النموذج المحلي (Qwen2.5) أسفل الإجابة الموثّقة', 'Adds tailored local AI (Qwen2.5) insight beneath verified references'),
+        icon: Icons.menu_book_rounded,
+        color: const Color(0xFF7C3AED),
+      ),
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF111C30) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                AppStrings.t('اختر وضع الإجابة الذكية', 'Select AI Response Mode'),
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              ...modes.map((m) {
+                final selected = current == m.id;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: selected ? m.color : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                        width: selected ? 1.5 : 1,
+                      ),
+                    ),
+                    tileColor: selected
+                        ? m.color.withOpacity(0.10)
+                        : (isDark ? Colors.white.withOpacity(0.03) : const Color(0xFFF8FAFC)),
+                    leading: Icon(m.icon, color: m.color),
+                    title: Text(m.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    subtitle: Text(m.sub, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                    trailing: selected ? Icon(Icons.check_circle_rounded, color: m.color) : null,
+                    onTap: () {
+                      appController.setResponseMode(m.id);
+                      Navigator.pop(ctx);
+                    },
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // ListenableBuilder ensures instant UI rebuilds on language, speed mode, theme, and LLM changes!
@@ -565,14 +662,14 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             actions: [
-              // 3-Mode Speed Toggle: Fast ⚡ -> Detailed 📖 -> Instant (5ms KB)
+              // Response Mode Selector Pill (opens clear explanation BottomSheet)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 child: InkWell(
-                  onTap: appController.cycleResponseMode,
+                  onTap: _openModeSelectorSheet,
                   borderRadius: BorderRadius.circular(20),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
                       color: modeColor.withOpacity(0.14),
                       borderRadius: BorderRadius.circular(20),
@@ -581,52 +678,22 @@ class _ChatScreenState extends State<ChatScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(modeIcon, size: 13, color: modeColor),
-                        const SizedBox(width: 3),
+                        const SizedBox(width: 4),
                         Text(
                           modeLabel,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w800,
                             color: modeColor,
                           ),
                         ),
+                        const SizedBox(width: 2),
+                        Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: modeColor),
                       ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 5),
-              // 1-Tap Bilingual Switch (EN / عربي)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: InkWell(
-                  onTap: appController.toggleLanguage,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white10 : const Color(0xFFE2E8F0).withOpacity(0.7),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Center(
-                      child: Text(
-                        appController.isArabic ? 'EN' : 'عربي',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0284C7),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (_exchanges.isNotEmpty)
-                IconButton(
-                  tooltip: AppStrings.t('تصدير ملخص زيارة الطبيب (PDF)', 'Doctor Visit Summary PDF'),
-                  onPressed: _exportDoctorVisitSummary,
-                  icon: const Icon(Icons.picture_as_pdf_rounded, size: 19, color: Color(0xFF0284C7)),
-                ),
               if (!showWelcome)
                 IconButton(
                   tooltip: AppStrings.newChat,
@@ -640,8 +707,42 @@ class _ChatScreenState extends State<ChatScreen> {
                     });
                     if (widget.onStartNewChat != null) widget.onStartNewChat!();
                   },
-                  icon: const Icon(Icons.edit_square, size: 19),
+                  icon: const Icon(Icons.edit_square, size: 20),
                 ),
+              PopupMenuButton<String>(
+                tooltip: AppStrings.t('المزيد', 'More'),
+                icon: const Icon(Icons.more_vert_rounded, size: 20),
+                onSelected: (val) {
+                  if (val == 'lang') {
+                    appController.toggleLanguage();
+                  } else if (val == 'pdf') {
+                    _exportDoctorVisitSummary();
+                  }
+                },
+                itemBuilder: (ctx) => [
+                  PopupMenuItem<String>(
+                    value: 'lang',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.translate_rounded, size: 18, color: Color(0xFF0284C7)),
+                        const SizedBox(width: 10),
+                        Text(appController.isArabic ? 'Switch to English' : 'التبديل للعربية'),
+                      ],
+                    ),
+                  ),
+                  if (_exchanges.isNotEmpty)
+                    PopupMenuItem<String>(
+                      value: 'pdf',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.picture_as_pdf_rounded, size: 18, color: Color(0xFF0284C7)),
+                          const SizedBox(width: 10),
+                          Text(AppStrings.t('تصدير ملخص للطبيب (PDF)', 'Export Doctor Summary (PDF)')),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(width: 2),
             ],
             bottom: llm.state == LlmLoadState.loading

@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'dart:typed_data';
+import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
 import 'semantic_embedder_service.dart';
 
@@ -181,16 +182,7 @@ class HybridRagEngine {
 
   /// 1. خوارزمية التجذير والتطبيع العربي الخفيف (Arabic Light Stemmer)
   static String lightStemArabic(String word) {
-    var w = word.trim().toLowerCase();
-    // Remove Arabic diacritics & tatweel
-    w = w.replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '');
-    // Orthographic normalization
-    w = w
-        .replaceAll('أ', 'ا')
-        .replaceAll('إ', 'ا')
-        .replaceAll('آ', 'ا')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ى', 'ي');
+    var w = ArabicNormalizer.normalize(word);
 
     if (w.length <= 3) return w;
 
@@ -364,13 +356,7 @@ class HybridRagEngine {
   }
 
   static String stripDiacritics(String input) {
-    return input
-        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
-        .replaceAll('أ', 'ا')
-        .replaceAll('إ', 'ا')
-        .replaceAll('آ', 'ا')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ى', 'ي');
+    return ArabicNormalizer.normalize(input);
   }
 
   /// كشف المتابعة الشامل بالقواعد اللغوية (الضمائر العائدة + أسماء الإشارة + مؤشرات المتابعة)
@@ -381,6 +367,35 @@ class HybridRagEngine {
         .replaceAll(RegExp(r'[؟?!.,،]'), '');
     final words = trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (words.isEmpty || words.length > 9) return false;
+
+    // Tokens that belong to follow-up / intent phrasing rather than a new medical entity
+    const followUpNonEntityTokens = {
+      'علاجه', 'علاجها', 'اعراضه', 'اعراضها', 'اسبابه', 'اسبابها', 'وقايه', 'وقايته', 'وقايتها',
+      'خطير', 'خطيره', 'اعالجه', 'اعالجها', 'اتعامل', 'معه', 'معها', 'جرعته', 'جرعتها',
+      'مضاعفاته', 'مضاعفاتها', 'فحوصاته', 'فحوصاتها', 'تشخيصه', 'تشخيصها', 'لتناوله', 'لتناولها',
+      'احسن', 'نتائج', 'بديله', 'بديلها', 'استخدامه', 'استخدامها', 'استعماله', 'استعمالها',
+      'تناوله', 'تناولها', 'اضراره', 'اضرارها', 'فوائده', 'فوائدها', 'تاثيره', 'تاثيرها',
+      'مكوناته', 'مكوناتها', 'فعاليته', 'فعاليتها', 'مفعوله', 'مفعولها', 'سعره', 'سعرها',
+      'خطورته', 'خطورتها', 'مخاطره', 'مخاطرها', 'تخزينه', 'تخزينها', 'حفظه', 'حفظها',
+      'هذا', 'هذه', 'ذلك', 'تلك', 'له', 'لها', 'به', 'بها', 'فيه', 'فيها', 'عليه', 'عليها',
+      'عنه', 'عنها', 'اليه', 'اليها', 'دوائه', 'دوائها', 'مضاعف', 'تشخيص', 'فحوص', 'جرعه',
+      'اثار', 'جانبي', 'جانبيه', 'تداخل', 'تفاعلات', 'تفاعل', 'يتعارض', 'دوائيه', 'دوائي',
+      'طريقه', 'استخدام', 'استعمال', 'يستخدم', 'يوخذ', 'قبل', 'بعد', 'اكل', 'مسموح', 'ممنوع',
+      'يستمر', 'يدوم', 'يشفي', 'مكمله', 'يناسب', 'ينفع', 'حامل', 'اطفال', 'بديل',
+      'يعالج', 'يشخص', 'عاده', 'ازور', 'dangerous', 'diagnosed', 'improve', 'these', 'levels',
+      'side', 'effect', 'effects', 'drug', 'interaction', 'interactions', 'any', 'best',
+      'time', 'take', 'follow', 'up', 'test', 'tests', 'allowed', 'food', 'foods', 'safe',
+      'pregnancy', 'alternative', 'alternatives', 'cure', 'use', 'prevention', 'when',
+      'should', 'see', 'long', 'does', 'last', 'them', 'this', 'that',
+    };
+    final namedEntityTokens = _meaningfulTokens(trimmed)
+        .where((t) => !followUpNonEntityTokens.contains(t))
+        .toSet();
+    // If the user explicitly names a medical entity (e.g., "ما هي أعراض فقر الدم وعلاجه؟" or "فقر الدم وأسبابه"),
+    // any pronoun like "علاجه" refers to THAT entity in the same sentence, NOT to the previous turn!
+    if (namedEntityTokens.isNotEmpty) {
+      return false;
+    }
 
     // 1) Explicit anaphoric follow-ups (always refer to previous topic via pronouns/demonstratives)
     const explicitAnaphoricMarkers = [
@@ -655,71 +670,69 @@ class HybridRagEngine {
       _extractMedicalQualifier(text);
 
   static ({String family, String code})? _extractMedicalQualifier(String text) {
-    final t = stripDiacritics(text)
-        .toLowerCase()
-        .replaceAll('أ', 'ا')
-        .replaceAll('إ', 'ا')
-        .replaceAll('آ', 'ا')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ى', 'ي');
+    final t = ArabicNormalizer.normalize(text);
     const endB = r'(?=$|\s|[؟?،,.:;!\)\]])';
+    final found = <({String family, String code})>[];
+
     // 1. Vitamin family
-    if (t.contains('فيتامين') || t.contains('vitamin')) {
-      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*12|ب\\s*12|12)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'b12');
+    if (t.contains('فيتامين') || t.contains('vitamin') || t.contains('فوليك') || t.contains('folic')) {
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*-?\\s*12|ب\\s*-?\\s*12|12)$endB').hasMatch(t)) {
+        found.add((family: 'vitamin', code: 'b12'));
       }
-      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*9|ب\\s*9)|فوليك|folic').hasMatch(t)) {
-        return (family: 'vitamin', code: 'b9');
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*-?\\s*9|ب\\s*-?\\s*9)|فوليك|folic').hasMatch(t)) {
+        found.add((family: 'vitamin', code: 'b9'));
       }
-      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*6|ب\\s*6)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'b6');
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*-?\\s*6|ب\\s*-?\\s*6)$endB').hasMatch(t)) {
+        found.add((family: 'vitamin', code: 'b6'));
       }
-      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*1|ب\\s*1)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'b1');
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*-?\\s*1|ب\\s*-?\\s*1)$endB').hasMatch(t)) {
+        found.add((family: 'vitamin', code: 'b1'));
       }
-      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*2|ب\\s*2)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'b2');
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*-?\\s*2|ب\\s*-?\\s*2)$endB').hasMatch(t)) {
+        found.add((family: 'vitamin', code: 'b2'));
       }
-      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*3|ب\\s*3)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'b3');
+      if (RegExp('(?:فيتامين|vitamin)\\s*(?:b\\s*-?\\s*3|ب\\s*-?\\s*3)$endB').hasMatch(t)) {
+        found.add((family: 'vitamin', code: 'b3'));
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:a|ا)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'a');
+        found.add((family: 'vitamin', code: 'a'));
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:c|ج|سي)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'c');
+        found.add((family: 'vitamin', code: 'c'));
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:d\\s*3?|د\\s*3?|دي)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'd');
+        found.add((family: 'vitamin', code: 'd'));
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:e|ه|اي)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'e');
+        found.add((family: 'vitamin', code: 'e'));
       }
       if (RegExp('(?:فيتامين|vitamin)\\s*(?:k|ك|كي)$endB').hasMatch(t)) {
-        return (family: 'vitamin', code: 'k');
+        found.add((family: 'vitamin', code: 'k'));
       }
     }
     // 2. Hepatitis family
     if (t.contains('كبد') || t.contains('hepatitis')) {
       if (RegExp('(?:الكبد|كبد|فيروسي|hepatitis)\\s*(?:a|ا)$endB').hasMatch(t)) {
-        return (family: 'hepatitis', code: 'a');
+        found.add((family: 'hepatitis', code: 'a'));
       }
       if (RegExp('(?:الكبد|كبد|فيروسي|hepatitis)\\s*(?:b|ب|بي)$endB').hasMatch(t)) {
-        return (family: 'hepatitis', code: 'b');
+        found.add((family: 'hepatitis', code: 'b'));
       }
       if (RegExp('(?:الكبد|كبد|فيروسي|hepatitis)\\s*(?:c|ج|سي)$endB').hasMatch(t)) {
-        return (family: 'hepatitis', code: 'c');
+        found.add((family: 'hepatitis', code: 'c'));
       }
     }
     // 3. Diabetes Type 1 vs Type 2
     if (t.contains('سكري') || t.contains('diabetes')) {
       if (RegExp(r'(النوع\s*الاول|النوع\s*1|نوع\s*1|type\s*1)').hasMatch(t)) {
-        return (family: 'diabetes_type', code: '1');
+        found.add((family: 'diabetes_type', code: '1'));
       }
       if (RegExp(r'(النوع\s*الثاني|النوع\s*2|نوع\s*2|type\s*2)').hasMatch(t)) {
-        return (family: 'diabetes_type', code: '2');
+        found.add((family: 'diabetes_type', code: '2'));
       }
     }
+    // If query compares 2+ qualifiers (e.g. "الفرق بين السكري النوع 1 والنوع 2"), don't lock to 1!
+    if (found.length == 1) return found.first;
     return null;
   }
 
@@ -729,7 +742,7 @@ class HybridRagEngine {
     required int topK,
     required bool isFollowUp,
   }) async {
-    final normalized = SemanticEmbedderService.normalizeText(effectiveQuery);
+    final normalized = ArabicNormalizer.normalizeForSearch(effectiveQuery);
     if (normalized.isEmpty) {
       return const HybridSearchResult(
         chunks: [],
@@ -838,7 +851,7 @@ class HybridRagEngine {
       if (vRank != null && vSim > 0.08) score += _weightVec / (_rrfK + vRank);
 
       final category = m['category']?.toString() ?? '';
-      final qLower = effectiveQuery.toLowerCase();
+      final qLower = normArQuery;
 
       // Direct Title vs Keywords distinction: matching the actual title/english_term
       // always beats an incidental mention in another record's keywords!
@@ -882,7 +895,7 @@ class HybridRagEngine {
       }
 
       // Direct canonical anchors ONLY when user explicitly mentions that symptom
-      if (id == 'sym_fever' && (qLower.contains('حمى') || qLower.contains('حرارة') || qLower.contains('سخون') || qLower.contains('fever'))) {
+      if (id == 'sym_fever' && (qLower.contains('حمي') || qLower.contains('حراره') || qLower.contains('سخون') || qLower.contains('fever'))) {
         score += 0.035;
       }
       if ((id == 'sym_chest_pain' || id == 'sym_chest_pain_diff') &&
@@ -890,23 +903,23 @@ class HybridRagEngine {
         score += 0.035;
       }
       if (id == 'dis_flu_covid' &&
-          (qLower.contains('زكام') || qLower.contains('برد') || qLower.contains('إنفلونزا') || qLower.contains('انفلونزا') || qLower.contains('flu'))) {
+          (qLower.contains('زكام') || qLower.contains('برد') || qLower.contains('انفلونزا') || qLower.contains('flu'))) {
         score += 0.035;
       }
 
       // Prevent specific infectious/GI diseases from hijacking unrelated bare-symptom queries
-      if (id == 'dis_typhoid' && !qLower.contains('تيفود') && !qLower.contains('تيفوئيد') && !qLower.contains('typhoid') && !qLower.contains('سالمونيلا')) {
+      if (id == 'dis_typhoid' && !qLower.contains('تيفود') && !qLower.contains('تيفوييد') && !qLower.contains('typhoid') && !qLower.contains('سالمونيلا')) {
         score -= 0.028;
       }
       if (id == 'dis_dengue' && !qLower.contains('ضنك') && !qLower.contains('dengue') && !qLower.contains('مفاصل') && !qLower.contains('طفح')) {
         score -= 0.022;
       }
-      if (id == 'dis_malaria' && !qLower.contains('ملاريا') && !qLower.contains('malaria') && !qLower.contains('قشعريرة')) {
+      if (id == 'dis_malaria' && !qLower.contains('ملاريا') && !qLower.contains('malaria') && !qLower.contains('قشعريره')) {
         score -= 0.022;
       }
       if ((id == 'dis_gastritis_gerd' || id == 'dis_peptic_ulcer') &&
-          !qLower.contains('معدة') && !qLower.contains('معده') && !qLower.contains('حرقان') &&
-          !qLower.contains('ارتجاع') && !qLower.contains('حموضة') && !qLower.contains('قرحة') &&
+          !qLower.contains('معده') && !qLower.contains('حرقان') &&
+          !qLower.contains('ارتجاع') && !qLower.contains('حموضه') && !qLower.contains('قرحه') &&
           !qLower.contains('gerd') && !qLower.contains('ulcer')) {
         score -= 0.026;
       }

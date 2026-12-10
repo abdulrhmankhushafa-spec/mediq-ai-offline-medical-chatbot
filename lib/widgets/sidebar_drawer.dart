@@ -20,8 +20,16 @@ class SidebarDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? const Color(0xFF0B1120) : const Color(0xFFF8FAFC);
+    final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
+    final textSecondary = isDark ? Colors.white70 : const Color(0xFF475569);
+    final textMuted = isDark ? Colors.white54 : const Color(0xFF64748B);
+    final borderCol = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+    final searchFill = isDark ? Colors.white.withOpacity(0.06) : Colors.white;
+
     return Container(
-      color: const Color(0xFF0B1120),
+      color: bgColor,
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -33,7 +41,7 @@ class SidebarDrawer extends StatelessWidget {
                   Expanded(
                     child: MediqLogo(
                       size: 40,
-                      forceDark: true,
+                      forceDark: isDark,
                       customSubtitle: AppStrings.appSubtitle,
                     ),
                   ),
@@ -41,7 +49,7 @@ class SidebarDrawer extends StatelessWidget {
                     tooltip: AppStrings.t('تبديل الوضع الداكن', 'Toggle Dark Mode'),
                     icon: Icon(
                       appController.isDarkMode ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,
-                      color: const Color(0xFF38BDF8),
+                      color: isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
                       size: 20,
                     ),
                     onPressed: appController.toggleTheme,
@@ -85,17 +93,17 @@ class SidebarDrawer extends StatelessWidget {
               Container(
                 height: 40,
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.06),
+                  color: searchFill,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white12),
+                  border: Border.all(color: borderCol),
                 ),
                 child: TextField(
                   onChanged: appController.setSearchQuery,
-                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                  style: TextStyle(color: textPrimary, fontSize: 12.5),
                   decoration: InputDecoration(
                     hintText: AppStrings.t('البحث في المحادثات...', 'Search chats...'),
-                    hintStyle: const TextStyle(color: Colors.white54, fontSize: 12),
-                    prefixIcon: const Icon(Icons.search_rounded, color: Colors.white54, size: 18),
+                    hintStyle: TextStyle(color: textMuted, fontSize: 12),
+                    prefixIcon: Icon(Icons.search_rounded, color: textMuted, size: 18),
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 10),
                   ),
@@ -161,16 +169,16 @@ class SidebarDrawer extends StatelessWidget {
                       active: selectedIndex == 5,
                       onTap: () => onSelectNav(5),
                     ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Divider(color: Colors.white12, height: 1),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Divider(color: borderCol, height: 1),
                     ),
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
                       child: Text(
                         AppStrings.t('آخر المحادثات:', 'Recent Chats:'),
-                        style: const TextStyle(
-                          color: Colors.white54,
+                        style: TextStyle(
+                          color: textMuted,
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
                         ),
@@ -192,7 +200,7 @@ class SidebarDrawer extends StatelessWidget {
                               c['title'].toString(),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              style: TextStyle(color: textSecondary, fontSize: 12),
                             ),
                           ),
                         ),
@@ -205,7 +213,7 @@ class SidebarDrawer extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'MEDIQ AI v1.7.4',
+                    'MEDIQ AI v1.8.0',
                     style: TextStyle(
                       color: Color(0xFF38BDF8),
                       fontSize: 11,
@@ -217,7 +225,7 @@ class SidebarDrawer extends StatelessWidget {
                     icon: const Icon(Icons.translate_rounded, size: 15, color: Color(0xFF38BDF8)),
                     label: Text(
                       appController.isArabic ? 'English' : 'العربية',
-                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                      style: TextStyle(color: textSecondary, fontSize: 11.5),
                     ),
                   ),
                 ],
@@ -235,10 +243,18 @@ class SidebarDrawer extends StatelessWidget {
     required bool active,
     required VoidCallback onTap,
   }) {
+    final isDark = appController.isDarkMode;
+    final activeBg = isDark
+        ? const Color(0xFF0284C7).withOpacity(0.22)
+        : const Color(0xFF0284C7).withOpacity(0.12);
+    final activeColor = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final idleColor = isDark ? Colors.white70 : const Color(0xFF475569);
+    final activeText = isDark ? Colors.white : const Color(0xFF0284C7);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
-        color: active ? const Color(0xFF0284C7).withOpacity(0.22) : Colors.transparent,
+        color: active ? activeBg : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
       ),
       child: ListTile(
@@ -248,13 +264,13 @@ class SidebarDrawer extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         leading: Icon(
           icon,
-          color: active ? const Color(0xFF38BDF8) : Colors.white70,
+          color: active ? activeColor : idleColor,
           size: 20,
         ),
         title: Text(
           title,
           style: TextStyle(
-            color: active ? Colors.white : Colors.white70,
+            color: active ? activeText : idleColor,
             fontSize: 13,
             fontWeight: active ? FontWeight.bold : FontWeight.w500,
           ),

@@ -1,5 +1,7 @@
 import 'dart:convert';
+import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
+import 'drug_interaction_service.dart';
 
 /// الملف الصحي الشخصي الذكي (محفوظ محلياً بالكامل في SQLite)
 /// يُستخدم تلقائياً لتخصيص النصائح الطبية وتحذير المستخدم عند تعارض دواء مع حساسيته أو أمراضه المزمنة.
@@ -69,18 +71,7 @@ class SmartHealthProfile {
         : 'ملف المستخدم الصحي: ${parts.join(" | ")}.';
   }
 
-  static String _norm(String s) {
-    return s
-        .toLowerCase()
-        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
-        .replaceAll('أ', 'ا')
-        .replaceAll('إ', 'ا')
-        .replaceAll('آ', 'ا')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ى', 'ي')
-        .replaceAll('ؤ', 'و')
-        .replaceAll('ئ', 'ي');
-  }
+  static String _norm(String s) => ArabicNormalizer.normalize(s);
 
   String get cacheFingerprint =>
       '${age}_${gender}_${isPregnant}_${chronicConditions.join(",")}_${drugAllergies.join(",")}_$currentMeds';
@@ -169,6 +160,19 @@ class SmartHealthProfile {
             ? '🚨 **Pregnancy Alert (Your Profile):** This medication may be unsafe during pregnancy — consult your OB/GYN before use.'
             : '🚨 **تنبيه حمل (من ملفك الصحي):** هذا الدواء قد لا يكون آمناً أثناء الحمل — استشيري طبيبتك قبل استخدامه.',
       );
+    }
+
+    // 4. Automatic Drug-Drug Interaction check against the user's saved currentMeds
+    if (currentMeds.trim().isNotEmpty) {
+      final interactions = DrugInteractionService.checkPair(currentMeds, textOrDrugName);
+      for (final inter in interactions) {
+        final icon = inter.severity == 'high' ? '🚨' : '⚠️';
+        warnings.add(
+          inEnglish
+              ? '$icon **Interaction With Your Current Meds (${inter.drugA} + ${inter.drugB}):** ${inter.summaryEn} ${inter.actionEn}'
+              : '$icon **تداخل مع أدويتك الحالية (${inter.drugA} + ${inter.drugB}):** ${inter.summaryAr} ${inter.actionAr}',
+        );
+      }
     }
 
     return warnings;

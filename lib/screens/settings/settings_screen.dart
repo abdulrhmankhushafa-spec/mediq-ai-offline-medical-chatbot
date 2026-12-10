@@ -197,7 +197,7 @@ class SettingsScreen extends StatelessWidget {
               ),
 
               const SizedBox(height: 14),
-              _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen2.5-3B)', 'Local AI Model (Qwen2.5-3B)')),
+              _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen2.5 1.5B / 3B)', 'Local AI Model (Qwen2.5 1.5B / 3B)')),
               MediqCard(
                 margin: const EdgeInsets.only(bottom: 10),
                 borderColor: llm.isReady
@@ -212,7 +212,7 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${AppStrings.t('الملف المستهدف:', 'Target file:')} ${LocalLlmService.targetModelFilename}',
+                      '${AppStrings.t('النموذج المدعوم:', 'Detected / Target:')} ${llm.detectedModelName}',
                       style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                     ),
                     if (llm.detectedModelPath != null) ...[
@@ -475,8 +475,10 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
+    final enteredPin = pinCtrl.text.trim();
+    pinCtrl.dispose();
     if (ok == true) {
-      await LocalAuthService.instance.setPin(pinCtrl.text.trim());
+      await LocalAuthService.instance.setPin(enteredPin);
       await appController.toggleLocalLock(true);
     }
   }

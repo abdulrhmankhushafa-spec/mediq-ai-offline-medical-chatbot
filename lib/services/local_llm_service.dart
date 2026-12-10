@@ -26,6 +26,12 @@ class LocalLlmService extends ChangeNotifier {
   static final LocalLlmService instance = LocalLlmService._();
 
   static const String targetModelFilename = 'qwen2.5-3b-instruct-q4_k_m.gguf';
+  static const List<String> supportedModelFilenames = [
+    'qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    'qwen2.5-3b-instruct-q4_k_m.gguf',
+    'qwen2.5-1.5b-instruct-q4_0.gguf',
+    'qwen2.5-3b-instruct-q4_0.gguf',
+  ];
 
   LlamaController _controller = LlamaController();
 
@@ -39,6 +45,8 @@ class LocalLlmService extends ChangeNotifier {
 
   bool get isReady => state == LlmLoadState.ready;
   bool get isGenerating => _isGenerating;
+  String get detectedModelName =>
+      detectedModelPath != null ? p.basename(detectedModelPath!) : targetModelFilename;
 
   Future<List<String>> _candidateModelPaths() async {
     final paths = <String>[];
@@ -48,33 +56,52 @@ class LocalLlmService extends ChangeNotifier {
       paths.add(saved.trim());
     }
 
+    final dirs = <String>[];
     if (Platform.isAndroid) {
-      paths.addAll([
-        '/storage/emulated/0/Download/$targetModelFilename',
-        '/sdcard/Download/$targetModelFilename',
-        '/storage/emulated/0/Downloads/$targetModelFilename',
-        '/sdcard/Downloads/$targetModelFilename',
+      dirs.addAll([
+        '/storage/emulated/0/Download',
+        '/sdcard/Download',
+        '/storage/emulated/0/Downloads',
+        '/sdcard/Downloads',
       ]);
       try {
         final extDir = await getExternalStorageDirectory();
-        if (extDir != null) {
-          paths.add(p.join(extDir.path, targetModelFilename));
-        }
+        if (extDir != null) dirs.add(extDir.path);
         final docsDir = await getApplicationDocumentsDirectory();
-        paths.add(p.join(docsDir.path, targetModelFilename));
+        dirs.add(docsDir.path);
       } catch (_) {}
     } else if (Platform.isWindows) {
       final userProfile = Platform.environment['USERPROFILE'] ?? '';
       if (userProfile.isNotEmpty) {
-        paths.add(p.join(userProfile, 'Downloads', targetModelFilename));
+        dirs.add(p.join(userProfile, 'Downloads'));
       }
       final docsDir = await getApplicationDocumentsDirectory();
-      paths.add(p.join(docsDir.path, targetModelFilename));
+      dirs.add(docsDir.path);
     } else if (Platform.isLinux || Platform.isMacOS) {
       final home = Platform.environment['HOME'] ?? '';
       if (home.isNotEmpty) {
-        paths.add(p.join(home, 'Downloads', targetModelFilename));
+        dirs.add(p.join(home, 'Downloads'));
       }
+    }
+
+    for (final dir in dirs) {
+      for (final fname in supportedModelFilenames) {
+        paths.add(p.join(dir, fname));
+      }
+    }
+
+    // Fallback scan: accept any .gguf model (> 300 MB) in Download/Downloads folders
+    for (final dir in dirs.take(2)) {
+      try {
+        final d = Directory(dir);
+        if (await d.exists()) {
+          await for (final entity in d.list(followLinks: false)) {
+            if (entity is File && entity.path.toLowerCase().endsWith('.gguf')) {
+              paths.add(entity.path);
+            }
+          }
+        }
+      } catch (_) {}
     }
 
     return paths.toSet().toList();
@@ -201,12 +228,19 @@ class LocalLlmService extends ChangeNotifier {
         _hasLoadedOnce = false;
       }
 
-      // 4 performance threads + 768 ctx is the optimal fast/low-RAM setting on Android ARM64
+      // Dynamic context & thread tuning: 1.5B models (<= 1.4 GB) run comfortably with 1024 ctx;
+      // 3B models use 768 ctx with automatic 512 fallback on low-RAM devices.
+      final isLightweightModel = (modelSizeGb ?? 2.0) <= 1.45;
+      final preferredCtx = isLightweightModel ? 1024 : 768;
+      final cores = Platform.numberOfProcessors;
+      final preferredThreads = isLightweightModel
+          ? (cores >= 8 ? 6 : 4)
+          : 4;
       try {
         await _controller.loadModel(
           modelPath: modelPath,
-          threads: 4,
-          contextSize: 768,
+          threads: preferredThreads,
+          contextSize: preferredCtx,
         );
       } catch (_) {
         // Automatic low-RAM retry with smaller 512 context

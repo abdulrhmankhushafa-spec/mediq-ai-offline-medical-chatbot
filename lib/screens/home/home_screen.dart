@@ -148,7 +148,35 @@ class HomeScreen extends StatelessWidget {
                           ),
                           if (chats.isNotEmpty)
                             TextButton(
-                              onPressed: () {
+                              onPressed: () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                    title: Text(AppStrings.t('تأكيد مسح السجل', 'Confirm Clear History')),
+                                    content: Text(
+                                      AppStrings.t(
+                                        'هل تريد حذف جميع المحادثات المحفوظة نهائياً؟ لا يمكن التراجع عن هذا الإجراء.',
+                                        'Permanently delete all saved conversations? This cannot be undone.',
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx, false),
+                                        child: Text(AppStrings.t('إلغاء', 'Cancel')),
+                                      ),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFFDC2626),
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        onPressed: () => Navigator.pop(ctx, true),
+                                        child: Text(AppStrings.t('حذف الكل', 'Delete All')),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed != true || !context.mounted) return;
                                 appController.clearAllChats();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -190,7 +218,12 @@ class HomeScreen extends StatelessWidget {
                           ),
                         )
                       else
-                        ...chats.map((chat) {
+                        ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: chats.length,
+                          itemBuilder: (context, index) {
+                            final chat = chats[index];
                           final accent = Color((chat['color'] as int?) ?? 0xFF0284C7);
                           final isFav = chat['isFavorite'] == true;
                           return Padding(
@@ -262,7 +295,8 @@ class HomeScreen extends StatelessWidget {
                               ),
                             ),
                           );
-                        }),
+                          },
+                        ),
                     ],
                   ],
                 ),

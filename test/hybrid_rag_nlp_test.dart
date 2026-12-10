@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mediq_ai/services/hybrid_rag_engine.dart';
+import 'package:mediq_ai/services/medical_rag_service.dart';
 import 'package:mediq_ai/services/semantic_embedder_service.dart';
 
 void main() {
@@ -69,6 +70,39 @@ void main() {
     test('distinguishes Vitamin B6 qualifier so it never falls back to Vitamin C', () {
       expect(HybridRagEngine.extractMedicalQualifier('فيتامين ب6')?.code, 'b6');
       expect(HybridRagEngine.extractMedicalQualifier('Vitamin B6')?.code, 'b6');
+    });
+  });
+
+  group('v1.8 Multi-Intent, Arabic Digits & Intra-Sentential Anaphora', () {
+    test('detects multi-intent queries completely (e.g., symptoms + treatment)', () {
+      expect(
+        MedicalRagService.detectIntents('ما هي أعراض فقر الدم وعلاجه؟'),
+        ['symptoms', 'treatment'],
+      );
+      expect(
+        MedicalRagService.detectIntents('أسباب الربو وأعراضه والوقاية منه؟'),
+        ['causes', 'symptoms', 'prevention'],
+      );
+      expect(
+        MedicalRagService.detectIntents('What is the treatment for diabetes?'),
+        ['treatment'],
+      );
+      expect(
+        MedicalRagService.detectIntents('جرعة الباراسيتامول وآثاره الجانبية'),
+        ['timing_dosage', 'side_effects'],
+      );
+    });
+
+    test('does NOT hijack self-contained multi-intent queries as follow-ups', () {
+      expect(HybridRagEngine.isFollowUpQuery('ما هي أعراض فقر الدم وعلاجه؟'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('ما هي أعراض الربو وما علاجه؟'), isFalse);
+      expect(HybridRagEngine.isFollowUpQuery('فقر الدم وأسبابه'), isFalse);
+    });
+
+    test('handles Arabic-Indic digits and comparison qualifiers cleanly', () {
+      expect(HybridRagEngine.extractMedicalQualifier('فيتامين ب١٢')?.code, 'b12');
+      expect(HybridRagEngine.extractMedicalQualifier('السكري النوع ٢')?.code, '2');
+      expect(HybridRagEngine.extractMedicalQualifier('الفرق بين السكري النوع 1 والنوع 2'), isNull);
     });
   });
 }

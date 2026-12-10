@@ -16,7 +16,7 @@ class MediqDatabase {
   Database? _db;
   Future<Database>? _initFuture;
   static const String _dbFileName = 'mediq_knowledge.db';
-  static const String _bundledKbSyncVersion = '1.7.4';
+  static const String _bundledKbSyncVersion = '1.8.0';
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -47,6 +47,21 @@ class MediqDatabase {
     }
 
     final db = await openDatabase(dbPath, version: 1);
+
+    // Performance tuning: WAL mode + NORMAL synchronous for fast, crash-safe local writes
+    try {
+      await db.rawQuery('PRAGMA journal_mode = WAL');
+      await db.execute('PRAGMA synchronous = NORMAL');
+    } catch (_) {}
+
+    // Safe schema migration: add extra_json column to messages for imagePath & labCards persistence
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(messages)');
+      final hasExtraJson = cols.any((c) => c['name']?.toString() == 'extra_json');
+      if (!hasExtraJson) {
+        await db.execute('ALTER TABLE messages ADD COLUMN extra_json TEXT');
+      }
+    } catch (_) {}
 
     // Auto-sync newly bundled KB records on APK upgrade without losing user chats!
     if (existed) {
@@ -95,44 +110,59 @@ class MediqDatabase {
         );
       }
 
-      final existingRows = await liveDb.rawQuery('SELECT id FROM medical_knowledge');
-      final existingIds = existingRows.map((r) => r['id']?.toString() ?? '').toSet();
+      // Remove retired duplicate IDs from earlier KB versions before upserting canonical v1.8 records
+      const retiredDuplicateIds = [
+        'dis_hypertension', 'med_paracetamol', 'dis_diabetes_t2', 'dis_uti',
+        'dis_gastritis', 'dis_anemia', 'dis_asthma', 'dis_flu',
+        'dis_dengue_fever', 'dis_malaria_alt', 'dis_migraine', 'dis_diarrhea',
+        'dis_hypothyroidism', 'med_amoxicillin',
+      ];
 
       final srcKnowledge = await srcDb.query('medical_knowledge');
-      for (final row in srcKnowledge) {
-        final id = row['id']?.toString() ?? '';
-        if (id.isEmpty || existingIds.contains(id)) continue;
+      final srcIds = srcKnowledge.map((r) => r['id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
 
-        await liveDb.insert(
-          'medical_knowledge',
-          row,
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-        await liveDb.rawInsert(
-          'INSERT INTO medical_knowledge_fts (knowledge_id, category, title, english_term, keywords, normalized_text, content) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [
-            id,
-            row['category'] ?? '',
-            row['title'] ?? '',
-            row['english_term'] ?? '',
-            row['keywords'] ?? '',
-            row['normalized_text'] ?? '',
-            row['content'] ?? '',
-          ],
-        );
-        final embRows = await srcDb.query(
-          'embeddings',
-          where: 'knowledge_id = ?',
-          whereArgs: [id],
-        );
-        for (final emb in embRows) {
-          await liveDb.insert(
-            'embeddings',
-            emb,
-            conflictAlgorithm: ConflictAlgorithm.ignore,
+      await liveDb.transaction((txn) async {
+        for (final oldId in retiredDuplicateIds) {
+          if (!srcIds.contains(oldId)) {
+            await txn.delete('medical_knowledge', where: 'id = ?', whereArgs: [oldId]);
+            await txn.delete('medical_knowledge_fts', where: 'knowledge_id = ?', whereArgs: [oldId]);
+            await txn.delete('embeddings', where: 'knowledge_id = ?', whereArgs: [oldId]);
+          }
+        }
+
+        for (final row in srcKnowledge) {
+          final id = row['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+
+          await txn.insert(
+            'medical_knowledge',
+            row,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          await txn.delete('medical_knowledge_fts', where: 'knowledge_id = ?', whereArgs: [id]);
+          await txn.rawInsert(
+            'INSERT INTO medical_knowledge_fts (knowledge_id, category, title, english_term, keywords, normalized_text, content) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [
+              id,
+              row['category'] ?? '',
+              row['title'] ?? '',
+              row['english_term'] ?? '',
+              row['keywords'] ?? '',
+              row['normalized_text'] ?? '',
+              row['content'] ?? '',
+            ],
           );
         }
-      }
+
+        final srcEmbeddings = await srcDb.query('embeddings');
+        for (final emb in srcEmbeddings) {
+          await txn.insert(
+            'embeddings',
+            emb,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      });
     } finally {
       await srcDb?.close();
       final tmpFile = File(tmpPath);
@@ -214,16 +244,17 @@ class MediqDatabase {
 
     if (rawTokens.isEmpty) return [];
 
-    // Expand Arabic definite-article prefix ("الضغط" -> "الضغط"* OR "ضغط"*) so FTS5 always matches!
+    // Expand Arabic definite-article prefix; keep short tokens (<= 3 chars) exact to avoid false prefix matches
     final expanded = <String>{};
+    String ftsTerm(String tok) => tok.length <= 3 ? '"$tok"' : '"$tok"*';
     for (final t in rawTokens) {
-      expanded.add('"$t"*');
+      expanded.add(ftsTerm(t));
       if (t.startsWith('ال') && t.length >= 4) {
-        expanded.add('"${t.substring(2)}"*');
+        expanded.add(ftsTerm(t.substring(2)));
       } else if (t.startsWith('وال') && t.length >= 5) {
-        expanded.add('"${t.substring(3)}"*');
+        expanded.add(ftsTerm(t.substring(3)));
       } else if (t.startsWith('بال') && t.length >= 5) {
-        expanded.add('"${t.substring(3)}"*');
+        expanded.add(ftsTerm(t.substring(3)));
       }
     }
 
@@ -271,15 +302,19 @@ class MediqDatabase {
   Future<List<Map<String, dynamic>>> loadSavedConversations() async {
     final db = await database;
     final convs = await db.query('conversations', orderBy: 'updated_at DESC');
+    final allMsgs = await db.query('messages', orderBy: 'created_at ASC');
+    final msgsByConv = <String, List<Map<String, dynamic>>>{};
+    for (final m in allMsgs) {
+      final cid = m['conversation_id']?.toString() ?? '';
+      if (cid.isNotEmpty) {
+        (msgsByConv[cid] ??= <Map<String, dynamic>>[]).add(m);
+      }
+    }
+
     final result = <Map<String, dynamic>>[];
 
     for (final c in convs) {
-      final msgs = await db.query(
-        'messages',
-        where: 'conversation_id = ?',
-        whereArgs: [c['id']],
-        orderBy: 'created_at ASC',
-      );
+      final msgs = msgsByConv[c['id']?.toString() ?? ''] ?? const <Map<String, dynamic>>[];
 
       final exchanges = <Map<String, dynamic>>[];
       String pendingQ = '';
@@ -296,6 +331,20 @@ class MediqDatabase {
               }
             } catch (_) {}
           }
+          String savedImagePath = '';
+          List<Map<String, dynamic>> savedLabCards = const [];
+          final extraRaw = m['extra_json']?.toString();
+          if (extraRaw != null && extraRaw.isNotEmpty) {
+            try {
+              final extra = jsonDecode(extraRaw) as Map<String, dynamic>;
+              savedImagePath = extra['imagePath']?.toString() ?? '';
+              if (extra['labCards'] is List) {
+                savedLabCards = (extra['labCards'] as List)
+                    .map((e) => Map<String, dynamic>.from(e as Map))
+                    .toList();
+              }
+            } catch (_) {}
+          }
           final ansText = m['answer_intro']?.toString() ?? m['content']?.toString() ?? '';
           exchanges.add({
             'id': m['id'],
@@ -308,6 +357,8 @@ class MediqDatabase {
             'source': m['source_citation']?.toString() ?? '',
             'engineMode': m['engine_mode']?.toString() ?? 'hybrid_rag',
             'latencyMs': m['latency_ms'] ?? 0,
+            'imagePath': savedImagePath,
+            'labCards': savedLabCards,
           });
           pendingQ = '';
         }
@@ -405,6 +456,11 @@ class MediqDatabase {
 
       final bulletsList = (reply['bullets'] as List?)?.map((e) => e.toString()).toList() ?? [];
       final answerContent = reply['answerText']?.toString() ?? reply['answerIntro']?.toString() ?? '';
+      final imgPath = reply['imagePath']?.toString() ?? '';
+      final labCardsList = (reply['labCards'] as List?) ?? const [];
+      final extraPayload = (imgPath.isNotEmpty || labCardsList.isNotEmpty)
+          ? jsonEncode({'imagePath': imgPath, 'labCards': labCardsList})
+          : null;
       await txn.insert(
         'messages',
         {
@@ -419,6 +475,7 @@ class MediqDatabase {
           'source_citation': reply['source']?.toString() ?? '',
           'engine_mode': reply['engineMode']?.toString() ?? 'hybrid_rag',
           'latency_ms': reply['latencyMs'] is int ? reply['latencyMs'] : 0,
+          'extra_json': extraPayload,
           'created_at': assistantIso,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,

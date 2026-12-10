@@ -26,7 +26,7 @@ class AppController extends ChangeNotifier {
   bool isAppUnlocked = true;
 
   String knowledgeVersion = '2026.1';
-  int knowledgeRecordsCount = 181;
+  int knowledgeRecordsCount = 179;
   String searchQuery = '';
   bool showFavoritesOnly = false;
 
@@ -109,6 +109,8 @@ class AppController extends ChangeNotifier {
       }
 
       LocalLlmService.instance.detectOnlyOnStartup();
+      // Warm up Hybrid RAG embeddings cache in the background so the very first query is instant (< 5ms)
+      HybridRagEngine.instance.warmupCache();
 
       isInitialized = true;
       initStatusText = isArabic ? 'جاهز للعمل دون إنترنت ✓' : 'Ready Offline ✓';

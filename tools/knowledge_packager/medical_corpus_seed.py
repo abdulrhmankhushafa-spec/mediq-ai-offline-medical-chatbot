@@ -908,3 +908,24 @@ KNOWLEDGE_RECORDS = KNOWLEDGE_RECORDS + EXTENDED_KNOWLEDGE_RECORDS
 from medical_corpus_comprehensive import COMPREHENSIVE_KNOWLEDGE_RECORDS
 _seen_ids = {r["id"] for r in KNOWLEDGE_RECORDS}
 KNOWLEDGE_RECORDS = KNOWLEDGE_RECORDS + [r for r in COMPREHENSIVE_KNOWLEDGE_RECORDS if r["id"] not in _seen_ids]
+
+from medical_corpus_v18 import DUPLICATE_MERGE_MAP, V18_KNOWLEDGE_RECORDS
+_by_id = {r["id"]: dict(r) for r in KNOWLEDGE_RECORDS}
+for _old_id, _keep_id in DUPLICATE_MERGE_MAP.items():
+    if _old_id in _by_id and _keep_id in _by_id:
+        _old = _by_id.pop(_old_id)
+        _keep = _by_id[_keep_id]
+        # Merge unique keywords from retired record into canonical kept record
+        _existing_kw = [k.strip() for k in _keep.get("keywords", "").split(",") if k.strip()]
+        _seen_kw = {k.lower() for k in _existing_kw}
+        for _k in _old.get("keywords", "").split(","):
+            _ks = _k.strip()
+            if _ks and _ks.lower() not in _seen_kw:
+                _existing_kw.append(_ks)
+                _seen_kw.add(_ks.lower())
+        _keep["keywords"] = ", ".join(_existing_kw)
+        if not _keep.get("red_flags") and _old.get("red_flags"):
+            _keep["red_flags"] = _old["red_flags"]
+KNOWLEDGE_RECORDS = list(_by_id.values())
+_seen_ids = {r["id"] for r in KNOWLEDGE_RECORDS}
+KNOWLEDGE_RECORDS = KNOWLEDGE_RECORDS + [r for r in V18_KNOWLEDGE_RECORDS if r["id"] not in _seen_ids]

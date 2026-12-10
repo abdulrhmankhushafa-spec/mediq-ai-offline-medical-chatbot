@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
+import '../core/utils/arabic_normalizer.dart';
 
 /// محرك التضمين الدلالي المحلي متعدد اللغات (384 بُعداً)
 /// متوافق تماماً مع الخوارزمية المستخدمة في أداة بناء قاعدة المعرفة (semantic_embedder.py)
@@ -14,8 +15,7 @@ class SemanticEmbedderService {
   Map<String, double> _idfMap = {};
   bool _initialized = false;
 
-  static final RegExp _arabicDiacritics = RegExp(r'[\u064B-\u065F\u0670\u0640]');
-  static final RegExp _nonWord = RegExp(r'[^\u0621-\u064A\u0660-\u0669a-zA-Z0-9\s]');
+  static final RegExp _nonWord = RegExp(r'[^\u0621-\u064Aa-zA-Z0-9\s]');
 
   Future<void> initialize() async {
     if (_initialized) return;
@@ -35,10 +35,7 @@ class SemanticEmbedderService {
 
   static String normalizeText(String text) {
     if (text.isEmpty) return '';
-    var t = text.toLowerCase();
-    t = t.replaceAll(_arabicDiacritics, '');
-    t = t.replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا');
-    t = t.replaceAll('ة', 'ه').replaceAll('ى', 'ي').replaceAll('ؤ', 'و').replaceAll('ئ', 'ي');
+    var t = ArabicNormalizer.normalize(text);
     t = t.replaceAll(_nonWord, ' ');
     return t.replaceAll(RegExp(r'\s+'), ' ').trim();
   }

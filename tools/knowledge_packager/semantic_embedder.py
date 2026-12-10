@@ -17,13 +17,14 @@ import numpy as np
 EMBEDDING_DIM = 384
 
 ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-NON_WORD = re.compile(r"[^\u0621-\u064A\u0660-\u0669a-zA-Z0-9\s]")
+NON_WORD = re.compile(r"[^\u0621-\u064Aa-zA-Z0-9\s]")
+ARABIC_DIGITS_TABLE = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
 def normalize_text(text: str) -> str:
     if not text:
         return ""
-    text = text.lower()
+    text = text.translate(ARABIC_DIGITS_TABLE).lower()
     text = ARABIC_DIACRITICS.sub("", text)
     text = text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
     text = text.replace("ة", "ه").replace("ى", "ي").replace("ؤ", "و").replace("ئ", "ي")

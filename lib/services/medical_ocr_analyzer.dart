@@ -421,7 +421,15 @@ class MedicalOcrAnalyzer {
 
   static String cleanOcrText(String raw) {
     var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    text = text.replaceAllMapped(RegExp(r'(\d),(\d)'), (m) => '${m.group(1)}.${m.group(2)}');
+    // Convert Arabic-Indic & Persian digits to ASCII 0-9
+    const arDigits = '٠١٢٣٤٥٦٧٨٩';
+    const faDigits = '۰۱۲۳۴۵۶۷۸۹';
+    for (int i = 0; i < 10; i++) {
+      text = text.replaceAll(arDigits[i], '$i').replaceAll(faDigits[i], '$i');
+    }
+    // Remove thousands separators (e.g. 1,200 -> 1200, 250,000 -> 250000) BEFORE decimal commas
+    text = text.replaceAllMapped(RegExp(r'(\d),(\d{3})(?!\d)'), (m) => '${m.group(1)}${m.group(2)}');
+    text = text.replaceAllMapped(RegExp(r'(\d),(\d{1,2})(?!\d)'), (m) => '${m.group(1)}.${m.group(2)}');
     text = text.replaceAllMapped(RegExp(r'(\d)[Oo](\d|\.)'), (m) => '${m.group(1)}0${m.group(2)}');
     text = text.replaceAllMapped(RegExp(r'(\d|\.)[Oo](\d)'), (m) => '${m.group(1)}0${m.group(2)}');
     text = text.replaceAllMapped(RegExp(r'\b[Oo]\.(\d)'), (m) => '0.${m.group(1)}');
@@ -437,6 +445,19 @@ class MedicalOcrAnalyzer {
 
     final foundLabs = <LabFinding>[];
     final seenLabs = <String>{};
+
+    bool isSupplementDosageContext(String text, int matchEnd, _LabSpec spec) {
+      if (spec.nameEn != 'Vitamin D' &&
+          spec.nameEn != 'Vitamin B12' &&
+          spec.nameEn != 'Calcium (Ca)') {
+        return false;
+      }
+      final tail = text.substring(matchEnd, (matchEnd + 24).clamp(0, text.length));
+      final hasLabUnit = RegExp(r'\b(ng/ml|pg/ml|mg/dl|nmol/l|pmol/l|mmol/l)\b').hasMatch(tail);
+      if (hasLabUnit) return false;
+      return RegExp(r'^\s*(iu|i\.u\.|mcg|µg|ug|mg\b|tablet|tablets|cap|caps|capsule|capsules|softgel|softgels)\b')
+          .hasMatch(tail);
+    }
 
     // Pass 1: Line-by-line (most accurate with reconstructed table rows)
     for (final line in lines) {
@@ -454,9 +475,11 @@ class MedicalOcrAnalyzer {
           );
           final match = rx.firstMatch(lineLower);
           if (match != null) {
+            if (isSupplementDosageContext(lineLower, match.end, spec)) continue;
             final val = double.tryParse(match.group(1) ?? '');
             final maxAllowed = (spec.nameEn == 'Platelets (PLT)' || spec.nameEn == 'WBC') ? 1000000.0 : 10000.0;
-            if (val != null && val > 0 && val < maxAllowed) {
+            final minAllowed = spec.min == 0 ? 0.0 : 0.0001;
+            if (val != null && val >= minAllowed && val < maxAllowed) {
               foundLabs.add(_buildLabFinding(spec, val));
               seenLabs.add(spec.nameEn);
               break;
@@ -467,7 +490,9 @@ class MedicalOcrAnalyzer {
     }
 
     // Pass 2: Flat fallback for any missed markers across broken wraps
-    final flatForFallback = flatLower.replaceAll(RegExp(r'\bhb\s*a1c\b'), 'hba1c');
+    final flatForFallback = flatLower
+        .replaceAll(RegExp(r'\bh(?:ae?|e)?moglobin\s*a1c\b'), 'hba1c')
+        .replaceAll(RegExp(r'\bhb\s*a1c\b'), 'hba1c');
     for (final spec in _labSpecs) {
       if (seenLabs.contains(spec.nameEn)) continue;
       for (final pat in spec.patterns) {
@@ -477,9 +502,11 @@ class MedicalOcrAnalyzer {
         );
         final match = rx.firstMatch(flatForFallback);
         if (match != null) {
+          if (isSupplementDosageContext(flatForFallback, match.end, spec)) continue;
           final val = double.tryParse(match.group(1) ?? '');
           final maxAllowed = (spec.nameEn == 'Platelets (PLT)' || spec.nameEn == 'WBC') ? 1000000.0 : 10000.0;
-          if (val != null && val > 0 && val < maxAllowed) {
+          final minAllowed = spec.min == 0 ? 0.0 : 0.0001;
+          if (val != null && val >= minAllowed && val < maxAllowed) {
             foundLabs.add(_buildLabFinding(spec, val));
             seenLabs.add(spec.nameEn);
             break;

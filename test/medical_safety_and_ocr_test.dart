@@ -170,4 +170,34 @@ Hb A1c: 6.8%
       expect(MedicalSafetyLayer.inspectInput('وصفة طبخ صحية لمرضى السكري').decision, SafetyDecision.allow);
     });
   });
+
+  group('v1.8 OCR Supplement Guard, Thousands Commas, Zero-Min & Profile Meds', () {
+    test('handles Hemoglobin A1c, thousands commas, zero CRP, and ignores supplement IU boxes', () {
+      final res = MedicalOcrAnalyzer.analyze(
+        'Hemoglobin A1c: 6.8%\n'
+        'Ferritin: 1,200 ng/mL\n'
+        'CRP: 0.0 mg/L\n'
+        'Vitamin D3 1000 IU tablets\n',
+      );
+      final byName = {for (final f in res.labFindings) f.nameEn: f};
+      expect(byName['HbA1c']?.value, 6.8);
+      expect(byName.containsKey('Hemoglobin (Hb)'), isFalse);
+      expect(byName['Ferritin']?.value, 1200.0);
+      expect(byName['CRP']?.value, 0.0);
+      expect(byName['CRP']?.status, 'normal');
+      expect(byName.containsKey('Vitamin D'), isFalse);
+    });
+
+    test('checks personal currentMeds for drug interactions automatically', () {
+      const profile = SmartHealthProfile(currentMeds: 'Warfarin 5mg');
+      final warnings = profile.checkPersonalWarnings('هل أستطيع أخذ إيبوبروفين؟', inEnglish: false);
+      expect(warnings, isNotEmpty);
+    });
+
+    test('allows educational emergency framing with banner flag while blocking active emergencies', () {
+      final edu = MedicalSafetyLayer.inspectInput('كيف أقي نفسي من الجلطة القلبية؟');
+      expect(edu.decision, SafetyDecision.allow);
+      expect(edu.showEducationalEmergencyBanner, isTrue);
+    });
+  });
 }
