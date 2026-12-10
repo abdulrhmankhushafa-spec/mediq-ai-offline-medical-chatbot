@@ -493,7 +493,7 @@ class MedicalOcrAnalyzer {
         for (final pat in spec.patterns) {
           if (pat.length <= 2) {
             final shortRx = RegExp(
-              '(?:^|[^a-z0-9])${RegExp.escape(pat)}\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:mmol/l|meq/l|mg/dl)?',
+              '(?:^|[^a-z0-9])${RegExp.escape(pat)}\\s*[:=]?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:mmol/l|meq/l|mg/dl)?',
               caseSensitive: false,
             );
             final mShort = shortRx.firstMatch(lineLower);

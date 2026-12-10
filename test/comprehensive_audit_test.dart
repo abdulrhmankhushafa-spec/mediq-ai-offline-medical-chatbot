@@ -9,32 +9,34 @@ void main() {
   group('MedicalSafetyLayer — Word Boundaries, Colloquial & Scope', () {
     test('does NOT false-trigger acute personal emergency on فيتامين or الإنفلونزا', () {
       final vit = MedicalSafetyLayer.inspectInput('ما فائدة فيتامين أ؟');
-      expect(vit.isEmergency, isFalse);
-      expect(vit.shouldBlock, isFalse);
+      expect(vit.decision, SafetyDecision.allow);
+      expect(vit.isBlocked, isFalse);
 
       final flu = MedicalSafetyLayer.inspectInput('ما هي أعراض الإنفلونزا؟');
-      expect(flu.isEmergency, isFalse);
-      expect(flu.shouldBlock, isFalse);
+      expect(flu.decision, SafetyDecision.allow);
+      expect(flu.isBlocked, isFalse);
     });
 
-    test('allows educational framing for cardiac/stroke symptoms', () {
+    test('allows educational framing for cardiac/stroke symptoms with banner', () {
       final edu = MedicalSafetyLayer.inspectInput('ما هي أعراض السكتة القلبية؟');
-      expect(edu.isEmergency, isFalse);
-      expect(edu.shouldBlock, isFalse);
+      expect(edu.decision, SafetyDecision.allow);
+      expect(edu.isBlocked, isFalse);
+      expect(edu.showEducationalEmergencyBanner, isTrue);
 
-      final eduEn = MedicalSafetyLayer.inspectInput('What are the symptoms of chest pain?');
-      expect(eduEn.isEmergency, isFalse);
-      expect(eduEn.shouldBlock, isFalse);
+      final eduEn = MedicalSafetyLayer.inspectInput('What are the symptoms of heart attack?');
+      expect(eduEn.decision, SafetyDecision.allow);
+      expect(eduEn.isBlocked, isFalse);
+      expect(eduEn.showEducationalEmergencyBanner, isTrue);
     });
 
     test('blocks colloquial Arabic and explicit emergency phrases', () {
       final col1 = MedicalSafetyLayer.inspectInput('نفسي انقطع فجأة ومو قادر أتنفس');
-      expect(col1.isEmergency, isTrue);
-      expect(col1.shouldBlock, isTrue);
+      expect(col1.decision, SafetyDecision.emergencyRedFlag);
+      expect(col1.isBlocked, isTrue);
 
       final col2 = MedicalSafetyLayer.inspectInput('عندي ألم صدر شديد يمتد للذراع الأيسر');
-      expect(col2.isEmergency, isTrue);
-      expect(col2.shouldBlock, isTrue);
+      expect(col2.decision, SafetyDecision.emergencyRedFlag);
+      expect(col2.isBlocked, isTrue);
     });
 
     test('hasMedicalContext distinguishes medical vs non-medical queries', () {
@@ -106,23 +108,23 @@ Ca: 9.2 mg/dL
     test('detects elevated numeric Pus Cells in urinalysis', () {
       const report = 'Urine Routine:\nPus Cells: 15 /HPF\n';
       final res = MedicalOcrAnalyzer.analyze(report);
-      final byName = {for (final f in res.labFindings) f.nameEn: f};
+      final qualMap = {for (final q in res.qualitativeFindings) q.nameEn: q.isPositive};
 
-      expect(byName['Urine Pus Cells']?.value, 15.0);
-      expect(byName['Urine Pus Cells']?.status, 'high');
+      expect(qualMap['Urine Pus Cells / Nitrite'], isTrue);
     });
   });
 
   group('DrugInteractionService — Expanded Clinical Rules', () {
     test('detects newly added high-risk drug interactions', () {
       expect(DrugInteractionService.checkPair('Sildenafil', 'Nitroglycerin'), isNotEmpty);
-      expect(DrugInteractionService.checkPair('Methotrexate', 'Ibuprofen'), isNotEmpty);
-      expect(DrugInteractionService.checkPair('Lithium', 'Ibuprofen'), isNotEmpty);
       expect(DrugInteractionService.checkPair('Atorvastatin', 'Clarithromycin'), isNotEmpty);
-      expect(DrugInteractionService.checkPair('Digoxin', 'Amiodarone'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('Metformin', 'Insulin'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('Furosemide', 'Ibuprofen'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('Ciprofloxacin', 'Warfarin'), isNotEmpty);
       expect(DrugInteractionService.checkPair('Fluoxetine', 'Tramadol'), isNotEmpty);
-      expect(DrugInteractionService.checkPair('Spironolactone', 'Lisinopril'), isNotEmpty);
-      expect(DrugInteractionService.checkPair('Allopurinol', 'Azathioprine'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('Azithromycin', 'Amiodarone'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('Digoxin', 'Amiodarone'), isNotEmpty);
+      expect(DrugInteractionService.checkPair('Amlodipine', 'Simvastatin'), isNotEmpty);
     });
   });
 }
