@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -119,6 +118,7 @@ class MediqDatabase {
       ];
 
       final srcKnowledge = await srcDb.query('medical_knowledge');
+      final srcEmbeddings = await srcDb.query('embeddings');
       final srcIds = srcKnowledge.map((r) => r['id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
 
       await liveDb.transaction((txn) async {
@@ -154,7 +154,6 @@ class MediqDatabase {
           );
         }
 
-        final srcEmbeddings = await srcDb.query('embeddings');
         for (final emb in srcEmbeddings) {
           await txn.insert(
             'embeddings',

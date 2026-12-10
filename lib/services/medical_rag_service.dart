@@ -114,8 +114,6 @@ class MedicalRagService {
     return intents.isEmpty ? ['general'] : intents;
   }
 
-  static String _detectIntent(String query) => detectIntents(query).first;
-
   /// توليد نصائح مخصصة بناءً على الفحوصات غير الطبيعية الفعلية في آخر صورة ممسوحة
   static String? _buildPersonalizedLabTips(List<Map<String, dynamic>> labCards, bool isEn, {bool isTests = false}) {
     final abnormal = labCards.where((c) => c['status'] == 'high' || c['status'] == 'low').toList();
