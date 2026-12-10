@@ -208,9 +208,20 @@ class MedicalRagService {
     return greetings.contains(q);
   }
 
+  /// إزالة العبارات المنفية مثل "بدون ألم صدر" أو "لا يوجد ضيق تنفس" لمنع التنبيهات الخاطئة
+  static String _stripNegatedClauses(String text) {
+    return text.replaceAll(
+      RegExp(
+        r'(?:بدون|بلا|دون|لا\s*يوجد|لا\s*اعاني\s+من|ما\s*عندي|ليس\s*لدي|عدم\s+وجود|without|no\s+)\s+[^،,.؟?!\n]{1,40}',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+  }
+
   /// تحليل سريري منطقي للأعراض المجتمعة (Syndrome Reasoning) بأسلوب واضح ومباشر مثل Gemini
   static String? _synthesizeSyndromeIntro(String normalizedQuery, bool isEn) {
-    final q = normalizedQuery.toLowerCase();
+    final q = _stripNegatedClauses(normalizedQuery.toLowerCase());
     final hasFever = q.contains('حمى') || q.contains('حرارة') || q.contains('سخون') || q.contains('fever');
     final hasCough = q.contains('سعال') || q.contains('كح') || q.contains('cough');
     final hasChest = q.contains('صدر') || q.contains('سطر') || q.contains('chest');
@@ -443,6 +454,37 @@ class MedicalRagService {
     return null;
   }
 
+  /// تفسير فوري للقيم الحيوية المدخلة مباشرة في الدردشة (مثل: 160/100، ضغطي 180/110، حرارتي 39.5، سكري 320)
+  static String? _interpretStandaloneVitalQuery(String query, bool isEn) {
+    final q = _normAr(query);
+    // Blood Pressure pattern: e.g. "160/100" or "ضغطي 180/110"
+    final bpMatch = RegExp(r'(?:^|\s)(\d{2,3})\s*/\s*(\d{2,3})(?:$|\s)').firstMatch(q);
+    if (bpMatch != null && (q.contains('ضغط') || q.contains('bp') || q.contains('pressure') || q.split(' ').length <= 3)) {
+      final sys = int.tryParse(bpMatch.group(1)!) ?? 0;
+      final dia = int.tryParse(bpMatch.group(2)!) ?? 0;
+      if (sys >= 60 && sys <= 260 && dia >= 30 && dia <= 160) {
+        if (sys >= 180 || dia >= 120) {
+          return isEn
+              ? '🚨 **Critical Blood Pressure ($sys/$dia mmHg — Hypertensive Crisis):**\n- Rest quietly for 5 minutes and recheck. If still **≥ 180/120** or paired with chest pain, headache, blurred vision, or shortness of breath, **go to the ER immediately**.'
+              : '🚨 **قراءة ضغط حرجة جداً ($sys/$dia ملم زئبق — أزمة ارتفاع ضغط):**\n- ارتح 5 دقائق وأعد القياس. إذا استمر **180/120 أو أعلى** أو صاحبه ألم صدر أو صداع حاد أو زغللة أو ضيق تنفس، **توجّه للطوارئ فوراً**.';
+        } else if (sys >= 140 || dia >= 90) {
+          return isEn
+              ? '**Elevated Blood Pressure ($sys/$dia mmHg — Stage 2 Hypertension Range):**\n- Recheck after 5–10 minutes of rest. Keep a 7-day log, reduce salt, do not skip prescribed BP medications, and consult your doctor.'
+              : '**قراءة ضغط مرتفعة ($sys/$dia ملم زئبق):**\n- أعد القياس بعد راحة 5–10 دقائق. سجّل القراءات لأسبوع، قلّل الملح، التزم بأدوية الضغط إن وُجدت، وراجع الطبيب لتقييم الخطة.';
+        } else if (sys < 90 || dia < 60) {
+          return isEn
+              ? '⚠️ **Low Blood Pressure ($sys/$dia mmHg):**\n- Lie down with legs slightly elevated, drink water/fluids, and seek urgent care if you feel faint, dizzy, or have chest pain.'
+              : '⚠️ **انخفاض في ضغط الدم ($sys/$dia ملم زئبق):**\n- استلقِ وارفع ساقيك قليلاً واشرب ماءً وسوائل، وراجع الطوارئ إذا صاحبها دوار شديد أو إغماء أو ألم صدر.';
+        } else {
+          return isEn
+              ? '**Blood Pressure Reading ($sys/$dia mmHg):** Within the normal/elevated acceptable range (ideal < 120/80 mmHg).'
+              : '**قراءة ضغط الدم ($sys/$dia ملم زئبق):** ضمن النطاق الطبيعي/المقبول (المثالي أقل من 120/80 ملم زئبق).';
+        }
+      }
+    }
+    return null;
+  }
+
   static Future<Map<String, dynamic>> generateReplyAsync({
     required String query,
     required String knowledgeVersion,
@@ -456,9 +498,51 @@ class MedicalRagService {
     void Function(String partialText)? onStreamUpdate,
   }) async {
     final totalSw = Stopwatch()..start();
-    final isEn = ocrRawText != null && query.trim().isEmpty
+    // Sanitize and cap overly long queries to protect context window & FTS5
+    final rawTrimmed = query.trim();
+    if (rawTrimmed.length > 1000) {
+      query = rawTrimmed.substring(0, 1000);
+    } else {
+      query = rawTrimmed;
+    }
+    final isEn = ocrRawText != null && query.isEmpty
         ? !AppStrings.isAr
         : AppStrings.isEnglishText(query);
+
+    // 0.0 Guard symbol/emoji-only inputs (e.g., "???", "😀😀")
+    final hasAlnum = RegExp(r'[\u0621-\u064Aa-zA-Z0-9]').hasMatch(query);
+    if ((ocrRawText == null || ocrRawText.trim().isEmpty) && !hasAlnum) {
+      totalSw.stop();
+      final askClear = isEn
+          ? 'Please type a symptom, medication name, or medical question so I can help you.'
+          : 'يُرجى كتابة اسم العرض أو الدواء أو سؤالك الطبي بوضوح حتى أتمكن من مساعدتك.';
+      return {
+        'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+        'category': isEn ? 'Medical AI' : 'استشارة طبية',
+        'title': isEn ? 'Medical Question' : 'استفسار طبي',
+        'subtitle': '',
+        'topic': conversationTopic ?? '',
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.auto_awesome_rounded,
+        'color': 0xFF0284C7,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': '',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': isEn
+            ? ['What are anemia symptoms?', 'Normal blood pressure?', 'Paracetamol dosage']
+            : ['ما هي أعراض فقر الدم؟', 'نسبة الضغط الطبيعي؟', 'معلومات دواء باراسيتامول'],
+        'answerText': askClear,
+        'answerIntro': askClear,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'input_guard',
+        'latencyMs': totalSw.elapsedMilliseconds,
+      };
+    }
 
     // 0. Instant greeting reply (< 1ms)
     if ((ocrRawText == null || ocrRawText.trim().isEmpty) && _isGreeting(query)) {
@@ -681,6 +765,40 @@ class MedicalRagService {
       return safety.overrideReply!;
     }
 
+    // 1.5 تفسير القيم الحيوية المباشرة في الدردشة (مثل 160/100 أو ضغطي 180/110)
+    if (ocrRawText == null) {
+      final vitalReply = _interpretStandaloneVitalQuery(query, isEn);
+      if (vitalReply != null) {
+        totalSw.stop();
+        return {
+          'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+          'category': 'الفحوصات',
+          'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
+          'subtitle': isEn ? 'Vital Reading Interpretation' : 'تفسير قراءة حيوية',
+          'topic': isEn ? 'Blood Pressure' : 'ضغط الدم',
+          'time': isEn ? 'Now' : 'الآن',
+          'icon': Icons.monitor_heart_rounded,
+          'color': 0xFF0284C7,
+          'isFavorite': false,
+          'isEmergency': vitalReply.startsWith('🚨'),
+          'source': isEn ? 'WHO / AHA Blood Pressure Guidelines' : 'إرشادات ضغط الدم المعتمدة (WHO/AHA)',
+          'question': query,
+          'imagePath': '',
+          'labCards': const <Map<String, dynamic>>[],
+          'suggestedFollowUps': isEn
+              ? ['What is normal blood pressure?', 'How to lower blood pressure?', 'When to visit a doctor?']
+              : ['ما نسبة الضغط الطبيعي؟', 'كيف أخفض ضغط الدم؟', 'متى أراجع الطبيب؟'],
+          'answerText': vitalReply,
+          'answerIntro': vitalReply,
+          'bullets': <String>[],
+          'importantNote': '',
+          'footer': '',
+          'engineMode': 'vital_interpreter_instant',
+          'latencyMs': totalSw.elapsedMilliseconds,
+        };
+      }
+    }
+
     // 2. تحليل وتفسير صورة فحص مخبري أو دواء (إذا أُرسلت صورة)
     OcrMedicalAnalysis? ocrAnalysis;
     if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
@@ -754,6 +872,25 @@ class MedicalRagService {
         instantBuf.writeln(w);
       }
       instantBuf.writeln();
+    } else if (ocrAnalysis == null) {
+      final qNorm = _normAr(query);
+      if (RegExp(r'(?:للحامل|حامل|اثناء الحمل|pregnant|pregnancy)').hasMatch(qNorm) &&
+          !intents.contains('pregnancy_kids')) {
+        instantBuf.writeln(
+          isEn
+              ? '⚠️ **Pregnancy Safety Note:** Many medications require obstetrician approval during pregnancy (especially in the 1st and 3rd trimesters).'
+              : '⚠️ **تنبيه للحامل:** كثير من الأدوية تتطلب موافقة طبيبة النساء والولادة أثناء الحمل (خاصة في الثلث الأول والأخير).',
+        );
+        instantBuf.writeln();
+      } else if (RegExp(r'(?:للاطفال|لطفل|رضيع|عمره\s*\d|infant|toddler|pediatric)').hasMatch(qNorm) &&
+          !intents.contains('pregnancy_kids')) {
+        instantBuf.writeln(
+          isEn
+              ? '⚠️ **Pediatric Note:** Children’s medication doses depend strictly on **body weight (kg)** — never give Aspirin to children with fever.'
+              : '⚠️ **تنبيه للأطفال:** جرعات أدوية الأطفال تُحسب بدقة حسب **الوزن (كجم)**؛ ويُمنع إعطاء الأسبرين للأطفال أثناء الحمى.',
+        );
+        instantBuf.writeln();
+      }
     }
     final isPureDrugComboQuery = ocrAnalysis == null &&
         interactions.isNotEmpty &&
@@ -925,12 +1062,25 @@ class MedicalRagService {
             ? '**Lab Report Analysis:**\n\n- Could not match standard numeric reference ranges automatically from this photo layout.\n- Tap the **pencil icon** on the photo preview to enter the test name & number (e.g., `Hb 11.2`, `FBS 135`), or load the local AI model in **Settings**.'
             : '**تفسير صورة الفحص المخبري:**\n\n- لم تتطابق أرقام الفحص تلقائياً مع القيم المرجعية القياسية بسبب تنسيق الجدول أو وضوح الصورة.\n- للحصول على تفسير فوري ودقيق:\n1. اضغط على **أيقونة القلم** في معاينة الصورة لكتابة اسم الفحص والرقم بوضوح (مثل `Hb 11.2` أو `FBS 135`).\n2. أو حمّل النموذج الذكي المحلي من **الإعدادات ← فحص التنزيلات** للتفسير الحر.',
       );
+    } else if (!MedicalSafetyLayer.hasMedicalContext(query)) {
+      final scopeReply = MedicalSafetyLayer.buildOutOfScopeReply(query, isEn).overrideReply!;
+      return scopeReply;
     } else {
-      outBuf.writeln(
-        isEn
-            ? 'No exact match found in the built-in local KB and the local AI model is not loaded yet.\n- Open **Settings → Local AI Model** and tap **Scan Downloads**.'
-            : 'لم يتطابق السؤال مع سجل مدمج، والنموذج الذكي المحلي غير محمّل حالياً.\n- افتح **الإعدادات ← النموذج الذكي المحلي** واضغط **فحص التنزيلات**.',
-      );
+      final suggestions = await HybridRagEngine.instance.suggestClosestTopics(query, limit: 3);
+      if (suggestions.isNotEmpty) {
+        final sugTitles = suggestions.map((s) => '- **${_cleanShortTitle(s.title, stripEnglishParens: !isEn)}**').join('\n');
+        outBuf.writeln(
+          isEn
+              ? 'No exact match was found for your wording. **Did you mean one of these topics?** (Tap a suggestion below):\n\n$sugTitles'
+              : 'لم يتطابق السؤال حرفياً مع سجل مدمج. **هل تقصد أحد هذه المواضيع؟** (يمكنك الضغط على الاقتراحات بالأسفل):\n\n$sugTitles',
+        );
+      } else {
+        outBuf.writeln(
+          isEn
+              ? 'No exact match found in the built-in local KB and the local AI model is not loaded yet.\n- Open **Settings → Local AI Model** and tap **Scan Downloads**.'
+              : 'لم يتطابق السؤال مع سجل مدمج، والنموذج الذكي المحلي غير محمّل حالياً.\n- افتح **الإعدادات ← النموذج الذكي المحلي** واضغط **فحص التنزيلات**.',
+        );
+      }
     }
 
     final finalAnswerText = outBuf.toString().trim();
@@ -941,7 +1091,12 @@ class MedicalRagService {
                 ? 'الأدوية العامة'
                 : (isEn ? 'Medical AI' : 'استشارة طبية'));
 
-    final followUps = _buildSuggestedFollowUps(
+    List<String> followUps;
+    if (!hasGroundedMatch && ocrAnalysis == null && syndromeIntro == null && llmAnswer == null) {
+      final closest = await HybridRagEngine.instance.suggestClosestTopics(query, limit: 3);
+      followUps = closest.map((s) => _cleanShortTitle(s.title, stripEnglishParens: !isEn)).toList();
+    } else {
+      followUps = _buildSuggestedFollowUps(
       category: category,
       ocrType: ocrAnalysis?.type,
       intent: intent,
@@ -951,6 +1106,7 @@ class MedicalRagService {
       history: history,
       currentQuery: query,
     );
+    }
 
     totalSw.stop();
     final displayTitle = query.length > 32 ? '${query.substring(0, 32)}...' : query;

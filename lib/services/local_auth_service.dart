@@ -1,11 +1,18 @@
 import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import '../data/database/mediq_database.dart';
 
 /// خدمة المصادقة المحلية الاختيارية لحماية سجل المحادثات (الفصل الثالث 3.6.1)
 /// تخزن رمز المرور المحلي بصورة مجزأة ومملحة ومتكررة (Iterated Salted SHA-256)
 /// مع حماية ضد التخمين (Rate Limiting) وفشل مغلق (Fail-Closed).
+String _hashPinV2Compute(List<String> args) =>
+    LocalAuthService.hashPinV2(args[0], args[1]);
+
+bool _verifyHashCompute(List<String> args) =>
+    LocalAuthService.verifyHash(args[0], args[1], args[2]);
+
 class LocalAuthService {
   LocalAuthService._();
   static final LocalAuthService instance = LocalAuthService._();
@@ -40,7 +47,7 @@ class LocalAuthService {
 
   Future<void> setPin(String pin) async {
     final salt = _generateSalt();
-    final hash = hashPinV2(pin, salt);
+    final hash = await compute(_hashPinV2Compute, [pin, salt]);
     await MediqDatabase.instance.setSecurityValue('local_pin_salt', salt);
     await MediqDatabase.instance.setSecurityValue('local_pin_hash', hash);
     await MediqDatabase.instance.setSetting('local_lock_enabled', 'true');
@@ -90,14 +97,15 @@ class LocalAuthService {
     if (salt == null || salt.isEmpty || storedHash == null || storedHash.isEmpty) {
       return false;
     }
-    final ok = verifyHash(pin, salt, storedHash);
+    final ok = await compute(_verifyHashCompute, [pin, salt, storedHash]);
     if (ok) {
       _failedAttempts = 0;
       _lockedUntil = null;
       await _persistLockoutState();
       // Transparently upgrade legacy v1 hash to v2 iterated hash
       if (!storedHash.startsWith('v2:')) {
-        await MediqDatabase.instance.setSecurityValue('local_pin_hash', hashPinV2(pin, salt));
+        final upgraded = await compute(_hashPinV2Compute, [pin, salt]);
+        await MediqDatabase.instance.setSecurityValue('local_pin_hash', upgraded);
       }
       return true;
     }

@@ -5,6 +5,7 @@ import '../data/initial_medical_data.dart';
 import '../services/health_profile_service.dart';
 import '../services/hybrid_rag_engine.dart';
 import '../services/knowledge_update_service.dart';
+import '../services/lab_trend_service.dart';
 import '../services/local_auth_service.dart';
 import '../services/local_llm_service.dart';
 import '../services/medical_rag_service.dart';
@@ -89,6 +90,14 @@ class AppController extends ChangeNotifier {
           vitalsLog = (jsonDecode(savedVitalsRaw) as List)
               .map((e) => Map<String, dynamic>.from(e as Map))
               .toList();
+        } catch (_) {}
+      }
+      final savedMedIdRaw = await MediqDatabase.instance.getSetting('medical_id_json');
+      if (savedMedIdRaw != null && savedMedIdRaw.trim().isNotEmpty) {
+        try {
+          medicalId = Map<String, String>.from(
+            (jsonDecode(savedMedIdRaw) as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+          );
         } catch (_) {}
       }
       final savedMedsRaw = await MediqDatabase.instance.getSetting('meds_list_json');
@@ -195,6 +204,27 @@ class AppController extends ChangeNotifier {
     await HealthProfileService.instance.save(profile);
     healthProfile = profile;
     MedicalRagService.clearAnswerCache();
+    notifyListeners();
+  }
+
+  Future<void> updateMedicalId(Map<String, String> updated) async {
+    medicalId = Map<String, String>.from(updated);
+    await MediqDatabase.instance.setSetting('medical_id_json', jsonEncode(medicalId));
+    notifyListeners();
+  }
+
+  Future<void> restoreVitalsAndMeds({
+    List<Map<String, dynamic>>? vitals,
+    List<Map<String, dynamic>>? meds,
+  }) async {
+    if (vitals != null) {
+      vitalsLog = vitals;
+      await MediqDatabase.instance.setSetting('vitals_log_json', jsonEncode(vitalsLog));
+    }
+    if (meds != null) {
+      medsList = meds;
+      await MediqDatabase.instance.setSetting('meds_list_json', jsonEncode(medsList));
+    }
     notifyListeners();
   }
 
@@ -335,6 +365,12 @@ class AppController extends ChangeNotifier {
         ? conversationId
         : reply['id'].toString();
     reply['conversationId'] = effectiveConvId;
+
+    final rawLabCards = (reply['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    if (rawLabCards.isNotEmpty) {
+      final enriched = await LabTrendService.instance.recordAndCompare(rawLabCards);
+      reply['labCards'] = enriched;
+    }
 
     if (saveChats) {
       final existingIdx = chats.indexWhere((c) => c['id'].toString() == effectiveConvId);

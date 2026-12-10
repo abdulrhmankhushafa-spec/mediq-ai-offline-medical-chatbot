@@ -52,12 +52,14 @@ class _CachedEmbedding {
   final Float32List unitVec;
   final Map<String, dynamic> meta;
   final Set<String> stemmedTitleTokens;
+  final Set<String> pureTitleStems;
 
   const _CachedEmbedding({
     required this.id,
     required this.unitVec,
     required this.meta,
     required this.stemmedTitleTokens,
+    required this.pureTitleStems,
   });
 }
 
@@ -139,6 +141,13 @@ class HybridRagEngine {
     'أنيميا': 'فقر الدم الأنيميا',
     'التهاب بول': 'التهاب المسالك البولية',
     'حرقان بول': 'التهاب المسالك البولية',
+    'حرقان في البول': 'التهاب المسالك البولية',
+    'حرقان بالبول': 'التهاب المسالك البولية',
+    'حرقة في البول': 'التهاب المسالك البولية',
+    'حرقه في البول': 'التهاب المسالك البولية',
+    'حرقان عند التبول': 'التهاب المسالك البولية',
+    'a1c': 'hba1c السكر التراكمي',
+    'b-12': 'b12 فيتامين ب12',
     'وجع ضرس': 'ألم الأسنان',
     'وجع اسنان': 'ألم الأسنان',
     'وجع حلق': 'التهاب الحلق اللوزتين',
@@ -338,6 +347,11 @@ class HybridRagEngine {
             .map(lightStemArabic)
             .where((t) => t.length >= 3)
             .toSet();
+        final pureStems = '${row['title'] ?? ''} ${row['english_term'] ?? ''}'
+            .split(RegExp(r'[\s،,()\-/]+'))
+            .map(lightStemArabic)
+            .where((t) => t.length >= 2)
+            .toSet();
         vocab.addAll(stemmedTokens);
 
         list.add(
@@ -346,6 +360,7 @@ class HybridRagEngine {
             unitVec: _toUnitVector(rawVec),
             meta: row,
             stemmedTitleTokens: stemmedTokens,
+            pureTitleStems: pureStems,
           ),
         );
       }
@@ -502,7 +517,7 @@ class HybridRagEngine {
     const stopWords = {
       'ما', 'ماهو', 'ماهي', 'هو', 'هي', 'في', 'من', 'عن', 'على', 'الى', 'إلى',
       'هل', 'كيف', 'متى', 'لماذا', 'علاج', 'علاجه', 'دواء', 'اعراض', 'أعراض',
-      'اسباب', 'أسباب', 'فحص', 'مرض', 'المرض', 'طبي', 'معلومة', 'اشرح', 'لي',
+      'اسباب', 'أسباب', 'فحص', 'فحوص', 'فحوصات', 'تحليل', 'تحاليل', 'مرض', 'المرض', 'طبي', 'معلومة', 'اشرح', 'لي',
       'لدي', 'عندي', 'احس', 'أحس', 'اشعر', 'أشعر', 'هناك', 'يوجد', 'مع',
       'أقي', 'اقي', 'نفسي', 'منه', 'منها',
       'أراجع', 'اراجع', 'الطبيب', 'الوقاية', 'تجنب', 'افضل', 'أفضل', 'وقت',
@@ -855,11 +870,12 @@ class HybridRagEngine {
 
       // Direct Title vs Keywords distinction: matching the actual title/english_term
       // always beats an incidental mention in another record's keywords!
-      final pureTitleStems = '${m['title'] ?? ''} ${m['english_term'] ?? ''}'
-          .split(RegExp(r'[\s،,()\-/]+'))
-          .map(lightStemArabic)
-          .where((t) => t.length >= 2)
-          .toSet();
+      final pureTitleStems = cItem?.pureTitleStems ??
+          '${m['title'] ?? ''} ${m['english_term'] ?? ''}'
+              .split(RegExp(r'[\s،,()\-/]+'))
+              .map(lightStemArabic)
+              .where((t) => t.length >= 2)
+              .toSet();
       int pureTitleHits = 0;
       for (final tok in queryStemTokens) {
         if (pureTitleStems.any((t) => t == tok || (tok.length >= 4 && (t.startsWith(tok) || tok.startsWith(t))))) {
@@ -904,6 +920,20 @@ class HybridRagEngine {
       }
       if (id == 'dis_flu_covid' &&
           (qLower.contains('زكام') || qLower.contains('برد') || qLower.contains('انفلونزا') || qLower.contains('flu'))) {
+        score += 0.035;
+      }
+      if (id == 'dis_diabetes_t2' &&
+          (qLower.contains('سكري') || qLower.contains('diabetes')) &&
+          !qLower.contains('حمل') && !qLower.contains('gestational') &&
+          !qLower.contains('الاول') && !qLower.contains('type 1')) {
+        score += 0.032;
+      }
+      if (id == 'dis_asthma' &&
+          (qLower.contains('ربو') || qLower.contains('asthma')) &&
+          !qLower.contains('بخاخ') && !qLower.contains('فنتولين') && !qLower.contains('inhaler')) {
+        score += 0.030;
+      }
+      if (id == 'lab_cbc' && qLower.contains('cbc')) {
         score += 0.035;
       }
 
@@ -952,5 +982,36 @@ class HybridRagEngine {
       retrievalLatencyMs: 0,
       isHighConfidence: highConf,
     );
+  }
+
+  /// اقتراح أقرب 2-3 مواضيع في قاعدة المعرفة عند فشل التطابق المباشر ("هل تقصد...؟")
+  Future<List<RetrievedMedicalChunk>> suggestClosestTopics(String query, {int limit = 3}) async {
+    await SemanticEmbedderService.instance.initialize();
+    final cached = await _getEmbeddingsCache();
+    if (cached.isEmpty) return const [];
+    final eff = normalizeDialect(query.trim());
+    final qVec = _toUnitVector(SemanticEmbedderService.instance.embed(eff));
+    final scored = <({_CachedEmbedding item, double sim})>[];
+    for (final item in cached) {
+      final sim = _fastDot(qVec, item.unitVec);
+      if (sim >= 0.14) scored.add((item: item, sim: sim));
+    }
+    scored.sort((a, b) => b.sim.compareTo(a.sim));
+    return scored.take(limit).map((s) {
+      final m = s.item.meta;
+      return RetrievedMedicalChunk(
+        id: s.item.id,
+        category: m['category']?.toString() ?? 'طب عام',
+        title: m['title']?.toString() ?? '',
+        englishTerm: m['english_term']?.toString() ?? '',
+        content: m['content']?.toString() ?? '',
+        redFlags: m['red_flags']?.toString() ?? '',
+        sourceName: m['source_name']?.toString() ?? 'المراجع الطبية المعتمدة',
+        sourceDoc: m['source_doc']?.toString() ?? '',
+        rrfScore: s.sim,
+        vectorSimilarity: s.sim,
+        matchedLexical: false,
+      );
+    }).toList();
   }
 }

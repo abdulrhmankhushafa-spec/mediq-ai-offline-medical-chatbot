@@ -64,14 +64,25 @@ class OcrMedicalAnalysis {
               ? '- **Summary:** Found **${abnormal.length}** abnormal value(s) out of **${labFindings.length}** markers:'
               : '- **الخلاصة:** توجد **${abnormal.length}** قيمة خارج النطاق الطبيعي من أصل **${labFindings.length}** فحوصات:',
         );
+        final criticalList = abnormal.where((f) => f.isCritical).toList();
+        if (criticalList.isNotEmpty) {
+          final critNames = criticalList.map((f) => '${f.nameEn} (${f.value} ${f.unit})').join('، ');
+          sb.writeln(
+            inEnglish
+                ? '🚨 **Critical Lab Value Alert:** $critNames — seek urgent medical evaluation today.'
+                : '🚨 **تنبيه قيمة مخبرية حرجة:** $critNames — يُرجى مراجعة الطبيب أو الطوارئ اليوم.',
+          );
+          sb.writeln();
+        }
         for (final f in abnormal) {
           final arrow = f.status == 'high'
               ? (inEnglish ? 'High ↑' : 'مرتفع ↑')
               : (inEnglish ? 'Low ↓' : 'منخفض ↓');
+          final critTag = f.isCritical ? ' 🚨' : '';
           sb.writeln(
             inEnglish
-                ? '- **${f.nameEn} (${f.value} ${f.unit} — $arrow):** ${f.meaning(true)}'
-                : '- **${f.nameAr} (${f.value} ${f.unit} — $arrow):** ${f.meaning(false)}',
+                ? '- **${f.nameEn} (${f.value} ${f.unit} — $arrow)$critTag:** ${f.meaning(true)}'
+                : '- **${f.nameAr} (${f.value} ${f.unit} — $arrow)$critTag:** ${f.meaning(false)}',
           );
         }
         if (normal.isNotEmpty) {
@@ -179,6 +190,17 @@ class LabFinding {
     if (status == 'low') return inEnglish ? lowMeaningEn : lowMeaningAr;
     if (status == 'high') return inEnglish ? highMeaningEn : highMeaningAr;
     return inEnglish ? 'Within normal reference range.' : 'ضمن النطاق الطبيعي.';
+  }
+
+  bool get isCritical {
+    if (nameEn == 'Hemoglobin (Hb)' && value < 7.0) return true;
+    if (nameEn == 'Platelets (PLT)' && value < 50.0) return true;
+    if (nameEn == 'Potassium (K)' && (value > 6.0 || value < 2.8)) return true;
+    if (nameEn == 'Sodium (Na)' && (value < 125.0 || value > 155.0)) return true;
+    if (nameEn == 'Fasting Glucose (FBS)' && (value < 55.0 || value > 350.0)) return true;
+    if (nameEn == 'Random Glucose (RBS)' && (value < 55.0 || value > 400.0)) return true;
+    if (nameEn == 'WBC' && (value > 30.0 || value < 1.5)) return true;
+    return false;
   }
 
   double get normalizedRatio {
@@ -306,9 +328,9 @@ class MedicalOcrAnalyzer {
     _LabSpec(nameEn: 'Vitamin D', nameAr: 'فيتامين د', patterns: ['25-oh vitamin d3', '25-oh vit d3', '25-oh vitamin d', '25-oh vit d', '25(oh) vit d3', '25(oh) vitamin d', 'vitamin d3', 'vit d3', 'vitamin d', 'vit d', '25-oh', '25(oh)'], min: 30, max: 100, unit: 'ng/mL', lowAr: 'نقص فيتامين د يسبب تعباً وآلام عظام ومفاصل؛ يحتاج تعويضاً بجرعة يحددها الطبيب.', highAr: 'زيادة مفرطة من المكملات.', lowEn: 'Deficiency causes fatigue and bone aches; supplementation advised.', highEn: 'Excess supplementation.'),
     _LabSpec(nameEn: 'Vitamin B12', nameAr: 'فيتامين B12', patterns: ['vitamin b12', 'vit b12', 'b12', 'cobalamin'], min: 200, max: 900, unit: 'pg/mL', lowAr: 'نقصه يسبب تنميلاً بالأطراف وإرهاقاً وفقر دم.', highAr: 'غالباً بسبب المكملات.', lowEn: 'Deficiency causes tingling, fatigue, and anemia.', highEn: 'Usually from supplements.'),
     _LabSpec(nameEn: 'Ferritin', nameAr: 'مخزون الحديد', patterns: ['ferritin'], min: 15, max: 300, unit: 'ng/mL', lowAr: 'نقص مخزون الحديد (السبب الأشيع لفقر الدم وتساقط الشعر والتعب).', highAr: 'يرتفع مع الالتهابات أو زيادة الحديد.', lowEn: 'Depleted iron stores (most common cause of anemia/fatigue).', highEn: 'May rise with inflammation or iron overload.'),
-    _LabSpec(nameEn: 'Sodium (Na)', nameAr: 'الصوديوم', patterns: ['sodium', 'na+'], min: 135, max: 145, unit: 'mmol/L', lowAr: 'نقص الصوديوم قد يسبب دواراً وإعياءً.', highAr: 'غالباً يرتبط بالجفاف.', lowEn: 'Hyponatremia may cause dizziness/fatigue.', highEn: 'Often linked to dehydration.'),
-    _LabSpec(nameEn: 'Potassium (K)', nameAr: 'البوتاسيوم', patterns: ['potassium', 'k+'], min: 3.5, max: 5.1, unit: 'mmol/L', lowAr: 'نقصه يسبب ضعفاً عضلياً وتقلصات.', highAr: 'ارتفاعه يتطلب تقييماً طبياً سريعاً للقلب والكلى.', lowEn: 'Hypokalemia causes muscle weakness/cramps.', highEn: 'Hyperkalemia needs prompt medical review.'),
-    _LabSpec(nameEn: 'Calcium (Ca)', nameAr: 'الكالسيوم', patterns: ['calcium'], min: 8.5, max: 10.5, unit: 'mg/dL', lowAr: 'قد يرتبط بنقص فيتامين د أو الغدد جارات الدرقية.', highAr: 'يحتاج تقييم الطبيب لمعرفة السبب.', lowEn: 'May relate to Vit D deficiency.', highEn: 'Needs medical evaluation.'),
+    _LabSpec(nameEn: 'Sodium (Na)', nameAr: 'الصوديوم', patterns: ['sodium', 'na+', 'na'], min: 135, max: 145, unit: 'mmol/L', lowAr: 'نقص الصوديوم قد يسبب دواراً وإعياءً.', highAr: 'غالباً يرتبط بالجفاف.', lowEn: 'Hyponatremia may cause dizziness/fatigue.', highEn: 'Often linked to dehydration.'),
+    _LabSpec(nameEn: 'Potassium (K)', nameAr: 'البوتاسيوم', patterns: ['potassium', 'k+', 'k'], min: 3.5, max: 5.1, unit: 'mmol/L', lowAr: 'نقصه يسبب ضعفاً عضلياً وتقلصات.', highAr: 'ارتفاعه يتطلب تقييماً طبياً سريعاً للقلب والكلى.', lowEn: 'Hypokalemia causes muscle weakness/cramps.', highEn: 'Hyperkalemia needs prompt medical review.'),
+    _LabSpec(nameEn: 'Calcium (Ca)', nameAr: 'الكالسيوم', patterns: ['calcium', 'ca'], min: 8.5, max: 10.5, unit: 'mg/dL', lowAr: 'قد يرتبط بنقص فيتامين د أو الغدد جارات الدرقية.', highAr: 'يحتاج تقييم الطبيب لمعرفة السبب.', lowEn: 'May relate to Vit D deficiency.', highEn: 'Needs medical evaluation.'),
     _LabSpec(nameEn: 'CRP', nameAr: 'بروتين سي التفاعلي CRP', patterns: ['crp', 'c-reactive protein'], min: 0, max: 5.0, unit: 'mg/L', lowAr: 'طبيعي.', highAr: 'يدل على وجود التهاب أو عدوى نشطة في الجسم.', lowEn: 'Normal.', highEn: 'Indicates active inflammation or infection.'),
     _LabSpec(nameEn: 'ESR', nameAr: 'سرعة الترسيب ESR', patterns: ['esr', 'sed rate'], min: 0, max: 20, unit: 'mm/hr', lowAr: 'طبيعي.', highAr: 'مؤشر عام على وجود التهاب في الجسم.', lowEn: 'Normal.', highEn: 'Non-specific marker of inflammation.'),
     _LabSpec(nameEn: 'INR', nameAr: 'سيولة الدم INR', patterns: ['inr'], min: 0.8, max: 1.2, unit: '', lowAr: 'طبيعي.', highAr: 'زيادة سيولة الدم (يُقيّم حسب استخدام مميعات الدم).', lowEn: 'Normal.', highEn: 'Increased anticoagulation; review with doctor.'),
@@ -469,6 +491,22 @@ class MedicalOcrAnalyzer {
           continue;
         }
         for (final pat in spec.patterns) {
+          if (pat.length <= 2) {
+            final shortRx = RegExp(
+              '(?:^|[^a-z0-9])${RegExp.escape(pat)}\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:mmol/l|meq/l|mg/dl)?',
+              caseSensitive: false,
+            );
+            final mShort = shortRx.firstMatch(lineLower);
+            if (mShort != null && (lineLower.contains(':') || lineLower.contains('=') || lineLower.contains('mmol') || lineLower.contains('meq') || lineLower.contains('mg/dl'))) {
+              final val = double.tryParse(mShort.group(1) ?? '');
+              if (val != null && val >= 0.5 && val <= 250) {
+                foundLabs.add(_buildLabFinding(spec, val));
+                seenLabs.add(spec.nameEn);
+                break;
+              }
+            }
+            continue;
+          }
           final rx = RegExp(
             '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?![a-z0-9])(?:[^0-9]{0,30}[^a-z0-9])(\\d+(?:\\.\\d+)?)(?![a-z])',
             caseSensitive: false,
@@ -528,10 +566,13 @@ class MedicalOcrAnalyzer {
         final hasExplicitNeg = RegExp(
           r'\b(non[\s-]?reactive|negative|neg|nil|absent|normal)\b',
         ).hasMatch(lineLower);
+        final hasNumericHighPus = qSpec.nameEn == 'Urine Pus Cells / Nitrite' &&
+            RegExp(r'(?:>|\b)(?:[5-9]|\d{2,})(?:\s*-\s*\d+)?(?:\s*/?hpf)?').hasMatch(lineLower);
         final hasExplicitPos = !hasExplicitNeg &&
-            RegExp(
-              r'(\b(positive|pos|reactive|detected|present|many|numerous|high)\b|\+\+|(?:^|[\s:(])\+(?:$|[\s),])|1:160|1:320)',
-            ).hasMatch(lineLower);
+            (hasNumericHighPus ||
+                RegExp(
+                  r'(\b(positive|pos|reactive|detected|present|many|numerous|high)\b|\+\+|(?:^|[\s:(])\+(?:$|[\s),])|1:160|1:320)',
+                ).hasMatch(lineLower));
         final hasNumericNeg = !hasExplicitPos &&
             RegExp(r'(?<![\d.:-])0-[12](?![\d.])').hasMatch(lineLower);
         final isNeg = hasExplicitNeg || hasNumericNeg;

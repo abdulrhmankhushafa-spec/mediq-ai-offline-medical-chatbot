@@ -15,7 +15,7 @@ class LocalBackupService {
 
     final payload = {
       'app': 'MEDIQ AI',
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'exportedAt': DateTime.now().toIso8601String(),
       'settings': {
         'app_lang': appController.language,
@@ -24,6 +24,9 @@ class LocalBackupService {
         'font_size': appController.fontSizeLabel,
       },
       'healthProfile': profile.toJson(),
+      'medicalId': appController.medicalId,
+      'vitalsLog': appController.vitalsLog,
+      'medsList': appController.medsList,
       'labTrends': LabTrendService.instance.exportList(),
     };
 
@@ -76,6 +79,34 @@ class LocalBackupService {
           decoded['healthProfile'] as Map<String, dynamic>,
         );
         await appController.saveHealthProfile(profile);
+      }
+
+      // Restore Medical ID, Vitals & Meds (v2+)
+      if (decoded['medicalId'] is Map) {
+        final medIdMap = (decoded['medicalId'] as Map).map(
+          (k, v) => MapEntry(k.toString(), v.toString()),
+        );
+        await appController.updateMedicalId(medIdMap);
+      }
+      List<Map<String, dynamic>>? restoredVitals;
+      if (decoded['vitalsLog'] is List) {
+        restoredVitals = (decoded['vitalsLog'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      List<Map<String, dynamic>>? restoredMeds;
+      if (decoded['medsList'] is List) {
+        restoredMeds = (decoded['medsList'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      if (restoredVitals != null || restoredMeds != null) {
+        await appController.restoreVitalsAndMeds(
+          vitals: restoredVitals,
+          meds: restoredMeds,
+        );
       }
 
       // Restore Lab Trends

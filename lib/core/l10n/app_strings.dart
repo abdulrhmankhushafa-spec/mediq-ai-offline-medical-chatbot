@@ -7,11 +7,17 @@ class AppStrings {
   /// ترجمة سريعة حسب لغة التطبيق الحالية
   static String t(String ar, String en) => isAr ? ar : en;
 
-  /// كشف لغة النص المدخل (إذا كان إنجليزياً يرد بالإنجليزية تلقائياً)
+  /// كشف لغة النص المدخل بدقة: إذا احتوى النص على كلمتين عربيتين فأكثر يُعد عربياً
+  /// حتى لو تضمّن أسماء أدوية أو تحاليل إنجليزية طويلة مثل "ما هو Paracetamol؟"
   static bool isEnglishText(String text) {
     final arabicChars = RegExp(r'[\u0600-\u06FF]').allMatches(text).length;
     final latinChars = RegExp(r'[A-Za-z]').allMatches(text).length;
     if (arabicChars == 0 && latinChars > 0) return true;
+    if (arabicChars == 0) return false;
+    final arabicWords = RegExp(r'[\u0600-\u06FF]{2,}').allMatches(text).length;
+    final latinWords = RegExp(r'[A-Za-z]{2,}').allMatches(text).length;
+    if (arabicWords >= 2 && arabicChars >= 4) return false;
+    if (arabicWords == 1 && latinWords <= 2) return false;
     return latinChars > arabicChars * 2;
   }
 

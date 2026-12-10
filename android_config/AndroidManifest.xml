@@ -12,6 +12,8 @@
         android:label="MEDIQ AI"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
         android:requestLegacyExternalStorage="true"
         android:largeHeap="true">
         <activity

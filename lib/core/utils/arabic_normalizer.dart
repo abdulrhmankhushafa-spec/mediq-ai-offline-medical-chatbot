@@ -1,6 +1,6 @@
 /// أداة تطبيع النصوص العربية والإنجليزية الموحّدة في MEDIQ AI
 /// تعالج: الأرقام العربية-الهندية (٠-٩ -> 0-9)، التشكيل والتطويل، الهمزات (أ/إ/آ -> ا، ؤ -> و، ئ -> ي)،
-/// والتاء المربوطة (ة -> ه)، والألف المقصورة (ى -> ي) لضمان اتساق كامل بين البحث والتضمين والسلامة.
+/// والتاء المربوطة (ة -> ه)، والألف المقصورة (ى -> ي)، وتوحيد التهجئة المعرّبة الشائعة لضمان اتساق كامل.
 class ArabicNormalizer {
   static final RegExp _diacritics = RegExp(r'[\u064B-\u065F\u0670\u0640]');
   static final RegExp _nonWord = RegExp(r'[^\u0621-\u064Aa-zA-Z0-9\s]');
@@ -39,7 +39,7 @@ class ArabicNormalizer {
     return t.replaceAll(_multiSpace, ' ').trim();
   }
 
-  /// تطبيع للبحث والتضمين (يزيل علامات الترقيم والرموز غير الحرفية)
+  /// تطبيع للبحث والتضمين (يزيل علامات الترقيم ويوحّد التهجئة المعرّبة والاختصارات الطبية)
   static String normalizeForSearch(String input) {
     if (input.isEmpty) return '';
     var t = normalize(input);
@@ -52,6 +52,17 @@ class ArabicNormalizer {
         .replaceAll(RegExp(r'\bd[\s\-]*3\b'), 'd3')
         .replaceAll(RegExp(r'\bcovid[\s\-]*19\b'), 'covid19')
         .replaceAll(RegExp(r'\bh[\.\s]*pylori\b'), 'hpylori');
+    // Unify common Arabic medical transliteration variants (ج/غ، كولسترول/كوليسترول، فايروس/فيروس...)
+    t = t
+        .replaceAll('هيموجلوبين', 'هيموغلوبين')
+        .replaceAll('غلوكوز', 'جلوكوز')
+        .replaceAll('كولسترول', 'كوليسترول')
+        .replaceAll('فايروس', 'فيروس')
+        .replaceAll('بكتريا', 'بكتيريا')
+        .replaceAll('براسيتامول', 'باراسيتامول')
+        .replaceAll('دكلوفيناك', 'ديكلوفيناك')
+        .replaceAll('متفورمين', 'ميتفورمين')
+        .replaceAll('اميبرازول', 'اوميبرازول');
     t = t.replaceAll(_nonWord, ' ');
     return t.replaceAll(_multiSpace, ' ').trim();
   }

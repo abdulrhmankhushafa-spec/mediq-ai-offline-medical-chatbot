@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../../core/constants/app_keys.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../controllers/app_controller.dart';
-import '../../services/lab_trend_service.dart';
 import '../../services/local_llm_service.dart';
 import '../../services/ocr_service.dart';
 import '../../services/pdf_export_service.dart';
@@ -212,11 +211,7 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       );
 
-      final rawLabCards = (reply['labCards'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
-      if (rawLabCards.isNotEmpty) {
-        final enriched = await LabTrendService.instance.recordAndCompare(rawLabCards);
-        reply['labCards'] = enriched;
-      }
+      // LabTrendService enrichment now runs inside AppController.generateReplyAsync before SQLite persistence.
 
       if (mounted) {
         setState(() {
@@ -1289,6 +1284,28 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (_activeTopic != null && _activeTopic!.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: InputChip(
+                  avatar: const Icon(Icons.topic_outlined, size: 15, color: Color(0xFF0284C7)),
+                  label: Text(
+                    AppStrings.t('السياق: $_activeTopic', 'Topic: $_activeTopic'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  deleteIcon: const Icon(Icons.close_rounded, size: 15),
+                  onDeleted: () => setState(() => _activeTopic = null),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFE0F2FE),
+                  side: BorderSide(color: const Color(0xFF0284C7).withOpacity(0.25)),
+                ),
+              ),
+            ),
           if (_scanningOcr)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

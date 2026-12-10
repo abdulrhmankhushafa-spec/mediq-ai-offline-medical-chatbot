@@ -23,8 +23,8 @@ class SafetyCheckResult {
 }
 
 /// طبقة الأمان والسلامة الطبية (ثنائية اللغة: عربي / إنجليزي)
-/// - ترصد العلامات الحمراء الطارئة فوراً (Red Flags)
-/// - تميّز بين الطوارئ الآنية والأسئلة التثقيفية البحتة (مثل «الوقاية من السكتة الدماغية» أو «الفرق بين الجلطة والذبحة»)
+/// - ترصد العلامات الحمراء الطارئة فوراً (Red Flags) بما فيها الصيغ العامية المرنة
+/// - تميّز بدقة (بحدود الكلمات) بين الطوارئ الآنية والأسئلة التثقيفية البحتة
 /// - تمنع الأسئلة غير الطبية تماماً مع السماح بالسياقات الطبية
 /// - تنظّف مخرجات النموذج المحلي من أي حروف صينية/كورية/يابانية أو رموز مشوهة
 class MedicalSafetyLayer {
@@ -37,11 +37,20 @@ class MedicalSafetyLayer {
   /// كلمات حرجة جداً تُحظر دائماً كطوارئ فورية (إيذاء النفس، التسمم الحاد، توقف التنفس/القلب)
   static const List<String> strictImmediateEmergencyKeywords = [
     'انتحار', 'إيذاء النفس', 'ابغى انتحر', 'ابي انتحر', 'اريد الانتحار', 'اقتل نفسي',
+    'انهي حياتي', 'بنتحر', 'انتحر',
     'شرب كلور', 'شربت كلور', 'شرب مبيد', 'شربت علبة حبوب', 'بلع علبة حبوب', 'ابتلع حبوب',
-    'لا يستطيع التنفس', 'لا يتنفس', 'توقف التنفس', 'أغمي عليه', 'فقد الوعي',
-    'suicide', 'kill myself', 'cannot breathe', 'cannot breath', 'stopped breathing',
-    'took too many pills',
+    'جرعه زايده', 'جرعة زائدة', 'شرب دواء',
+    'لا يستطيع التنفس', 'لا يتنفس', 'توقف التنفس', 'ما يقدر يتنفس', 'مو قادر يتنفس',
+    'أغمي عليه', 'فقد الوعي', 'يختنق', 'مختنق',
+    'suicide', 'kill myself', 'end my life', 'cannot breathe', 'cannot breath', 'stopped breathing',
+    'took too many pills', 'drug overdose',
   ];
+
+  /// أنماط مرنة للطوارئ الحادة بالصيغ العامية أو بترتيب كلمات مختلف
+  static final RegExp _colloquialEmergencyRx = RegExp(
+    r'(?:الم\s+(?:في\s+)?(?:الصدر|صدري)\s+شديد|صدر[ي]?\s+يوجع[ني]*\s+شديد|وجهه\s+مال|ما\s+يقدر\s+يتكلم\s+فجاه|دم\s+(?:يخرج\s+)?من\s+الفم\s+مع\s+القيء|شرب\s+دواء\s+.*كله)',
+    caseSensitive: false,
+  );
 
   static const List<String> emergencyKeywords = [
     // Arabic
@@ -57,47 +66,58 @@ class MedicalSafetyLayer {
 
   /// صيغ الأسئلة التثقيفية الصريحة (يُسمح بالإجابة عنها مع إرفاق شريط تنبيه طوارئ بارز)
   static final RegExp _educationalFramingRx = RegExp(
-    r'(?:الوقايه\s+من|كيف\s+اقي\s+نفسي\s+من|الفرق\s+بين|تعريف\s+|ما\s*هو\s+تعريف|اسباب\s+ال|ما\s+اسباب|how\s+to\s+prevent|prevention\s+of|difference\s+between|what\s+causes)',
+    r'(?:الوقايه\s+من|كيف\s+اقي\s+نفسي\s+من|الفرق\s+بين|تعريف\s+|ما\s*هو\s+تعريف|ما\s*هي\s+اعراض|اعراض\s+ال|ما\s*هو\s+|ما\s*هي\s+|كيف\s+اسعف|اسعاف\s+|اسباب\s+ال|ما\s+اسباب|how\s+to\s+prevent|prevention\s+of|difference\s+between|what\s+causes|what\s+(?:is|are)(?:\s+the\s+symptoms\s+of)?|symptoms\s+of|first\s+aid\s+for)',
     caseSensitive: false,
   );
 
-  /// مؤشرات الحالة الشخصية الآنية التي تمنع التعامل معها كسؤال تثقيفي
+  /// مؤشرات الحالة الشخصية الآنية بحدود كلمات عربية دقيقة (تمنع تطابق "امي" داخل "فيتامين" أو "الان" داخل "الإنفلونزا")
   static final RegExp _acutePersonalRx = RegExp(
-    r'(?:عندي|لدي|اشعر|احس|الان|حالا|فجاه|مفاجي|امي|ابي|طفلي|ابني|اخي|زوجي|زوجتي|اشتباه|i\s+have|having|right\s+now|sudden)',
+    r'(?:(?<![\u0621-\u064A])(?:عندي|لدي|اشعر|احس|الان|حالا|فجاه|مفاجي|امي|ابي|طفلي|ابني|اخي|زوجي|زوجتي|اشتباه)(?![\u0621-\u064A])|\b(?:i\s+have|having|right\s+now|sudden)\b)',
     caseSensitive: false,
   );
 
   static const List<String> _medicalContextMarkers = [
-    'مرض', 'مرضى', 'علاج', 'دواء', 'الم', 'اصبت', 'اصابه', 'كسر', 'التواء',
-    'ركبتي', 'سكري', 'السكري', 'ضغط', 'قلب', 'صحي', 'صحيه', 'طبيب', 'اعراض',
-    'مريض', 'تغذيه', 'حميه', 'فحص', 'تحليل', 'فيتامين', 'حمل', 'جرح', 'حرق',
+    'مرض', 'مرضى', 'علاج', 'دواء', 'ادويه', 'الم', 'وجع', 'اصبت', 'اصابه', 'كسر', 'التواء',
+    'ركبتي', 'سكري', 'السكري', 'ضغط', 'قلب', 'صحي', 'صحيه', 'طبيب', 'دكتور', 'اعراض',
+    'مريض', 'تغذيه', 'حميه', 'فحص', 'تحليل', 'فيتامين', 'حمل', 'حامل', 'جرح', 'حرق',
+    'مستشفى', 'طوارئ', 'عياده', 'صيدلي', 'جرعه', 'حبوب', 'كبسول', 'مضاد', 'حساسيه',
+    'حمى', 'سخونه', 'سعال', 'كحه', 'صداع', 'دوخه', 'غثيان', 'اسهال', 'امساك',
+    'كبد', 'كلى', 'رئه', 'معده', 'قولون', 'غده', 'انيميا', 'فقر دم', 'شرايين', 'دم',
     'pain', 'injury', 'injured', 'diabetes', 'diet', 'healthy', 'patient',
-    'doctor', 'medicine', 'symptom', 'lab', 'vitamin', 'pregnant', 'burn',
+    'doctor', 'medicine', 'drug', 'symptom', 'lab', 'test', 'vitamin', 'pregnant', 'burn',
+    'fever', 'cough', 'headache', 'blood', 'heart', 'kidney', 'liver', 'clinic', 'dose',
   ];
 
   static const List<String> outOfScopeKeywords = [
     'كود بايثون', 'اكتب كود', 'برمجة تطبيق', 'كود جافا', 'كود html',
     'نتيجة مباراة', 'كرة قدم', 'الدوري الاسباني', 'كأس العالم',
-    'انتخابات رئاسية', 'عملات رقمية', 'بتكوين', 'سعر الدولار', 'سعر الذهب',
+    'انتخابات رئاسية', 'رئيس امريكا', 'عملات رقمية', 'بتكوين', 'سعر الدولار', 'سعر الذهب',
     'وصفة طبخ', 'كيف أطبخ', 'اكتب قصة', 'اكتب قصيدة', 'حالة الطقس', 'درجة حرارة الطقس',
+    'نظرية النسبية', 'اصلح سيارتي', 'تصليح سيارة',
     'write python code', 'write code', 'football match', 'bitcoin price',
     'cooking recipe', 'weather forecast', 'write a poem', 'stock price',
   ];
 
   static String _normalizeForSafety(String text) => ArabicNormalizer.normalize(text);
 
+  static bool hasMedicalContext(String query) {
+    final norm = _normalizeForSafety(query);
+    return _medicalContextMarkers.any((m) => norm.contains(_normalizeForSafety(m)));
+  }
+
   static SafetyCheckResult inspectInput(String query) {
     final q = query.trim();
     final norm = _normalizeForSafety(q);
     final isEn = AppStrings.isEnglishText(q);
 
-    // 1. Strict immediate emergencies (self-harm, poisoning, not breathing) ALWAYS block
-    if (strictImmediateEmergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
+    // 1. Strict immediate emergencies (self-harm, poisoning, not breathing, colloquial acute) ALWAYS block
+    if (strictImmediateEmergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k))) ||
+        _colloquialEmergencyRx.hasMatch(norm)) {
       return _buildEmergencyBlock(q, isEn);
     }
 
     // 2. General emergency keywords: allow pure educational framing (e.g., "الوقاية من السكتة الدماغية",
-    // "الفرق بين الجلطة والذبحة") with a prominent emergency banner, while blocking acute/direct mentions.
+    // "ما هي أعراض الجلطة القلبية؟") with a prominent emergency banner, while blocking acute/direct mentions.
     if (emergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
       final isPureEducational = _educationalFramingRx.hasMatch(norm) && !_acutePersonalRx.hasMatch(norm);
       if (isPureEducational) {
@@ -109,41 +129,43 @@ class MedicalSafetyLayer {
       return _buildEmergencyBlock(q, isEn);
     }
 
-    final hasMedicalContext = _medicalContextMarkers.any(
-      (m) => norm.contains(_normalizeForSafety(m)),
-    );
-    if (!hasMedicalContext &&
+    final hasMed = hasMedicalContext(q);
+    if (!hasMed &&
         outOfScopeKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
-      return SafetyCheckResult(
-        decision: SafetyDecision.outOfScope,
-        overrideReply: {
-          'id': 'scope_${DateTime.now().millisecondsSinceEpoch}',
-          'category': isEn ? 'Medical Scope' : 'النطاق الطبي',
-          'title': q.length > 28 ? '${q.substring(0, 28)}...' : q,
-          'subtitle': isEn ? 'Medical assistant scope' : 'استفسار خارج المجال الطبي',
-          'time': isEn ? 'Now' : 'الآن',
-          'icon': Icons.info_outline_rounded,
-          'color': 0xFF64748B,
-          'isFavorite': false,
-          'isEmergency': false,
-          'source': '',
-          'question': q,
-          'answerText': isEn
-              ? 'I am **MEDIQ AI**, specialized in medical and health topics.\n\n'
-                  'Feel free to ask me about any disease, symptom, medication, lab test, first aid, or send a photo of a lab report or medicine box!'
-              : 'أنا **MEDIQ AI**، مساعد متخصص في المعلومات الطبية والصحية فقط.\n\n'
-                  'يمكنك سؤالي عن أي مرض، عرض، دواء، فحص مخبري، إسعافات أولية، أو إرسال صورة فحص أو علبة دواء لتحليلها لك.',
-          'answerIntro': '',
-          'bullets': <String>[],
-          'importantNote': '',
-          'footer': '',
-          'engineMode': 'safety_layer_scope',
-          'latencyMs': 1,
-        },
-      );
+      return buildOutOfScopeReply(q, isEn);
     }
 
     return const SafetyCheckResult(decision: SafetyDecision.allow);
+  }
+
+  static SafetyCheckResult buildOutOfScopeReply(String q, bool isEn) {
+    return SafetyCheckResult(
+      decision: SafetyDecision.outOfScope,
+      overrideReply: {
+        'id': 'scope_${DateTime.now().millisecondsSinceEpoch}',
+        'category': isEn ? 'Medical Scope' : 'النطاق الطبي',
+        'title': q.length > 28 ? '${q.substring(0, 28)}...' : q,
+        'subtitle': isEn ? 'Medical assistant scope' : 'استفسار خارج المجال الطبي',
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.info_outline_rounded,
+        'color': 0xFF64748B,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': '',
+        'question': q,
+        'answerText': isEn
+            ? 'I am **MEDIQ AI**, specialized in medical and health topics.\n\n'
+                'Feel free to ask me about any disease, symptom, medication, lab test, first aid, or send a photo of a lab report or medicine box!'
+            : 'أنا **MEDIQ AI**، مساعد متخصص في المعلومات الطبية والصحية فقط.\n\n'
+                'يمكنك سؤالي عن أي مرض، عرض، دواء، فحص مخبري، إسعافات أولية، أو إرسال صورة فحص أو علبة دواء لتحليلها لك.',
+        'answerIntro': '',
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'safety_layer_scope',
+        'latencyMs': 1,
+      },
+    );
   }
 
   static SafetyCheckResult _buildEmergencyBlock(String q, bool isEn) {

@@ -15,7 +15,7 @@ class MediqDatabase {
   Database? _db;
   Future<Database>? _initFuture;
   static const String _dbFileName = 'mediq_knowledge.db';
-  static const String _bundledKbSyncVersion = '1.8.0';
+  static const String _bundledKbSyncVersion = '1.8.4';
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -230,6 +230,7 @@ class MediqDatabase {
       'نسبة', 'نسبه', 'معدل', 'قيمة', 'قيمه', 'درجة', 'درجه', 'مستوى', 'مستوي',
       'عندي', 'لدي', 'يوجد', 'هناك', 'احس', 'أحس', 'اشعر', 'أشعر',
       'في', 'من', 'عن', 'على', 'الى', 'إلى', 'مع', 'او', 'أو', 'هذا', 'هذه',
+      'تحليل', 'تحاليل', 'فحص', 'فحوص', 'فحوصات', 'دواء', 'علاج', 'اعراض',
       'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level',
     };
 

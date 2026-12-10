@@ -35,7 +35,7 @@ class SemanticEmbedderService {
 
   static String normalizeText(String text) {
     if (text.isEmpty) return '';
-    var t = ArabicNormalizer.normalize(text);
+    var t = ArabicNormalizer.normalizeForSearch(text);
     t = t.replaceAll(_nonWord, ' ');
     return t.replaceAll(RegExp(r'\s+'), ' ').trim();
   }

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../controllers/app_controller.dart';
 import '../core/theme/app_theme.dart';
 import '../screens/splash/splash_screen.dart';
 import '../services/hybrid_rag_engine.dart';
+import '../services/local_llm_service.dart';
 import '../services/medical_rag_service.dart';
 
 class MediqAiApp extends StatefulWidget {
@@ -13,6 +15,8 @@ class MediqAiApp extends StatefulWidget {
 }
 
 class _MediqAiAppState extends State<MediqAiApp> with WidgetsBindingObserver {
+  Timer? _bgUnloadTimer;
+
   @override
   void initState() {
     super.initState();
@@ -25,8 +29,22 @@ class _MediqAiAppState extends State<MediqAiApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _bgUnloadTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _bgUnloadTimer?.cancel();
+      _bgUnloadTimer = null;
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _bgUnloadTimer?.cancel();
+      _bgUnloadTimer = Timer(const Duration(minutes: 5), () {
+        LocalLlmService.instance.unloadModel();
+      });
+    }
   }
 
   @override

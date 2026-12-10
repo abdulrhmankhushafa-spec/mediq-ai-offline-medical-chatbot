@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../controllers/app_controller.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/utils/arabic_normalizer.dart';
 import '../../data/database/mediq_database.dart';
 import '../../widgets/mediq_common_widgets.dart';
 
@@ -32,8 +34,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   String _selectedCategory = 'الكل';
   String _search = '';
+  List<Map<String, dynamic>> _allRecords = [];
   List<Map<String, dynamic>> _records = [];
   bool _loading = true;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -41,15 +45,39 @@ class _ExploreScreenState extends State<ExploreScreen> {
     _loadRecords();
   }
 
-  Future<void> _loadRecords() async {
-    setState(() => _loading = true);
-    final rows = await MediqDatabase.instance.getAllKnowledgeWithSources(
-      category: _selectedCategory,
-      search: _search,
-    );
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadRecords({bool forceReload = false}) async {
+    if (_allRecords.isEmpty || forceReload) {
+      setState(() => _loading = true);
+      final rows = await MediqDatabase.instance.getAllKnowledgeWithSources(
+        category: 'الكل',
+        search: '',
+      );
+      if (!mounted) return;
+      _allRecords = rows;
+    }
+    _applyFilter();
+  }
+
+  void _applyFilter() {
+    final normQuery = ArabicNormalizer.normalizeForSearch(_search.trim());
+    final filtered = _allRecords.where((rec) {
+      final cat = rec['category']?.toString() ?? '';
+      if (_selectedCategory != 'الكل' && cat != _selectedCategory) return false;
+      if (normQuery.isEmpty) return true;
+      final title = ArabicNormalizer.normalizeForSearch(rec['title']?.toString() ?? '');
+      final keywords = ArabicNormalizer.normalizeForSearch(rec['keywords']?.toString() ?? '');
+      final content = ArabicNormalizer.normalizeForSearch(rec['content']?.toString() ?? '');
+      return title.contains(normQuery) || keywords.contains(normQuery) || content.contains(normQuery);
+    }).toList();
     if (mounted) {
       setState(() {
-        _records = rows;
+        _records = filtered;
         _loading = false;
       });
     }
@@ -239,7 +267,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 child: TextField(
                   onChanged: (v) {
                     _search = v;
-                    _loadRecords();
+                    _searchDebounce?.cancel();
+                    _searchDebounce = Timer(const Duration(milliseconds: 200), _applyFilter);
                   },
                   decoration: InputDecoration(
                     hintText: AppStrings.t(
@@ -287,7 +316,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       ),
                       onSelected: (_) {
                         setState(() => _selectedCategory = key);
-                        _loadRecords();
+                        _applyFilter();
                       },
                     );
                   },
