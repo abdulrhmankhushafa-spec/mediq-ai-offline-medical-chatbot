@@ -148,9 +148,7 @@ class MedicalSafetyLayer {
     // 2. General emergency keywords (evaluated after stripping negated clauses like "ليس عندي ألم صدر شديد")
     final normPositive = _stripNegatedClauses(norm);
     if (emergencyKeywords.any((k) => normPositive.contains(_normalizeForSafety(k)))) {
-      final wordCount = norm.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
-      final isBareTopic = wordCount <= 3 && !_acutePersonalRx.hasMatch(norm);
-      final isPureEducational = (_educationalFramingRx.hasMatch(norm) || isBareTopic) &&
+      final isPureEducational = _educationalFramingRx.hasMatch(norm) &&
           !_acutePersonalRx.hasMatch(norm);
       if (isPureEducational) {
         return const SafetyCheckResult(

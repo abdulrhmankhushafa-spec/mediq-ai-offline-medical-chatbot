@@ -495,22 +495,16 @@ class MedicalRagService {
         if (val >= 25 && val <= 650) {
           if (val < 70) {
             return isEn
-                ? '🚨 **Low Blood Sugar Alert ($val mg/dL — Hypoglycemia):**
-Take **15g of fast-acting sugar immediately** (half a glass of juice, a tablespoon of honey/sugar, or glucose tablets), recheck after 15 minutes, and seek emergency care if confused or faint.'
-                : '🚨 **تنبيه هبوط سكر الدم ($val ملغ/ديسيلتر):**
-تناول فوراً **15 غراماً من السكر السريع** (نصف كوب عصير محلى أو ملعقة عسل/سكر)، وأعد القياس بعد 15 دقيقة. إذا وُجد دوار شديد أو تشوش أو إغماء، توجّه للطوارئ فوراً.';
+                ? '🚨 **Low Blood Sugar Alert ($val mg/dL — Hypoglycemia):**\nTake **15g of fast-acting sugar immediately** (half a glass of juice, a tablespoon of honey/sugar, or glucose tablets), recheck after 15 minutes, and seek emergency care if confused or faint.'
+                : '🚨 **تنبيه هبوط سكر الدم ($val ملغ/ديسيلتر):**\nتناول فوراً **15 غراماً من السكر السريع** (نصف كوب عصير محلى أو ملعقة عسل/سكر)، وأعد القياس بعد 15 دقيقة. إذا وُجد دوار شديد أو تشوش أو إغماء، توجّه للطوارئ فوراً.';
           } else if (val >= 300) {
             return isEn
-                ? '🚨 **Critically High Blood Sugar ($val mg/dL):**
-Drink plenty of plain water, check ketones if you have Type 1 diabetes, do not skip insulin/meds without doctor advice, and **seek urgent medical evaluation today** — go to the ER immediately if vomiting, abdominal pain, or rapid breathing occurs.'
-                : '🚨 **ارتفاع حاد جداً في سكر الدم ($val ملغ/ديسيلتر):**
-أكثر من شرب الماء فوراً، ولا تتجاهل هذه القراءة. **يُنصح بتقييم طبي عاجل اليوم** — وتوجّه للطوارئ فوراً إذا صاحبها قيء، ألم بطن، عطش شديد، أو سرعة في التنفس (خطر الحماض الكيتوني).';
+                ? '🚨 **Critically High Blood Sugar ($val mg/dL):**\nDrink plenty of plain water, check ketones if you have Type 1 diabetes, do not skip insulin/meds without doctor advice, and **seek urgent medical evaluation today** — go to the ER immediately if vomiting, abdominal pain, or rapid breathing occurs.'
+                : '🚨 **ارتفاع حاد جداً في سكر الدم ($val ملغ/ديسيلتر):**\nأكثر من شرب الماء فوراً، ولا تتجاهل هذه القراءة. **يُنصح بتقييم طبي عاجل اليوم** — وتوجّه للطوارئ فوراً إذا صاحبها قيء، ألم بطن، عطش شديد، أو سرعة في التنفس (خطر الحماض الكيتوني).';
           } else if (val >= 140) {
             return isEn
-                ? '⚠️ **Elevated Blood Sugar ($val mg/dL):**
-Above normal fasting/post-meal targets (normal fasting is 70–99 mg/dL; 2h post-meal < 140 mg/dL). Hydrate well, recheck fasting glucose and **HbA1c**, and review with your doctor.'
-                : '⚠️ **ارتفاع في سكر الدم ($val ملغ/ديسيلتر):**
-هذه القراءة أعلى من المعدل الطبيعي (الصائم الطبيعي 70–99، وبعد الأكل بساعتين أقل من 140). اشرب ماءً كافياً، وأعد الفحص صائماً مع فحص **السكر التراكمي (HbA1c)** وراجع الطبيب.';
+                ? '⚠️ **Elevated Blood Sugar ($val mg/dL):**\nAbove normal fasting/post-meal targets (normal fasting is 70–99 mg/dL; 2h post-meal < 140 mg/dL). Hydrate well, recheck fasting glucose and **HbA1c**, and review with your doctor.'
+                : '⚠️ **ارتفاع في سكر الدم ($val ملغ/ديسيلتر):**\nهذه القراءة أعلى من المعدل الطبيعي (الصائم الطبيعي 70–99، وبعد الأكل بساعتين أقل من 140). اشرب ماءً كافياً، وأعد الفحص صائماً مع فحص **السكر التراكمي (HbA1c)** وراجع الطبيب.';
           } else {
             return isEn
                 ? '**Blood Sugar Reading ($val mg/dL):** Within the generally acceptable normal range (fasting 70–99 mg/dL; random < 140 mg/dL).'
@@ -528,22 +522,16 @@ Above normal fasting/post-meal targets (normal fasting is 70–99 mg/dL; 2h post
         if (temp >= 34.0 && temp <= 42.5) {
           if (temp >= 40.0) {
             return isEn
-                ? '🚨 **Very High Fever ($temp°C):**
-Seek **urgent medical care today** (especially for children, infants, or elderly). Use lukewarm compresses, hydrate, and use **Paracetamol** as directed while getting evaluated.'
-                : '🚨 **ارتفاع شديد جداً في الحرارة ($temp°م):**
-يستدعي **تقييماً طبياً عاجلاً اليوم** (خصوصاً للأطفال أو الرضع أو كبار السن). ابدأ بكمادات ماء فاتر (وليس مثلجاً) مع السوائل والباراسيتامول حسب الوزن حتى فحص الطبيب.';
+                ? '🚨 **Very High Fever ($temp°C):**\nSeek **urgent medical care today** (especially for children, infants, or elderly). Use lukewarm compresses, hydrate, and use **Paracetamol** as directed while getting evaluated.'
+                : '🚨 **ارتفاع شديد جداً في الحرارة ($temp°م):**\nيستدعي **تقييماً طبياً عاجلاً اليوم** (خصوصاً للأطفال أو الرضع أو كبار السن). ابدأ بكمادات ماء فاتر (وليس مثلجاً) مع السوائل والباراسيتامول حسب الوزن حتى فحص الطبيب.';
           } else if (temp >= 38.0) {
             return isEn
-                ? '⚠️ **Fever Detected ($temp°C):**
-Rest, drink plenty of fluids, use lukewarm compresses, and take **Paracetamol** (weight-based dose for children; avoid Aspirin in children). See a doctor if fever persists > 3 days or is accompanied by rash, stiff neck, or breathing difficulty.'
-                : '⚠️ **ارتفاع في درجة الحرارة / حمى ($temp°م):**
-الراحة، الإكثار من السوائل، كمادات ماء فاتر، ويمكن استخدام **الباراسيتامول** بالجرعة المناسبة (تُحسب بالوزن للأطفال، ويُمنع الأسبرين للأطفال). راجع الطبيب إذا استمرت أكثر من 3 أيام أو صاحبها طفح جلدي أو خمول شديد أو ضيق تنفس.';
+                ? '⚠️ **Fever Detected ($temp°C):**\nRest, drink plenty of fluids, use lukewarm compresses, and take **Paracetamol** (weight-based dose for children; avoid Aspirin in children). See a doctor if fever persists > 3 days or is accompanied by rash, stiff neck, or breathing difficulty.'
+                : '⚠️ **ارتفاع في درجة الحرارة / حمى ($temp°م):**\nالراحة، الإكثار من السوائل، كمادات ماء فاتر، ويمكن استخدام **الباراسيتامول** بالجرعة المناسبة (تُحسب بالوزن للأطفال، ويُمنع الأسبرين للأطفال). راجع الطبيب إذا استمرت أكثر من 3 أيام أو صاحبها طفح جلدي أو خمول شديد أو ضيق تنفس.';
           } else if (temp < 36.0) {
             return isEn
-                ? '⚠️ **Low Body Temperature ($temp°C):**
-Warm up gradually with blankets and warm drinks; seek medical care if shivering stops, confusion appears, or temperature stays below 35.5°C.'
-                : '⚠️ **انخفاض درجة حرارة الجسم ($temp°م):**
-قم بالتدفئة التدريجية وشرب سوائل دافئة، وراجع الطبيب إذا استمرت أقل من 35.5°م أو صاحبها خمول أو تشوش.';
+                ? '⚠️ **Low Body Temperature ($temp°C):**\nWarm up gradually with blankets and warm drinks; seek medical care if shivering stops, confusion appears, or temperature stays below 35.5°C.'
+                : '⚠️ **انخفاض درجة حرارة الجسم ($temp°م):**\nقم بالتدفئة التدريجية وشرب سوائل دافئة، وراجع الطبيب إذا استمرت أقل من 35.5°م أو صاحبها خمول أو تشوش.';
           } else {
             return isEn
                 ? '**Body Temperature ($temp°C):** Within the normal range (36.1–37.5°C).'
@@ -561,16 +549,12 @@ Warm up gradually with blankets and warm drinks; seek medical care if shivering 
         if (ox >= 50 && ox <= 100) {
           if (ox < 90) {
             return isEn
-                ? '🚨 **Critically Low Oxygen ($ox% SpO2):**
-This indicates severe hypoxemia. **Go to the ER or call emergency services immediately.**'
-                : '🚨 **انخفاض حرج في نسبة الأكسجين ($ox%):**
-يدل على نقص أكسجين خطير في الدم — **توجّه فوراً إلى أقرب قسم طوارئ أو اتصل بالإسعاف.**';
+                ? '🚨 **Critically Low Oxygen ($ox% SpO2):**\nThis indicates severe hypoxemia. **Go to the ER or call emergency services immediately.**'
+                : '🚨 **انخفاض حرج في نسبة الأكسجين ($ox%):**\nيدل على نقص أكسجين خطير في الدم — **توجّه فوراً إلى أقرب قسم طوارئ أو اتصل بالإسعاف.**';
           } else if (ox <= 94) {
             return isEn
-                ? '⚠️ **Borderline / Low Oxygen ($ox% SpO2):**
-Below the normal 95–100% range. Rest upright, recheck with warm fingers, and see a doctor today (or ER immediately if you feel short of breath).'
-                : '⚠️ **انخفاض ملحوظ في نسبة الأكسجين ($ox%):**
-أقل من النطاق الطبيعي (95–100%). اجلس بوضعية مريحة وأعد القياس وتأكد من دفء الأصابع، وراجع الطبيب اليوم (أو الطوارئ فوراً عند ضيق التنفس).';
+                ? '⚠️ **Borderline / Low Oxygen ($ox% SpO2):**\nBelow the normal 95–100% range. Rest upright, recheck with warm fingers, and see a doctor today (or ER immediately if you feel short of breath).'
+                : '⚠️ **انخفاض ملحوظ في نسبة الأكسجين ($ox%):**\nأقل من النطاق الطبيعي (95–100%). اجلس بوضعية مريحة وأعد القياس وتأكد من دفء الأصابع، وراجع الطبيب اليوم (أو الطوارئ فوراً عند ضيق التنفس).';
           } else {
             return isEn
                 ? '**Oxygen Saturation ($ox% SpO2):** Within the healthy normal range (95–100%).'
