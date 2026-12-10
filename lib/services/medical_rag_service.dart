@@ -1202,12 +1202,12 @@ class MedicalRagService {
       if (RegExp(r'^(التعريف|ما هو|ما هي|نبذه|مقدمه|definition|overview)').hasMatch(header)) return 'definition';
       if (RegExp(r'(اعراض|علامات|مظاهر|symptom|sign)').hasMatch(header)) return 'symptoms';
       if (RegExp(r'(اسباب|سبب|عوامل|محفزات|cause|risk|trigger)').hasMatch(header)) return 'causes';
-      if (RegExp(r'(تثقيف غذائي|تغذيه|غذاء|طعام|نمط حياه|diet|nutrition|lifestyle)').hasMatch(header)) return 'diet';
-      if (RegExp(r'(علاج|اداره|رعايه|تعامل|اسعاف|خطوات|بروتوكول|تخفيف|treatment|manage|care|first aid)').hasMatch(header)) return 'treatment';
-      if (RegExp(r'(تشخيص|فحص|فحوصات|تحليل|متابعه|diagnos|test|lab|workup)').hasMatch(header)) return 'diagnosis';
-      if (RegExp(r'(وقايه|تجنب|حمايه|تطعيم|لقاح|prevent|avoid|vaccine)').hasMatch(header)) return 'prevention';
-      if (RegExp(r'(جرعه|استخدام|استعمال|تناول|طريقه|dose|dosage|usage|timing)').hasMatch(header)) return 'timing_dosage';
-      if (RegExp(r'(جانبي|تحذير|موانع|احتياط|سلامه|side effect|warning|precaution|contraindication)').hasMatch(header)) return 'side_effects';
+      if (RegExp(r'(غذائ|تغذيه|غذاء|طعام|نمط حياه|diet|nutrition|lifestyle)').hasMatch(header)) return 'diet';
+      if (RegExp(r'(علاج|اداره|رعايه|عنايه|تعامل|اسعاف|خطوات|بروتوكول|تخفيف|اجراء|ارشادات فوريه|ارشادات داعمه|treatment|manage|care|first aid)').hasMatch(header)) return 'treatment';
+      if (RegExp(r'(تشخيص|فحص|فحوصات|تحليل|متابعه|تقييم|قيم طبيعيه|تفسير|diagnos|test|lab|workup)').hasMatch(header)) return 'diagnosis';
+      if (RegExp(r'(وقاي|وقائ|تجنب|حمايه|تطعيم|لقاح|prevent|avoid|vaccine)').hasMatch(header)) return 'prevention';
+      if (RegExp(r'(جرعه|استخدام|استعمال|تناول|طريقه|امتصاص|dose|dosage|usage|timing)').hasMatch(header)) return 'timing_dosage';
+      if (RegExp(r'(جانبي|تحذير|موانع|احتياط|سلامه|امان|تنبيه|حذر|ممنوع|side effect|warning|precaution|contraindication)').hasMatch(header)) return 'side_effects';
       if (RegExp(r'(تداخل|تفاعل|تعارض|interact)').hasMatch(header)) return 'interactions';
       if (RegExp(r'(حمل|رضاع|اطفال|pregnan|breast|child)').hasMatch(header)) return 'pregnancy_kids';
       if (RegExp(r'(مده|تعافي|شفاء|مسار|duration|recovery|prognosis)').hasMatch(header)) return 'duration';
