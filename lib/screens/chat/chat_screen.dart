@@ -152,8 +152,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   String _cleanDisplayTopic(String raw) {
     var t = raw.trim();
-    t = t.replaceAll(RegExp(r'\s*-\s*(معلومات وتحذيرات السلامة|معلومات دوائية عامة)'), '');
-    if (t.length > 28) t = '${t.substring(0, 28)}…';
+    t = t.replaceAll(RegExp(r'\s*-\s*(معلومات وتحذيرات السلامة|معلومات دوائية عامة|إرشادات السلامة)'), '');
+    if (appController.isArabic) {
+      final stripped = t.replaceAll(RegExp(r'\s*\([A-Za-z0-9\s/\-.,+]+\)'), '').trim();
+      if (stripped.isNotEmpty) t = stripped;
+    }
+    if (t.length > 30) t = '${t.substring(0, 30)}…';
     return t;
   }
 

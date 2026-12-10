@@ -1,7 +1,7 @@
 name: mediq_ai
 description: "MEDIQ AI - Offline Intelligent Medical Chatbot with Verified & Independently Updatable Knowledge Base (Al-Saeeda University Graduation Project 2026-2027)."
 publish_to: 'none'
-version: 1.8.0+17
+version: 1.8.3+18
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -47,7 +47,18 @@ flutter:
     - assets/fonts/NotoSansArabic-Regular.ttf
     - assets/fonts/NotoSansArabic-Bold.ttf
     - assets/fonts/DejaVuSans.ttf
+    - assets/fonts/Tajawal-Regular.ttf
+    - assets/fonts/Tajawal-Medium.ttf
+    - assets/fonts/Tajawal-Bold.ttf
   fonts:
+    - family: Tajawal
+      fonts:
+        - asset: assets/fonts/Tajawal-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Tajawal-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Tajawal-Bold.ttf
+          weight: 700
     - family: NotoSansArabic
       fonts:
         - asset: assets/fonts/NotoSansArabic-Regular.ttf

@@ -213,7 +213,7 @@ class SidebarDrawer extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'MEDIQ AI v1.8.0',
+                    'MEDIQ AI v1.8.3',
                     style: TextStyle(
                       color: Color(0xFF38BDF8),
                       fontSize: 11,

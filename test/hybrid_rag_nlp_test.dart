@@ -104,5 +104,43 @@ void main() {
       expect(HybridRagEngine.extractMedicalQualifier('السكري النوع ٢')?.code, '2');
       expect(HybridRagEngine.extractMedicalQualifier('الفرق بين السكري النوع 1 والنوع 2'), isNull);
     });
+
+    test('duration_prognosis NEVER pulls causes line and gives clinical duration for anemia', () {
+      const anemiaChunk = RetrievedMedicalChunk(
+        id: 'dis_iron_anemia',
+        category: 'الأمراض',
+        title: 'فقر الدم بعوز الحديد (Iron Deficiency Anemia)',
+        englishTerm: 'Iron Deficiency Anemia',
+        content:
+            'التعريف: نقص الحديد لإنتاج الهيموغلوبين.\n'
+            'الأعراض الشائعة: الإرهاق وشحوب الجلد والدوار.\n'
+            'الأسباب الشائعة: نقص الحديد في الغذاء أو فقدان الدم المزمن.\n'
+            'التثقيف الغذائي: تناول اللحوم والعدس مع فيتامين C.\n'
+            'التشخيص والمتابعة: فحص CBC وFerritin.',
+        redFlags: 'ضيق تنفس شديد أو ألم صدري.',
+        sourceName: 'وزارة الصحة',
+        sourceDoc: '',
+        rrfScore: 0.05,
+        vectorSimilarity: 0.8,
+        matchedLexical: true,
+      );
+
+      final durationOut = MedicalRagService.renderSingleIntentSectionForTest(
+        intent: 'duration_prognosis',
+        primary: anemiaChunk,
+        isEn: false,
+      );
+      expect(durationOut.contains('الأسباب الشائعة'), isFalse);
+      expect(durationOut.contains('أسبوعين إلى 4 أسابيع'), isTrue);
+
+      final treatmentOut = MedicalRagService.renderSingleIntentSectionForTest(
+        intent: 'treatment',
+        primary: anemiaChunk,
+        isEn: false,
+      );
+      expect(treatmentOut.contains('مكملات الحديد'), isTrue);
+      expect(treatmentOut.contains('التثقيف الغذائي'), isTrue);
+      expect(treatmentOut.contains('الأسباب الشائعة'), isFalse);
+    });
   });
 }
