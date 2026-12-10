@@ -301,7 +301,7 @@ class MediqDatabase {
 
   Future<List<Map<String, dynamic>>> loadSavedConversations() async {
     final db = await database;
-    final convs = await db.query('conversations', orderBy: 'updated_at DESC');
+    final convs = await db.query('conversations', orderBy: 'updated_at DESC', limit: 30);
     final allMsgs = await db.query('messages', orderBy: 'created_at ASC');
     final msgsByConv = <String, List<Map<String, dynamic>>>{};
     for (final m in allMsgs) {

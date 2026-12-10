@@ -563,6 +563,39 @@ class _ChatScreenState extends State<ChatScreen> {
                     onTap: () {
                       appController.setResponseMode(m.id);
                       Navigator.pop(ctx);
+                      if (m.id == 'detailed') {
+                        final llm = LocalLlmService.instance;
+                        if (!llm.isReady && llm.state != LlmLoadState.loading) {
+                          if (llm.detectedModelPath != null) {
+                            llm.autoDetectAndLoad(requestPermission: true);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  AppStrings.t(
+                                    'تم تفعيل الوضع المفصّل — جاري تحميل النموذج الذكي المحلي تلقائياً...',
+                                    'Detailed mode enabled — loading local AI model automatically...',
+                                  ),
+                                ),
+                              ),
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  AppStrings.t(
+                                    'تم تفعيل الوضع المفصّل (عرض موسّع). لتحليل أعمق بالذكاء المحلي، حمّل نموذج Qwen2.5 من الإعدادات.',
+                                    'Detailed mode active (expanded view). Load Qwen2.5 in Settings for deeper AI insights.',
+                                  ),
+                                ),
+                                action: SnackBarAction(
+                                  label: AppStrings.t('فحص التنزيلات', 'Scan'),
+                                  onPressed: () => llm.autoDetectAndLoad(requestPermission: true),
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                      }
                     },
                   ),
                 );

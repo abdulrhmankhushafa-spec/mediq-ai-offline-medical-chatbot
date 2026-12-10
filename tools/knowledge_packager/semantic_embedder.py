@@ -28,6 +28,29 @@ def normalize_text(text: str) -> str:
     text = ARABIC_DIACRITICS.sub("", text)
     text = text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
     text = text.replace("ة", "ه").replace("ى", "ي").replace("ؤ", "و").replace("ئ", "ي")
+    # Keep exact parity with Dart ArabicNormalizer.normalizeForSearch()
+    text = re.sub(r"(?:^|\s)(?:b|ب)[\s\-]*12(?=$|\s|[؟?،,.])", " b12 ", text)
+    text = re.sub(r"(?:^|\s)(?:b|ب)[\s\-]*6(?=$|\s|[؟?،,.])", " b6 ", text)
+    text = re.sub(r"(?:^|\s)(?:b|ب)[\s\-]*9(?=$|\s|[؟?،,.])", " b9 ", text)
+    text = re.sub(r"(?:^|\s)(?:b|ب)[\s\-]*1(?=$|\s|[؟?،,.])", " b1 ", text)
+    text = re.sub(r"(?:^|\s)(?:d|د)[\s\-]*3(?=$|\s|[؟?،,.])", " vitamin d ", text)
+    text = re.sub(r"\bcovid[\s\-]*19\b", "covid19", text)
+    text = re.sub(r"\bh[\.\s]*pylori\b", "helicobacter pylori", text)
+    for src, dst in (
+        ("هيموجلوبين", "هيموغلوبين"),
+        ("غلوكوز", "جلوكوز"),
+        ("كولسترول", "كوليسترول"),
+        ("فايروس", "فيروس"),
+        ("بكتريا", "بكتيريا"),
+        ("براسيتامول", "باراسيتامول"),
+        ("بانادول", "بنادول"),
+        ("كتافلام", "كاتافلام"),
+        ("فولترين", "فولتارين"),
+        ("دكلوفيناك", "ديكلوفيناك"),
+        ("متفورمين", "ميتفورمين"),
+        ("اميبرازول", "اوميبرازول"),
+    ):
+        text = text.replace(src, dst)
     text = NON_WORD.sub(" ", text)
     return re.sub(r"\s+", " ", text).strip()
 

@@ -27,7 +27,7 @@ class AppController extends ChangeNotifier {
   bool isAppUnlocked = true;
 
   String knowledgeVersion = '2026.1';
-  int knowledgeRecordsCount = 179;
+  int knowledgeRecordsCount = 182;
   String searchQuery = '';
   bool showFavoritesOnly = false;
 
@@ -41,8 +41,19 @@ class AppController extends ChangeNotifier {
   bool get isArabic => language == 'العربية';
   bool get detailedResponseMode => responseMode == 'detailed';
 
+  bool _wasLlmReady = false;
+
   AppController() {
-    LocalLlmService.instance.addListener(notifyListeners);
+    LocalLlmService.instance.addListener(_onLlmStateChanged);
+  }
+
+  void _onLlmStateChanged() {
+    final nowReady = LocalLlmService.instance.isReady;
+    if (nowReady && !_wasLlmReady) {
+      MedicalRagService.clearAnswerCache();
+    }
+    _wasLlmReady = nowReady;
+    notifyListeners();
   }
 
   Future<void> initialize() async {

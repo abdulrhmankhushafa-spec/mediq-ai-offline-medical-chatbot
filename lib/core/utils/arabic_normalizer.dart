@@ -43,16 +43,16 @@ class ArabicNormalizer {
   static String normalizeForSearch(String input) {
     if (input.isEmpty) return '';
     var t = normalize(input);
-    // Preserve common hyphenated medical terms before punctuation removal
+    // Preserve common hyphenated & Arabic-spaced medical terms before punctuation removal
     t = t
-        .replaceAll(RegExp(r'\bb[\s\-]*12\b'), 'b12')
-        .replaceAll(RegExp(r'\bb[\s\-]*6\b'), 'b6')
-        .replaceAll(RegExp(r'\bb[\s\-]*9\b'), 'b9')
-        .replaceAll(RegExp(r'\bb[\s\-]*1\b'), 'b1')
-        .replaceAll(RegExp(r'\bd[\s\-]*3\b'), 'd3')
+        .replaceAll(RegExp(r'(?:^|\s)(?:b|ب)[\s\-]*12(?=$|\s|[؟?،,.])'), ' b12 ')
+        .replaceAll(RegExp(r'(?:^|\s)(?:b|ب)[\s\-]*6(?=$|\s|[؟?،,.])'), ' b6 ')
+        .replaceAll(RegExp(r'(?:^|\s)(?:b|ب)[\s\-]*9(?=$|\s|[؟?،,.])'), ' b9 ')
+        .replaceAll(RegExp(r'(?:^|\s)(?:b|ب)[\s\-]*1(?=$|\s|[؟?،,.])'), ' b1 ')
+        .replaceAll(RegExp(r'(?:^|\s)(?:d|د)[\s\-]*3(?=$|\s|[؟?،,.])'), ' vitamin d ')
         .replaceAll(RegExp(r'\bcovid[\s\-]*19\b'), 'covid19')
-        .replaceAll(RegExp(r'\bh[\.\s]*pylori\b'), 'hpylori');
-    // Unify common Arabic medical transliteration variants (ج/غ، كولسترول/كوليسترول، فايروس/فيروس...)
+        .replaceAll(RegExp(r'\bh[\.\s]*pylori\b'), 'helicobacter pylori');
+    // Unify common Arabic medical transliteration & regional brand variants
     t = t
         .replaceAll('هيموجلوبين', 'هيموغلوبين')
         .replaceAll('غلوكوز', 'جلوكوز')
@@ -60,6 +60,9 @@ class ArabicNormalizer {
         .replaceAll('فايروس', 'فيروس')
         .replaceAll('بكتريا', 'بكتيريا')
         .replaceAll('براسيتامول', 'باراسيتامول')
+        .replaceAll('بانادول', 'بنادول')
+        .replaceAll('كتافلام', 'كاتافلام')
+        .replaceAll('فولترين', 'فولتارين')
         .replaceAll('دكلوفيناك', 'ديكلوفيناك')
         .replaceAll('متفورمين', 'ميتفورمين')
         .replaceAll('اميبرازول', 'اوميبرازول');

@@ -231,11 +231,9 @@ class LocalLlmService extends ChangeNotifier {
       // Dynamic context & thread tuning: 1.5B models (<= 1.4 GB) run comfortably with 1024 ctx;
       // 3B models use 768 ctx with automatic 512 fallback on low-RAM devices.
       final isLightweightModel = (modelSizeGb ?? 2.0) <= 1.45;
-      final preferredCtx = isLightweightModel ? 1024 : 768;
+      final preferredCtx = isLightweightModel ? 1024 : 896;
       final cores = Platform.numberOfProcessors;
-      final preferredThreads = isLightweightModel
-          ? (cores >= 8 ? 6 : 4)
-          : 4;
+      final preferredThreads = cores >= 8 ? 6 : 4;
       try {
         await _controller.loadModel(
           modelPath: modelPath,
@@ -366,9 +364,10 @@ class LocalLlmService extends ChangeNotifier {
       try {
         while (true) {
           final hasNext = await iterator.moveNext().timeout(
-            Duration(seconds: gotFirstToken ? 12 : 22),
+            Duration(seconds: gotFirstToken ? 15 : 35),
             onTimeout: () {
               timedOut = true;
+              lastGenerationError = 'timeout';
               stopGeneration();
               return false;
             },

@@ -174,6 +174,14 @@ class HybridRagEngine {
     'أوجمنتين': 'أموكسيسيلين مضاد حيوي',
     'اوجمنتين': 'أموكسيسيلين مضاد حيوي',
     'augmentin': 'amoxicillin antibiotics',
+    'كلافوكس': 'أموكسيسيلين مضاد حيوي',
+    'بانادول': 'بنادول باراسيتامول',
+    'كتافلام': 'كاتافلام ديكلوفيناك',
+    'فيتامين ب 12': 'فيتامين b12',
+    'فيتامين ب12': 'فيتامين b12',
+    'فيتامين d3': 'فيتامين د',
+    'فيتامين د3': 'فيتامين د',
+    'd3': 'فيتامين د',
   };
 
   void invalidateCache() {
@@ -533,6 +541,7 @@ class HybridRagEngine {
       'كم', 'نسبة', 'نسبه', 'معدل', 'قيمة', 'قيمه', 'درجة', 'درجه', 'مستوى', 'مستوي',
       'حد', 'حدود', 'مقدار', 'كمية', 'كميه', 'قراءة', 'قراءه', 'طبيعي', 'طبيعيه',
       'عادي', 'عاديه', 'سليم', 'سليمه', 'جيد', 'جيده', 'نتايج', 'النتايج', 'نتائج', 'النتائج',
+      'فايده', 'فائده', 'فوايد', 'فوائد', 'اهميه', 'نقصه', 'نقصها', 'علاجه', 'علاجها', 'اعراضه', 'اعراضها', 'اسبابه', 'اسبابها', 'مصادره', 'مصادرها', 'وقايته', 'وقايتها', 'فوايده', 'فوائده', 'benefits', 'benefit', 'importance',
       'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level', 'rate', 'range', 'to', 'treat', 'treatment',
       'symptoms', 'causes', 'about', 'me', 'tell', 'explain', 'and', 'or', 'in',
       'with', 'prevent', 'doctor', 'visit', 'have', 'my', 'it', 'its',
@@ -544,6 +553,15 @@ class HybridRagEngine {
         .toSet();
   }
 
+  static const Set<String> _intentOnlyClauseTokens = {
+    'اعراض', 'اعراضه', 'اعراضها', 'علاج', 'علاجه', 'علاجها', 'اسباب', 'اسبابه', 'اسبابها',
+    'فايده', 'فائده', 'فوايد', 'فوائد', 'فوايده', 'فوائده', 'اهميه', 'اهميته', 'نقص', 'نقصه', 'نقصها',
+    'وقايه', 'وقايته', 'وقايتها', 'جرعه', 'جرعته', 'جرعتها', 'مصادر', 'مصادره', 'مصادرها',
+    'اضرار', 'اضراره', 'اضرارها', 'مضاعف', 'مضاعفاته', 'مضاعفاتها', 'تشخيص', 'تشخيصه', 'تشخيصها',
+    'اثار', 'جانبي', 'جانبيه', 'تداخل', 'تفاعلات', 'بديل', 'بديله', 'طريقه', 'استخدامه', 'استعماله',
+    'symptoms', 'causes', 'treatment', 'benefits', 'prevention', 'side', 'effects', 'dosage', 'deficiency',
+  };
+
   static List<String> extractSymptomClauses(String rawQuery) {
     final norm = normalizeDialect(rawQuery);
     final rawParts = norm.split(RegExp(r'(?:\s+مع\s+|\s+و(?=[\u0600-\u06FF])|[،,؛;]|\s+and\s+|\s+with\s+)', caseSensitive: false));
@@ -552,9 +570,13 @@ class HybridRagEngine {
       part = part
           .replaceAll(RegExp(r'^(هناك|يوجد|لدي|عندي|أعاني من|اعاني من|أشعر بـ?|اشعر بـ?|أحس بـ?|احس بـ?)\s*'), '')
           .trim();
-      if (part.length >= 2 && _meaningfulTokens(part).isNotEmpty) {
-        clauses.add(part);
-      }
+      if (part.length < 2) continue;
+      final tokens = _meaningfulTokens(part);
+      if (tokens.isEmpty) continue;
+      // Do not treat an intent-only tail clause (e.g. "وأعراض نقصه" or "وعلاجه") as a separate disease/symptom!
+      final nonIntent = tokens.where((t) => !_intentOnlyClauseTokens.contains(t)).toList();
+      if (nonIntent.isEmpty) continue;
+      clauses.add(part);
     }
     return clauses;
   }
@@ -823,6 +845,16 @@ class HybridRagEngine {
       ...ftsRankById.keys,
       ...scoredVec.take(12).map((e) => e.item.id),
     };
+    // Critical Fix: when query specifies a 1-letter or exact medical qualifier (e.g. "فيتامين D", "التهاب الكبد ب"),
+    // FTS5/Embedder drop 1-char tokens, so inject ALL cached records matching that exact qualifier directly!
+    if (!isFollowUp && queryQualifier != null) {
+      for (final item in cached) {
+        final cq = _extractMedicalQualifier('${item.meta['title'] ?? ''} ${item.meta['english_term'] ?? ''}');
+        if (cq != null && cq.family == queryQualifier.family && cq.code == queryQualifier.code) {
+          candidateIds.add(item.id);
+        }
+      }
+    }
 
     final fused = <RetrievedMedicalChunk>[];
     final titleHitById = <String, bool>{};
@@ -854,7 +886,8 @@ class HybridRagEngine {
       titleHitById[id] = titleHit;
 
       // Strict Medical Qualifier Guard: when user specifies an exact vitamin/hepatitis/diabetes type
-      // (e.g. "فيتامين a"), ONLY records matching that exact family & code are allowed (never "نقص الأكسجة" or "فيتامين د"!)
+      // (e.g. "فيتامين D" or "فيتامين A"), ONLY records matching that exact family & code are allowed.
+      bool exactQualifierMatch = false;
       if (!isFollowUp && queryQualifier != null) {
         final candQual = _extractMedicalQualifier('${m['title'] ?? ''} ${m['english_term'] ?? ''}');
         if (candQual == null ||
@@ -862,11 +895,28 @@ class HybridRagEngine {
             candQual.code != queryQualifier.code) {
           continue;
         }
+        exactQualifierMatch = true;
+        titleHitById[id] = true;
+      }
+
+      final effectiveTitleHit = titleHit || exactQualifierMatch;
+
+      // Broad-word false-match guard: prevent "قمل الرأس" from hijacking "إصابات الرأس" via single generic word
+      const genericBodyWords = {
+        'راس', 'بطن', 'صدر', 'دم', 'جلد', 'عين', 'اذن', 'ظهر', 'يد', 'قدم', 'ساق',
+        'شعر', 'فم', 'طفل', 'اطفال', 'حامل', 'نقص', 'التهاب', 'الم', 'وجع', 'حرق', 'حروق',
+      };
+      if (!isFollowUp && !exactQualifierMatch && queryStemTokens.length >= 2 && hitCount == 1 && vSim < 0.45) {
+        final matchedTokens = queryStemTokens.where((tok) =>
+            titleStemmed.any((t) => t == tok || (tok.length >= 4 && (t.startsWith(tok) || tok.startsWith(t)))));
+        if (matchedTokens.isNotEmpty && matchedTokens.every((t) => genericBodyWords.contains(t))) {
+          continue;
+        }
       }
 
       // Zero-Wrong-Topic Gate: reject records that don't match ANY core token in title/keywords
       // unless semantic vector similarity is very strong (>= 0.52)
-      if (!isFollowUp && queryStemTokens.isNotEmpty && !titleHit && vSim < 0.52) {
+      if (!isFollowUp && queryStemTokens.isNotEmpty && !effectiveTitleHit && vSim < 0.52) {
         continue;
       }
 

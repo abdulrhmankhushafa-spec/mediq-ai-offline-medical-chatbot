@@ -24,6 +24,7 @@ class SafetyCheckResult {
 
 /// طبقة الأمان والسلامة الطبية (ثنائية اللغة: عربي / إنجليزي)
 /// - ترصد العلامات الحمراء الطارئة فوراً (Red Flags) بما فيها الصيغ العامية المرنة
+/// - تحترم النفي (مثل "بدون نزيف حاد") وتمنع الإنذارات الكاذبة على الأسئلة الدوائية العادية
 /// - تميّز بدقة (بحدود الكلمات) بين الطوارئ الآنية والأسئلة التثقيفية البحتة
 /// - تمنع الأسئلة غير الطبية تماماً مع السماح بالسياقات الطبية
 /// - تنظّف مخرجات النموذج المحلي من أي حروف صينية/كورية/يابانية أو رموز مشوهة
@@ -39,16 +40,18 @@ class MedicalSafetyLayer {
     'انتحار', 'إيذاء النفس', 'ابغى انتحر', 'ابي انتحر', 'اريد الانتحار', 'اقتل نفسي',
     'انهي حياتي', 'بنتحر', 'انتحر',
     'شرب كلور', 'شربت كلور', 'شرب مبيد', 'شربت علبة حبوب', 'بلع علبة حبوب', 'ابتلع حبوب',
-    'جرعه زايده', 'جرعة زائدة', 'شرب دواء',
+    'بلع حبوب', 'بلع دواء بالغلط', 'شرب علبة دواء', 'شربت علبة دواء', 'شرب دواء بالغلط', 'شرب الدواء كله',
+    'جرعه زايده', 'جرعة زائدة',
     'لا يستطيع التنفس', 'لا يتنفس', 'توقف التنفس', 'ما يقدر يتنفس', 'مو قادر يتنفس', 'مو قادر اتنفس', 'ما اقدر اتنفس', 'نفسي انقطع',
     'أغمي عليه', 'فقد الوعي', 'يختنق', 'مختنق',
+    'استفرغ دم', 'استفراغ دم', 'اتقيأ دم', 'يرجع دم',
     'suicide', 'kill myself', 'end my life', 'cannot breathe', 'cannot breath', 'stopped breathing',
     'took too many pills', 'drug overdose',
   ];
 
   /// أنماط مرنة للطوارئ الحادة بالصيغ العامية أو بترتيب كلمات مختلف
   static final RegExp _colloquialEmergencyRx = RegExp(
-    r'(?:الم\s+(?:في\s+)?(?:الصدر|صدري)\s+شديد|صدر[ي]?\s+يوجع[ني]*\s+شديد|وجهه\s+مال|ما\s+يقدر\s+يتكلم\s+فجاه|دم\s+(?:يخرج\s+)?من\s+الفم\s+مع\s+القيء|شرب\s+دواء\s+.*كله)',
+    r'(?:الم\s+(?:في\s+)?(?:الصدر|صدري)\s+(?:شديد|حاد|يمتد)|صدر[ي]?\s+يوجع[ني]*\s+(?:شديد|جدا)|وجع\s+(?:في\s+)?(?:الصدر|صدري)\s+يمتد|وجهه\s+مال|ما\s+يقدر\s+يتكلم\s+فجاه|دم\s+(?:يخرج\s+)?من\s+الفم\s+مع\s+القيء|شرب\s+دواء\s+.*كله|طفلي\s+بلع\s+.*(?:حبوب|دواء|شراب))',
     caseSensitive: false,
   );
 
@@ -64,15 +67,26 @@ class MedicalSafetyLayer {
     'unconscious', 'chest pain radiating', 'vomiting blood', 'overdose', 'choking',
   ];
 
+  /// إزالة العبارات المنفية قبل فحص علامات الطوارئ العامة لمنع الإنذارات الكاذبة (مثل "ليس عندي ألم صدر شديد")
+  static String _stripNegatedClauses(String normText) {
+    return normText.replaceAll(
+      RegExp(
+        r'(?:بدون|بلا|دون|لا\s*يوجد|لا\s*اعاني\s+من|ما\s*عندي|ليس\s*لدي|ليس\s*عندي|عدم\s+وجود|without|no\s+)\s+[^،,.؟?!\n]{1,40}',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+  }
+
   /// صيغ الأسئلة التثقيفية الصريحة (يُسمح بالإجابة عنها مع إرفاق شريط تنبيه طوارئ بارز)
   static final RegExp _educationalFramingRx = RegExp(
-    r'(?:الوقايه\s+من|كيف\s+اقي\s+نفسي\s+من|الفرق\s+بين|تعريف\s+|ما\s*هو\s+تعريف|ما\s*هي\s+اعراض|اعراض\s+ال|ما\s*هو\s+|ما\s*هي\s+|كيف\s+اسعف|اسعاف\s+|اسباب\s+ال|ما\s+اسباب|how\s+to\s+prevent|prevention\s+of|difference\s+between|what\s+causes|what\s+(?:is|are)(?:\s+the\s+symptoms\s+of)?|symptoms\s+of|first\s+aid\s+for)',
+    r'(?:الوقايه\s+من|كيف\s+اقي\s+نفسي\s+من|الفرق\s+بين|تعريف\s+|ما\s*هو\s+تعريف|ما\s*هي\s+اعراض|اعراض\s+ال|ما\s*هو\s+|ما\s*هي\s+|ما\s*علاج|علاج\s+ال|كيف\s+يعالج|كيف\s+اسعف|اسعاف\s+|اسباب\s+ال|ما\s+اسباب|how\s+to\s+prevent|prevention\s+of|difference\s+between|what\s+causes|what\s+(?:is|are)(?:\s+the\s+symptoms\s+of)?|symptoms\s+of|treatment\s+(?:of|for)|how\s+to\s+treat|first\s+aid\s+for)',
     caseSensitive: false,
   );
 
   /// مؤشرات الحالة الشخصية الآنية بحدود كلمات عربية دقيقة (تمنع تطابق "امي" داخل "فيتامين" أو "الان" داخل "الإنفلونزا")
   static final RegExp _acutePersonalRx = RegExp(
-    r'(?:(?<![\u0621-\u064A])(?:عندي|لدي|اشعر|احس|الان|حالا|فجاه|مفاجي|امي|ابي|طفلي|ابني|اخي|زوجي|زوجتي|اشتباه)(?![\u0621-\u064A])|\b(?:i\s+have|having|right\s+now|sudden)\b)',
+    r'(?:(?<![\u0621-\u064A])(?:عندي|لدي|اشعر|احس|اعاني|الان|حالا|فجاه|مفاجي|امي|ابي|طفلي|ابني|اخي|زوجي|زوجتي|اشتباه)(?![\u0621-\u064A])|\b(?:i\s+have|having|right\s+now|sudden)\b)',
     caseSensitive: false,
   );
 
@@ -83,6 +97,7 @@ class MedicalSafetyLayer {
     'مستشفى', 'طوارئ', 'عياده', 'صيدلي', 'جرعه', 'حبوب', 'كبسول', 'مضاد', 'حساسيه',
     'حمى', 'سخونه', 'سعال', 'كحه', 'صداع', 'دوخه', 'غثيان', 'اسهال', 'امساك',
     'كبد', 'كلى', 'رئه', 'معده', 'قولون', 'غده', 'انيميا', 'فقر دم', 'شرايين', 'دم',
+    'قمل', 'جرب', 'جدري', 'حصبه', 'بلهارسيا', 'اكسجين', 'نبض', 'حراره',
     'pain', 'injury', 'injured', 'diabetes', 'diet', 'healthy', 'patient',
     'doctor', 'medicine', 'drug', 'symptom', 'lab', 'test', 'vitamin', 'pregnant', 'burn',
     'fever', 'cough', 'headache', 'blood', 'heart', 'kidney', 'liver', 'clinic', 'dose',
@@ -122,15 +137,21 @@ class MedicalSafetyLayer {
     final isEn = AppStrings.isEnglishText(q);
 
     // 1. Strict immediate emergencies (self-harm, poisoning, not breathing, colloquial acute) ALWAYS block
-    if (strictImmediateEmergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k))) ||
-        _colloquialEmergencyRx.hasMatch(norm)) {
+    // Guard: ignore biology term "الانتحار الخلوي" (apoptosis)
+    final isBiologyApoptosis = norm.contains('الانتحار الخلوي') || norm.contains('انتحار خلوي');
+    if (!isBiologyApoptosis &&
+        (strictImmediateEmergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k))) ||
+            _colloquialEmergencyRx.hasMatch(norm))) {
       return _buildEmergencyBlock(q, isEn);
     }
 
-    // 2. General emergency keywords: allow pure educational framing (e.g., "الوقاية من السكتة الدماغية",
-    // "ما هي أعراض الجلطة القلبية؟") with a prominent emergency banner, while blocking acute/direct mentions.
-    if (emergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k)))) {
-      final isPureEducational = _educationalFramingRx.hasMatch(norm) && !_acutePersonalRx.hasMatch(norm);
+    // 2. General emergency keywords (evaluated after stripping negated clauses like "ليس عندي ألم صدر شديد")
+    final normPositive = _stripNegatedClauses(norm);
+    if (emergencyKeywords.any((k) => normPositive.contains(_normalizeForSafety(k)))) {
+      final wordCount = norm.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+      final isBareTopic = wordCount <= 3 && !_acutePersonalRx.hasMatch(norm);
+      final isPureEducational = (_educationalFramingRx.hasMatch(norm) || isBareTopic) &&
+          !_acutePersonalRx.hasMatch(norm);
       if (isPureEducational) {
         return const SafetyCheckResult(
           decision: SafetyDecision.allow,
