@@ -102,7 +102,18 @@ class MedicalSafetyLayer {
 
   static bool hasMedicalContext(String query) {
     final norm = _normalizeForSafety(query);
-    return _medicalContextMarkers.any((m) => norm.contains(_normalizeForSafety(m)));
+    for (final m in _medicalContextMarkers) {
+      final nm = _normalizeForSafety(m);
+      if (nm.length <= 3 && !nm.contains(' ')) {
+        final rx = RegExp(
+          '(?<![\u0621-\u064Aa-zA-Z])(?:ال|وال|بال|لل|و|ب|ل)?${RegExp.escape(nm)}(?![\u0621-\u064Aa-zA-Z])',
+        );
+        if (rx.hasMatch(norm)) return true;
+      } else if (norm.contains(nm)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static SafetyCheckResult inspectInput(String query) {
