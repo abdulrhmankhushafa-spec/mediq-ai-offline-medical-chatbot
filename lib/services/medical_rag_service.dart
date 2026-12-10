@@ -952,11 +952,11 @@ class MedicalRagService {
 
       final systemPrompt = ocrAnalysis != null
           ? (isEn
-              ? 'You are MEDIQ AI, a clinical lab interpreter. Explain what the results mean clearly in 3 concise bullet points in English only. Do NOT copy raw OCR text.'
-              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات. اكتب بالعربية الفصحى فقط دون أي حروف أجنبية أو صينية. اشرح معنى النتائج والخطوة التالية في 3 نقاط مختصرة وواضحة.')
+              ? 'You are MEDIQ AI, a clinical lab interpreter. Stay strictly medical and accurate. Never invent false fasting or water-restriction rules (drinking plain water is safe before blood tests). Explain what the results mean clearly in 3 concise bullet points in English only. Do NOT copy raw OCR text.'
+              : 'أنت MEDIQ AI، طبيب مفسّر للفحوصات. التزم بالدقة الطبية حصراً ولا تبتكر تعليمات خاطئة (شرب الماء مسموح قبل تحاليل الدم ولا يُمنع). اكتب بالعربية الفصحى فقط دون أي حروف أجنبية أو صينية، واشرح معنى النتائج والخطوة التالية في 3 نقاط مختصرة.')
           : (isEn
-              ? 'You are MEDIQ AI, a concise medical assistant. Answer in clean English only using 3-4 focused bullet points with **bold** terms.'
-              : 'أنت MEDIQ AI، طبيب مساعد. اكتب بالعربية الفصحى السليمة فقط (يُمنع منعاً باتاً استخدام أي حروف صينية). أجب بإيجاز ووضوح في 3-4 نقاط مركّزة.');
+              ? 'You are MEDIQ AI, a strictly medical assistant. Ground your answer in the provided medical context only; never hallucinate non-medical topics or false lab prep rules (drinking water is allowed before blood tests). Answer in clean English using 3-4 focused bullet points with **bold** terms.'
+              : 'أنت MEDIQ AI، طبيب مساعد متخصص. التزم بالمجال الطبي وبالمعلومة الموثقة المرفقة حصراً، ويُمنع تماماً اختلاق مواضيع غير طبية أو تعليمات فحص خاطئة (شرب الماء مسموح قبل تحاليل الدم). اكتب بالعربية الفصحى السليمة فقط دون أي حروف صينية في 3-4 نقاط مركّزة.');
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -975,9 +975,9 @@ class MedicalRagService {
         );
       } else {
         if (primary != null) {
-          final firstLine = primary.content.split('\n').first.trim();
-          final hint = firstLine.length > 150 ? '${firstLine.substring(0, 150)}...' : firstLine;
-          userBuf.writeln('${isEn ? "Hint" : "معلومة"} (${primary.title}): $hint');
+          final cleanContent = primary.content.replaceAll(RegExp(r'\s+'), ' ').trim();
+          final hint = cleanContent.length > 450 ? '${cleanContent.substring(0, 450)}...' : cleanContent;
+          userBuf.writeln('${isEn ? "Verified Medical Context" : "معلومة طبية موثقة"} (${primary.title}): $hint');
         }
         if (isFollowUpTurn) {
           userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
@@ -1084,8 +1084,14 @@ class MedicalRagService {
     }
 
     final finalAnswerText = outBuf.toString().trim();
+    final isLabTopic = (conversationTopic != null &&
+            RegExp(
+              r'(?:hematocrit|hct|hemoglobin|hb|cbc|wbc|rbc|plt|platelets|hba1c|tsh|creatinine|alt|ast|glucose|cholesterol|ferritin|vitamin|mcv|mch|فحص|تحليل|تعداد الدم)',
+              caseSensitive: false,
+            ).hasMatch(conversationTopic)) ||
+        recentLabCards.isNotEmpty;
     final category = primary?.category ??
-        (ocrAnalysis?.type == 'lab_report'
+        (ocrAnalysis?.type == 'lab_report' || isLabTopic
             ? 'الفحوصات'
             : ocrAnalysis?.type == 'medication'
                 ? 'الأدوية العامة'

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mediq_ai/core/l10n/app_strings.dart';
 import 'package:mediq_ai/core/utils/arabic_normalizer.dart';
 import 'package:mediq_ai/services/drug_interaction_service.dart';
+import 'package:mediq_ai/services/hybrid_rag_engine.dart';
 import 'package:mediq_ai/services/medical_ocr_analyzer.dart';
 import 'package:mediq_ai/services/medical_safety_layer.dart';
 
@@ -111,6 +112,22 @@ Ca: 9.2 mg/dL
       final qualMap = {for (final q in res.qualitativeFindings) q.nameEn: q.isPositive};
 
       expect(qualMap['Urine Pus Cells / Nitrite'], isTrue);
+    });
+  });
+
+  group('HybridRagEngine — Follow-Up Detection & CBC Alias Mapping', () {
+    test('recognizes standard follow-up chips including متى أراجع الطبيب؟', () {
+      expect(HybridRagEngine.isFollowUpQuery('متى أراجع الطبيب؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('ما هي أسبابه؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('كيف أقي نفسي منه؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('كيف أحسّن هذه النتائج؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('ما الفحوصات المكملة؟'), isTrue);
+      expect(HybridRagEngine.isFollowUpQuery('ما هي أعراض فقر الدم؟'), isFalse);
+    });
+
+    test('maps CBC sub-markers like Hematocrit (HCT) to CBC', () {
+      final norm = HybridRagEngine.normalizeDialect('Hematocrit (HCT)');
+      expect(norm.toLowerCase(), contains('cbc'));
     });
   });
 
