@@ -95,10 +95,10 @@ class MedicalRagService {
     if (RegExp(r'(حامل|الحمل|رضاع|مرضع|اطفال|طفل|رضيع|\bpregnant\b|\bpregnancy\b|\bbreastfeed\w*|\bchild\w*|\bkids\b)').hasMatch(q)) {
       intents.add('pregnancy_kids');
     }
-    if (RegExp(r'(بديل|بدائل|دواء اخر|(?:^|\s)غيره(?=$|\s)|\balternatives?\b|\bsubstitutes?\b)').hasMatch(q)) {
+    if (RegExp(r'(بديل|بدايل|دواء اخر|(?:^|\s)غيره(?=$|\s)|\balternatives?\b|\bsubstitutes?\b)').hasMatch(q)) {
       intents.add('alternatives');
     }
-    if (RegExp(r'(الاكل المسموح|الاكل الممنوع|كيف احسن|تحسين هذه النتائج|غذاء|طعام|نظام غذائي|مشروب|رياضه|نمط حياه|\bdiet\b|\bfoods?\b|\beat\b|\blifestyle\b|\bimprove\b)').hasMatch(q)) {
+    if (RegExp(r'(الاكل المسموح|الاكل الممنوع|كيف احسن|تحسين هذه النتايج|غذاء|طعام|نظام غذايي|مشروب|رياضه|نمط حياه|\bdiet\b|\bfoods?\b|\beat\b|\blifestyle\b|\bimprove\b)').hasMatch(q)) {
       intents.add('diet_lifestyle');
     }
     if (RegExp(r'(وقاي|اقي|تجنب|منع|\bprevent\w*|\bavoid\b|\bprotect\w*)').hasMatch(q)) {
@@ -1202,10 +1202,10 @@ class MedicalRagService {
       if (RegExp(r'^(التعريف|ما هو|ما هي|نبذه|مقدمه|definition|overview)').hasMatch(header)) return 'definition';
       if (RegExp(r'(اعراض|علامات|مظاهر|symptom|sign)').hasMatch(header)) return 'symptoms';
       if (RegExp(r'(اسباب|سبب|عوامل|محفزات|cause|risk|trigger)').hasMatch(header)) return 'causes';
-      if (RegExp(r'(غذائ|تغذيه|غذاء|طعام|نمط حياه|diet|nutrition|lifestyle)').hasMatch(header)) return 'diet';
+      if (RegExp(r'(غذاي|تغذيه|غذاء|طعام|نمط حياه|diet|nutrition|lifestyle)').hasMatch(header)) return 'diet';
       if (RegExp(r'(علاج|اداره|رعايه|عنايه|تعامل|اسعاف|خطوات|بروتوكول|تخفيف|اجراء|ارشادات فوريه|ارشادات داعمه|treatment|manage|care|first aid)').hasMatch(header)) return 'treatment';
       if (RegExp(r'(تشخيص|فحص|فحوصات|تحليل|متابعه|تقييم|قيم طبيعيه|تفسير|diagnos|test|lab|workup)').hasMatch(header)) return 'diagnosis';
-      if (RegExp(r'(وقاي|وقائ|تجنب|حمايه|تطعيم|لقاح|prevent|avoid|vaccine)').hasMatch(header)) return 'prevention';
+      if (RegExp(r'(وقاي|تجنب|حمايه|تطعيم|لقاح|prevent|avoid|vaccine)').hasMatch(header)) return 'prevention';
       if (RegExp(r'(جرعه|استخدام|استعمال|تناول|طريقه|امتصاص|dose|dosage|usage|timing)').hasMatch(header)) return 'timing_dosage';
       if (RegExp(r'(جانبي|تحذير|موانع|احتياط|سلامه|امان|تنبيه|حذر|ممنوع|side effect|warning|precaution|contraindication)').hasMatch(header)) return 'side_effects';
       if (RegExp(r'(تداخل|تفاعل|تعارض|interact)').hasMatch(header)) return 'interactions';
@@ -1616,7 +1616,7 @@ class MedicalRagService {
           matched = available.where((l) {
             final sec = classifyLineSection(l);
             if (sec == 'definition' || sec == 'symptoms' || sec == 'causes') return false;
-            return RegExp(r'(غذاء|طعام|اكل|سوائل|ماء|ملح|سكر|دهون|رياضه|راحه|نوم|تدخين|diet|food|fluid|water|rest|lifestyle)')
+            return RegExp(r'(غذاء|طعام|اكل|سوايل|ماء|ملح|سكر|دهون|رياضه|راحه|نوم|تدخين|diet|food|fluid|water|rest|lifestyle)')
                 .hasMatch(_normAr(l));
           }).toList();
         }
