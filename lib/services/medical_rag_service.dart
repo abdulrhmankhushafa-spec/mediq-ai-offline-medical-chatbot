@@ -60,7 +60,7 @@ class MedicalRagService {
     final intents = <String>[];
 
     final hasSideEffects = RegExp(
-      r'((?:ال)?اثار\s+(?:ال)?جانبي|(?:ال)?اعراض\s+(?:ال)?جانبي|اضرار|مخاطر الدواء|\bside effects?\b|\badverse\b)',
+      r'((?:و|ال|وال)?اثار(?:ه|ها)?\s+(?:ال)?جانبي|(?:و|ال|وال)?اعراض(?:ه|ها)?\s+(?:ال)?جانبي|اضرار|مخاطر الدواء|\bside effects?\b|\badverse\b)',
     ).hasMatch(q);
     final hasRedFlags = RegExp(
       r'(متي اراجع|متي ازور|خطير|طوارئ|علامات الخطر|see a doctor|visit a doctor|\bemergency\b|\bred flags?\b)',
@@ -68,7 +68,7 @@ class MedicalRagService {
 
     // Strip "أعراض جانبية" and "علامات الخطر" before checking general symptoms so they don't falsely trigger symptoms
     final qForSymptoms = q
-        .replaceAll(RegExp(r'(?:ال)?اعراض\s+(?:ال)?جانبي[هة]?'), '')
+        .replaceAll(RegExp(r'(?:و|ال|وال)?اعراض(?:ه|ها)?\s+(?:ال)?جانبي[هة]?'), '')
         .replaceAll('علامات الخطر', '');
 
     if (RegExp(r'(اسباب|سبب|لماذا|\bcauses?\b|\bwhy\b)').hasMatch(q)) {
