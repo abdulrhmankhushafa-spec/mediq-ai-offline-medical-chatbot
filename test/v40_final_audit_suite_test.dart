@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mediq_ai/services/clinical_claim_verification_engine.dart';
 import 'package:mediq_ai/services/clinical_triage_engine.dart';
 import 'package:mediq_ai/services/clinical_uncertainty_manager.dart';
 import 'package:mediq_ai/services/drug_safety_intelligence_service.dart';

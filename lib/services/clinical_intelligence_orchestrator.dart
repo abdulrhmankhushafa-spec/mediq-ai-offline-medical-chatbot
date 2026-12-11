@@ -207,11 +207,11 @@ class ClinicalIntelligenceOrchestrator {
       qType = ClinicalQueryType.calculation;
     } else if (hasOcrReport) {
       qType = ClinicalQueryType.labInterpretation;
-    } else if (taskType == ModelTaskType.drugSafety) {
+    } else if (RegExp(r'(?:دواء|جرعه|تداخل|مضاد|باراسيتامول|ايبوبروفين|drug|medication|dose|interaction)', caseSensitive: false).hasMatch(expanded.expandedQuery)) {
       qType = ClinicalQueryType.medicationSafety;
     } else if (conversationTopic != null && conversationTopic.trim().isNotEmpty) {
       qType = ClinicalQueryType.followUp;
-    } else if (taskType == ModelTaskType.clinicalReasoning) {
+    } else if (taskType == ModelTaskType.medicalChat) {
       qType = ClinicalQueryType.symptomTriage;
     } else {
       qType = ClinicalQueryType.diseaseEducation;

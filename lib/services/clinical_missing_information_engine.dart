@@ -115,7 +115,7 @@ class ClinicalMissingInformationEngine {
     }
 
     final norm = ArabicNormalizer.normalizeForSearch(query);
-    final hasAge = _hasAgeRx.hasMatch(norm) || (profile != null && profile.age > 0);
+    final hasAge = _hasAgeRx.hasMatch(norm) || (profile != null && profile.age.trim().isNotEmpty);
     final hasWeight = _hasWeightRx.hasMatch(norm);
     final hasDose = _hasDoseRx.hasMatch(norm);
     final hasUnit = _hasUnitRx.hasMatch(query);
