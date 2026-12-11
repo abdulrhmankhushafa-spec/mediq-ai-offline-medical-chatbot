@@ -66,10 +66,10 @@ class EvidenceVerifierService {
 
     final top = chunks.first;
     final score = top.rrfScore;
-    // Normalize combined RRF/rerank score into an intuitive 15-99% relevance scale
-    final double normalized = score > 0.5
-        ? (55.0 + (score.clamp(0.5, 4.0) - 0.5) * 12.5)
-        : (score * 110.0);
+    // Normalize combined vector similarity + lexical match + RRF score into 15-99% relevance
+    final double normalized = (top.vectorSimilarity.clamp(0.0, 1.0) * 75.0) +
+        (top.matchedLexical ? 22.0 : 0.0) +
+        (score > 0.5 ? 12.0 : (score * 180.0).clamp(0.0, 12.0));
     final pct = normalized.clamp(15.0, 99.0).round();
 
     final EvidenceSufficiency suff;
