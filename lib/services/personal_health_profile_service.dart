@@ -158,8 +158,10 @@ class PersonalHealthProfileService {
     }
 
     final filteredBase = SmartHealthProfile(
+      id: _profile.baseProfile.id,
+      name: _profile.baseProfile.name,
       age: _profile.baseProfile.age,
-      sex: _profile.baseProfile.sex,
+      gender: _profile.baseProfile.gender,
       isPregnant: _profile.baseProfile.isPregnant,
       chronicConditions: _profile.includeConditionsInChat
           ? _profile.baseProfile.chronicConditions
@@ -167,9 +169,9 @@ class PersonalHealthProfileService {
       drugAllergies: _profile.includeAllergiesInChat
           ? _profile.baseProfile.drugAllergies
           : const [],
-      currentMedications: _profile.includeMedicationsInChat
-          ? _profile.baseProfile.currentMedications
-          : const [],
+      currentMeds: _profile.includeMedicationsInChat
+          ? _profile.baseProfile.currentMeds
+          : '',
     );
 
     final parts = <String>[];

@@ -123,8 +123,8 @@ class MedicalMultimodalAnalysisService {
     final comparisons = <String>[];
     if (parsed != null) {
       for (final e in parsed.entries) {
-        final rangePart = (e.labRangeMin != null && e.labRangeMax != null)
-            ? ' (المدى المرجعي للمختبر: ${e.labRangeMin} - ${e.labRangeMax})'
+        final rangePart = (e.refMin != null && e.refMax != null)
+            ? ' (المدى المرجعي للمختبر: ${e.refMin} - ${e.refMax})'
             : '';
         comparisons.add('${e.testName}: ${e.value} ${e.unit} [${e.status}]$rangePart');
       }

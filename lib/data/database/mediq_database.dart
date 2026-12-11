@@ -875,7 +875,7 @@ class MediqDatabase {
   Future<List<Map<String, dynamic>>> getClinicalErrorLogs({int limit = 50}) async {
     try {
       final db = await database;
-      return db.query('clinical_error_logs', orderBy: 'created_at DESC', limit: limit);
+      return await db.query('clinical_error_logs', orderBy: 'created_at DESC', limit: limit);
     } catch (_) {
       return const [];
     }

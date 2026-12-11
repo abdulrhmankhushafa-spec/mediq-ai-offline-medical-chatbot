@@ -133,11 +133,11 @@ void main() {
     test('enforces granular field consent and persists ExtendedPersonalHealthProfile & VitalReadings', () {
       final svc = PersonalHealthProfileService.instance;
       const base = SmartHealthProfile(
-        age: 40,
-        sex: 'male',
+        age: '40',
+        gender: 'male',
         chronicConditions: ['السكري'],
         drugAllergies: ['بنسلين'],
-        currentMedications: ['جلوكوفاج'],
+        currentMeds: 'جلوكوفاج',
       );
       const ext = ExtendedPersonalHealthProfile(
         baseProfile: base,

@@ -417,7 +417,8 @@ class MedicationManagementService {
                 : '⚠️ تنبيه للحوامل (${med.tradeName}): يُنصح بتجنب مضادات الالتهاب غير الستيرويدية أثناء الحمل خصوصاً الثلث الأخير دون استشارة الطبيبة.',
           );
         }
-        if ((profile.age != null && profile.age! < 12) &&
+        final parsedAge = int.tryParse(profile.age.replaceAll(RegExp(r'[^0-9]'), ''));
+        if ((parsedAge != null && parsedAge < 12) &&
             (canon == 'Diclofenac' || medText.toLowerCase().contains('aspirin'))) {
           specialGroupWarnings.add(
             inEnglish
