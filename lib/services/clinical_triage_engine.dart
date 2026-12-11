@@ -41,9 +41,10 @@ class ClinicalTriageEngine {
 
   static final RegExp _emergencyRedFlagRx = RegExp(
     r'(?:(?:الم|وجع|نغزه?|ضغط|حرقان)(?:\s+\S+){0,4}\s+(?:و|في\s+)?(?:ال)?صدر(?:ي)?|الم\s+(?:شديد\s+)?في\s+الصدر|الم\s+صدر\s+يمتد|ضيق\s+تنفس\s+شديد|لا\s+استطيع\s+التنفس|'
-    r'فقدان\s+الوعي|اغماء|تشنجات|شلل\s+نصفي|ثقل\s+اللسان|نزيف\s+شديد|(?:تقيو|اتقيا)\s+دما?|'
+    r'فقدان\s+الوعي|اغماء|تشنجات|شلل\s+نصفي|ثقل\s+(?:في\s+)?اللسان|نزيف\s+شديد|(?:تقيو|اتقيا)\s+دما?|'
+    r'توقف\s+التنفس|لا\s+يستجيب|لا\s+يتنفس|ازرقاق\s+(?:في\s+)?الشفتين|'
     r'افكار\s+انتحار|اوذي\s+نفسي|تورم\s+الوجه\s+واللسان|'
-    r'severe\s+chest\s+pain|cannot\s+breathe|unconscious|seizure|stroke|slurred\s+speech|coughing\s+blood|severe\s+bleeding)',
+    r'severe\s+chest\s+pain|cannot\s+breathe|not\s+breathing|unresponsive|unconscious|seizure|stroke|slurred\s+speech|coughing\s+blood|severe\s+bleeding)',
     caseSensitive: false,
   );
 
