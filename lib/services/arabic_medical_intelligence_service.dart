@@ -215,10 +215,17 @@ class ArabicMedicalIntelligenceService {
     final tokens = working.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     final fixedTokens = <String>[];
     for (final tok in tokens) {
-      final replacement = _commonTypos[tok];
-      if (replacement != null) {
-        correctedTypos.add('$tok → $replacement');
-        fixedTokens.add(ArabicNormalizer.normalizeForSearch(replacement));
+      final direct = _commonTypos[tok];
+      if (direct != null) {
+        correctedTypos.add('$tok → $direct');
+        fixedTokens.add(ArabicNormalizer.normalizeForSearch(direct));
+      } else if (tok.length >= 4 &&
+          (tok.startsWith('و') || tok.startsWith('ب') || tok.startsWith('ل')) &&
+          _commonTypos.containsKey(tok.substring(1))) {
+        final prefix = tok.substring(0, 1);
+        final stemReplacement = _commonTypos[tok.substring(1)]!;
+        correctedTypos.add('$tok → $prefix$stemReplacement');
+        fixedTokens.add('$prefix${ArabicNormalizer.normalizeForSearch(stemReplacement)}');
       } else {
         fixedTokens.add(tok);
       }
