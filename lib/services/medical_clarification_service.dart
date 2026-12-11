@@ -1,4 +1,5 @@
 import '../core/utils/arabic_normalizer.dart';
+import 'medical_intent_classifier.dart';
 import 'medical_safety_layer.dart';
 
 class ClarificationSuggestion {
@@ -19,8 +20,8 @@ class ClarificationSuggestion {
   static const ClarificationSuggestion none = ClarificationSuggestion(shouldAsk: false);
 }
 
-/// نظام الأسئلة التوضيحية الذكي (MedicalClarificationService — MEDIQ AI v2.2)
-/// - يحدد أهم سؤال توضيحي واحد فقط عند وجود نقص مؤثر في المعلومات
+/// نظام الأسئلة التوضيحية الذكي (MedicalClarificationService — MEDIQ AI v2.2 → v2.4)
+/// - يحدد أهم سؤال توضيحي واحد فقط عند وجود نقص مؤثر أو غموض فعلي في السؤال
 /// - يمنع تكرار نفس السؤال داخل الجلسة
 /// - لا يؤخر أبداً التوجيه العاجل عند وجود علامات طوارئ (المستوى 3 أو 4)
 /// - يميز بين السؤال التثقيفي العام والسؤال المرتبط بحالة مريض
@@ -95,6 +96,22 @@ class MedicalClarificationService {
           questionAr: 'ما هي آخر قراءة لضغط الدم (الانقباضي/الانبساطي)، وهل يصاحبها صداع أو زغللة في العين؟',
           questionEn: 'What was your latest blood pressure reading (systolic/diastolic), and is it accompanied by headache or blurred vision?',
           reason: 'missing_bp_reading',
+        );
+      }
+    }
+
+    // 4. Genuinely ambiguous query (no specific medical entity/location/drug) — v2.4.0
+    final cls = MedicalIntentClassifier.classify(query);
+    if (cls.isAmbiguous) {
+      const key = 'ask_ambiguous_topic';
+      if (!asked.contains(key)) {
+        asked.add(key);
+        return const ClarificationSuggestion(
+          shouldAsk: true,
+          questionKey: key,
+          questionAr: 'سؤالك عام بعض الشيء — هل يمكنك تحديد العرض أو مكان الألم أو اسم الدواء/التحليل المقصود حتى أقدم لك إجابة طبية دقيقة؟',
+          questionEn: 'Your question is quite general — could you specify the exact symptom, pain location, medication, or lab test so I can give an accurate medical answer?',
+          reason: 'ambiguous_query_missing_entity',
         );
       }
     }

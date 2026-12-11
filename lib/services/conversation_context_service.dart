@@ -1,15 +1,71 @@
 import '../core/utils/arabic_normalizer.dart';
 import '../core/utils/medical_dictionary.dart';
+import 'medical_intent_classifier.dart';
+import 'medical_query_relevance_guard.dart';
 
-/// ذاكرة سياقية طبية منظمة للمحادثة الجارية (MEDIQ AI v2.1)
-/// تفصل بشكل صارم بين الحقائق التي ذكرها المستخدم فعلياً وبين الاستنتاجات أو الفرضيات
-/// لتمكين فهم الأسئلة المتتابعة (مثل: "أعاني من السكري" ← "وأشعر بدوخة" ← "هل يمكن أن يكون بسبب الدواء؟")
-/// دون افتراض علاقة سببية غير مثبتة.
+/// نتيجة عزل السياق للسؤال الحالي (Context Isolation — MEDIQ AI v2.4.0)
+/// تفصل بين الموضوع الطبي السابق (الذي لا يُمرَّر إلا عند المتابعة الصريحة)
+/// وبين الحقائق الشخصية الطبية المستقرة (الأمراض المزمنة والأدوية).
+class IsolatedQueryContext {
+  final bool isFollowUp;
+  final String? effectiveTopic;
+  final MedicalTopicDomain effectiveDomain;
+  final Set<String> personalConditions;
+  final Set<String> personalMedications;
+  final String? reportedDuration;
+
+  const IsolatedQueryContext({
+    required this.isFollowUp,
+    required this.effectiveTopic,
+    required this.effectiveDomain,
+    this.personalConditions = const {},
+    this.personalMedications = const {},
+    this.reportedDuration,
+  });
+
+  String formatIsolatedPromptNote({required bool inEnglish}) {
+    final lines = <String>[];
+    if (isFollowUp && effectiveTopic != null && effectiveTopic!.trim().isNotEmpty) {
+      lines.add(
+        inEnglish
+            ? '- Active follow-up topic: $effectiveTopic'
+            : '- موضوع المتابعة الحالي: $effectiveTopic',
+      );
+    }
+    if (personalConditions.isNotEmpty) {
+      lines.add(
+        inEnglish
+            ? '- Known user conditions: ${personalConditions.join(", ")}'
+            : '- أمراض مزمنة ذكرها المستخدم: ${personalConditions.join("، ")}',
+      );
+    }
+    if (personalMedications.isNotEmpty) {
+      lines.add(
+        inEnglish
+            ? '- Mentioned medications: ${personalMedications.join(", ")}'
+            : '- أدوية ذكرها المستخدم: ${personalMedications.join("، ")}',
+      );
+    }
+    if (isFollowUp && reportedDuration != null && reportedDuration!.isNotEmpty) {
+      lines.add(
+        inEnglish ? '- Duration: $reportedDuration' : '- المدة: $reportedDuration',
+      );
+    }
+    if (lines.isEmpty) return '';
+    return '${inEnglish ? "Isolated Medical Context (User-Stated Facts Only):" : "سياق طبي معزول (حقائق المستخدم فقط):"}\n${lines.join("\n")}';
+  }
+}
+
+/// ذاكرة سياقية طبية منظمة للمحادثة الجارية (MEDIQ AI v2.1 → v2.4 Context Isolation)
+/// تفصل بشكل صارم بين الحقائق التي ذكرها المستخدم فعلياً وبين الاستنتاجات أو الفرضيات،
+/// وتمنع تلوث سؤال طبي جديد بموضوع طبي سابق غير مرتبط.
 class StructuredMedicalContext {
   final Set<String> knownConditions;
   final Set<String> currentSymptoms;
   final Set<String> mentionedMedications;
   final List<String> recentTopics;
+  String? activeTopic;
+  MedicalTopicDomain activeDomain;
   String? reportedDuration;
 
   StructuredMedicalContext({
@@ -17,6 +73,8 @@ class StructuredMedicalContext {
     Set<String>? currentSymptoms,
     Set<String>? mentionedMedications,
     List<String>? recentTopics,
+    this.activeTopic,
+    this.activeDomain = MedicalTopicDomain.general,
     this.reportedDuration,
   })  : knownConditions = knownConditions ?? <String>{},
         currentSymptoms = currentSymptoms ?? <String>{},
@@ -27,7 +85,8 @@ class StructuredMedicalContext {
       knownConditions.isEmpty &&
       currentSymptoms.isEmpty &&
       mentionedMedications.isEmpty &&
-      recentTopics.isEmpty;
+      recentTopics.isEmpty &&
+      (activeTopic == null || activeTopic!.isEmpty);
 
   /// تنسيق السياق الطبي المنظم لتمريره إلى النموذج اللغوي مع فصل الحقائق المصرح بها عن الاستنتاجات
   String formatForPrompt({required bool inEnglish}) {
@@ -73,6 +132,47 @@ class ConversationContextService {
     _sessions.remove(sessionId);
   }
 
+  /// عزل سياق السؤال الجديد عن الموضوع السابق ما لم توجد علاقة متابعة واضحة (v2.4.0)
+  IsolatedQueryContext resolveContextForQuery(String sessionId, String query) {
+    final ctx = _sessions[sessionId];
+    final cls = MedicalIntentClassifier.classify(query);
+
+    if (ctx == null || ctx.isEmpty) {
+      return IsolatedQueryContext(
+        isFollowUp: false,
+        effectiveTopic: cls.topicDomain == MedicalTopicDomain.general ? null : cls.canonicalTopicAr,
+        effectiveDomain: cls.topicDomain,
+      );
+    }
+
+    final previousTopic = ctx.activeTopic ?? (ctx.recentTopics.isNotEmpty ? ctx.recentTopics.first : null);
+    final isFollowUp = MedicalQueryRelevanceGuard.isFollowUpToPreviousTopic(
+          query: query,
+          previousTopic: previousTopic,
+        ) ||
+        (cls.topicDomain == MedicalTopicDomain.general && isContextDependentFollowUp(sessionId, query));
+
+    if (isFollowUp) {
+      return IsolatedQueryContext(
+        isFollowUp: true,
+        effectiveTopic: previousTopic,
+        effectiveDomain: ctx.activeDomain,
+        personalConditions: Set<String>.from(ctx.knownConditions),
+        personalMedications: Set<String>.from(ctx.mentionedMedications),
+        reportedDuration: ctx.reportedDuration,
+      );
+    }
+
+    // Independent new medical topic: DO NOT inherit previousTopic or unrelated past symptoms!
+    return IsolatedQueryContext(
+      isFollowUp: false,
+      effectiveTopic: cls.topicDomain == MedicalTopicDomain.general ? null : cls.canonicalTopicAr,
+      effectiveDomain: cls.topicDomain,
+      personalConditions: Set<String>.from(ctx.knownConditions),
+      personalMedications: Set<String>.from(ctx.mentionedMedications),
+    );
+  }
+
   /// تحديث السياق المنظم من رسالة المستخدم الجديدة (حقائق صريحة فقط)
   StructuredMedicalContext updateFromUserMessage(
     String sessionId,
@@ -80,6 +180,16 @@ class ConversationContextService {
     String? resolvedTopic,
   }) {
     final ctx = getContext(sessionId);
+    final cls = MedicalIntentClassifier.classify(message);
+
+    // If user switched to a new independent medical domain, reset transient symptoms from previous topic
+    if (cls.topicDomain != MedicalTopicDomain.general &&
+        ctx.activeDomain != MedicalTopicDomain.general &&
+        cls.topicDomain != ctx.activeDomain) {
+      ctx.currentSymptoms.clear();
+      ctx.reportedDuration = null;
+    }
+
     final entries = MedicalDictionary.matchEntries(message);
     for (final e in entries) {
       if (e.category == 'condition') {
@@ -96,9 +206,17 @@ class ConversationContextService {
       ctx.reportedDuration = dur.group(0)?.trim();
     }
 
-    if (resolvedTopic != null && resolvedTopic.trim().isNotEmpty) {
-      ctx.recentTopics.remove(resolvedTopic);
-      ctx.recentTopics.insert(0, resolvedTopic);
+    final effectiveTopic = (resolvedTopic != null && resolvedTopic.trim().isNotEmpty)
+        ? resolvedTopic.trim()
+        : (cls.topicDomain != MedicalTopicDomain.general ? cls.canonicalTopicAr : null);
+
+    if (effectiveTopic != null) {
+      ctx.activeTopic = effectiveTopic;
+      if (cls.topicDomain != MedicalTopicDomain.general) {
+        ctx.activeDomain = cls.topicDomain;
+      }
+      ctx.recentTopics.remove(effectiveTopic);
+      ctx.recentTopics.insert(0, effectiveTopic);
       if (ctx.recentTopics.length > 5) {
         ctx.recentTopics.removeRange(5, ctx.recentTopics.length);
       }
@@ -114,20 +232,26 @@ class ConversationContextService {
     return _drugCausationFollowUpRx.hasMatch(norm);
   }
 
-  /// بناء استعلام بحث مُعزز بالسياق عندما يعتمد السؤال على جولات سابقة
+  /// بناء استعلام بحث مُعزز بالسياق عندما يعتمد السؤال على جولات سابقة فقط (مع عزل المواضيع المستقلة)
   String buildContextAwareSearchQuery(String sessionId, String message) {
     final ctx = _sessions[sessionId];
     if (ctx == null || ctx.isEmpty) return message;
-    if (!isContextDependentFollowUp(sessionId, message)) return message;
+    final isolated = resolveContextForQuery(sessionId, message);
+    if (!isolated.isFollowUp) return message;
+
     final parts = <String>[message];
-    if (ctx.knownConditions.isNotEmpty) {
+    if (isolated.effectiveTopic != null && isolated.effectiveTopic!.isNotEmpty) {
+      parts.add(isolated.effectiveTopic!);
+    } else if (ctx.knownConditions.isNotEmpty) {
       parts.add(ctx.knownConditions.first);
     }
-    if (ctx.currentSymptoms.isNotEmpty) {
-      parts.add(ctx.currentSymptoms.first);
-    }
-    if (ctx.mentionedMedications.isNotEmpty) {
-      parts.add(ctx.mentionedMedications.first);
+    if (isContextDependentFollowUp(sessionId, message)) {
+      if (ctx.currentSymptoms.isNotEmpty) {
+        parts.add(ctx.currentSymptoms.first);
+      }
+      if (ctx.mentionedMedications.isNotEmpty) {
+        parts.add(ctx.mentionedMedications.first);
+      }
     }
     return parts.join(' ');
   }

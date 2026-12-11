@@ -8,7 +8,12 @@ import 'drug_interaction_service.dart';
 import 'health_profile_service.dart';
 import 'conversation_context_service.dart';
 import 'evidence_verifier_service.dart';
+import 'medical_answer_validator.dart';
 import 'medical_conflict_resolver_service.dart';
+import 'medical_intent_classifier.dart';
+import 'medical_query_relevance_guard.dart';
+import 'medication_management_service.dart';
+import 'personal_health_profile_service.dart';
 import 'hybrid_rag_engine.dart';
 import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
@@ -895,7 +900,9 @@ class MedicalRagService {
 
     // 1. فحص السلامة والطوارئ
     final safety = MedicalSafetyLayer.inspectInput(query);
-    ConversationContextService.instance.updateFromUserMessage(conversationTopic ?? 'default_session', query);
+    final isolatedCtx = ConversationContextService.instance.resolveContextForQuery('active_chat_session', query);
+    final queryClassification = MedicalIntentClassifier.classify(query);
+    ConversationContextService.instance.updateFromUserMessage('active_chat_session', query);
     if (safety.isBlocked && safety.overrideReply != null) {
       return safety.overrideReply!;
     }
@@ -1040,9 +1047,19 @@ class MedicalRagService {
                     ? ocrRawText.trim().split(RegExp(r'\s+')).take(12).join(' ')
                     : query)));
 
+    final effectiveConversationTopic =
+        (conversationTopic != null &&
+                conversationTopic.trim().isNotEmpty &&
+                MedicalQueryRelevanceGuard.isFollowUpToPreviousTopic(
+                  query: query,
+                  previousTopic: conversationTopic,
+                ))
+            ? conversationTopic
+            : (isolatedCtx.isFollowUp ? isolatedCtx.effectiveTopic : null);
+
     final searchRes = await HybridRagEngine.instance.searchMultiSymptom(
       searchQuery,
-      conversationTopic: conversationTopic,
+      conversationTopic: effectiveConversationTopic,
       sessionNegatedTerms: currentNegated,
     );
 
@@ -1237,9 +1254,15 @@ class MedicalRagService {
                   : 'MEDIQ AI medical doctor. Reply ONLY in clean natural Arabic (no English/Chinese words): 3 concise focused bullets.');
 
       final userBuf = StringBuffer();
-      final profileLine = profile.compactPromptNote(inEnglish: isEn);
-      if (profileLine.isNotEmpty) {
-        userBuf.writeln(profileLine);
+      // Dual Operating Mode isolation (v2.5.0): inject personal profile ONLY in healthProfile mode
+      final modeProfileNote = PersonalHealthProfileService.instance.buildModeAwarePromptContext(inEnglish: isEn);
+      if (modeProfileNote.isNotEmpty) {
+        userBuf.writeln(modeProfileNote);
+      } else if (PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile) {
+        final profileLine = profile.compactPromptNote(inEnglish: isEn);
+        if (profileLine.isNotEmpty) {
+          userBuf.writeln(profileLine);
+        }
       }
 
       if (ocrAnalysis != null) {
@@ -1252,16 +1275,22 @@ class MedicalRagService {
                   : 'فسّر نتائج هذا الفحص الطبي للمريض بوضوح واذكر ما يحتاج متابعة:'),
         );
       } else {
+        // Topic & Intent Lock (v2.4.0): pass ONLY approved topic-aligned chunks and forbid off-topic drift
+        userBuf.writeln(
+          isEn
+              ? 'Locked Topic: ${queryClassification.canonicalTopicEn} | Intent: ${queryClassification.primaryIntent.name} | Stay strictly on this topic; do not discuss unrelated diseases or invent doses.'
+              : 'الموضوع المقيد: ${queryClassification.canonicalTopicAr} | النية: ${queryClassification.primaryIntent.name} | التزم بهذا الموضوع فقط ولا تذكر أمراضاً غير مرتبطة ولا تخترع جرعات.',
+        );
         if (primary != null) {
           final cleanContent = primary.content.replaceAll(RegExp(r'\s+'), ' ').trim();
-          final hint = cleanContent.length > 180 ? '${cleanContent.substring(0, 180)}...' : cleanContent;
-          userBuf.writeln('${isEn ? "Verified Context" : "سجل طبي موثق"} (${primary.title}): $hint');
+          final hint = cleanContent.length > 260 ? '${cleanContent.substring(0, 260)}...' : cleanContent;
+          userBuf.writeln('${isEn ? "Approved Verified Context" : "سجل طبي موثق ومقبول"} (${primary.title}): $hint');
         }
         if (currentNegated.isNotEmpty) {
           userBuf.writeln('${isEn ? "Patient explicitly DENIED" : "أعراض نفاها المريض (لا تقترحها)"}: ${currentNegated.join(", ")}');
         }
-        if (isFollowUpTurn) {
-          userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
+        if (effectiveConversationTopic != null && isFollowUpTurn) {
+          userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $effectiveConversationTopic — $query');
         } else {
           userBuf.writeln(normalizedQuery);
         }
@@ -1309,17 +1338,74 @@ class MedicalRagService {
           isEn: isEn,
         );
         if (sanitized.length >= 16) {
-          final verified = EvidenceVerifierService.verifyGroundedResponse(
-            draftAnswer: sanitized,
-            evidenceChunks: searchRes.chunks,
+          String candidateAnswer = sanitized;
+          var answerValidation = MedicalAnswerValidator.validate(
+            query: query,
+            draftAnswer: candidateAnswer,
+            approvedChunks: searchRes.chunks,
+            classification: queryClassification,
+            userNegatedTerms: currentNegated,
             inEnglish: isEn,
           );
-          final conflict = MedicalConflictResolverService.detectChunkConflicts(searchRes.chunks);
-          final conflictNote = conflict.hasConflict
-              ? '\n\n${isEn ? conflict.disclosureEn : conflict.disclosureAr}'
-              : '';
-          llmAnswer = '${verified.verifiedAnswer}$conflictNote';
-          engineMode = 'local_llm_active';
+
+          // Single strict correction retry if validation failed (e.g. off-topic intrusion)
+          if (!answerValidation.isValid && ocrAnalysis == null) {
+            final retryBuf = StringBuffer();
+            final strictRetryPrompt = isEn
+                ? 'STRICT CORRECTION: Answer ONLY about "${queryClassification.canonicalTopicEn}" for the question "$query" using ONLY the approved medical context. Do not mention unrelated diseases.'
+                : 'تصحيح صارم: أجب فقط عن «${queryClassification.canonicalTopicAr}» للسؤال «$query» بالاعتماد فقط على السجل الطبي الموثق. يُمنع ذكر أي مرض غير مرتبط.';
+            try {
+              await for (final tok in LocalLlmService.instance.generateChatStream(
+                systemPrompt: systemPrompt,
+                userPrompt: '$strictRetryPrompt\n${userBuf.toString().trim()}',
+                history: const [],
+                maxTokens: targetMaxTokens,
+                temperature: 0.1,
+              )) {
+                retryBuf.write(tok);
+              }
+              final retryClean = LocalLlmService.cleanPostGenerationOutput(
+                MedicalSafetyLayer.sanitizeGeneratedOutput(retryBuf.toString()),
+                isEn: isEn,
+              );
+              if (retryClean.length >= 16) {
+                final retryValidation = MedicalAnswerValidator.validate(
+                  query: query,
+                  draftAnswer: retryClean,
+                  approvedChunks: searchRes.chunks,
+                  classification: queryClassification,
+                  userNegatedTerms: currentNegated,
+                  inEnglish: isEn,
+                );
+                if (retryValidation.isValid) {
+                  candidateAnswer = retryClean;
+                  answerValidation = retryValidation;
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (!answerValidation.isValid && ocrAnalysis == null) {
+            // Persistent failure -> clear abstention rather than misleading off-topic answer
+            llmAnswer = isEn ? answerValidation.safeAbstentionEn : answerValidation.safeAbstentionAr;
+            engineMode = 'validation_abstained';
+          } else {
+            final doseGuarded = MedicationManagementService.forbidLlmDoseModification(
+              draftLlmText: candidateAnswer,
+              inEnglish: isEn,
+            );
+            final verified = EvidenceVerifierService.verifyGroundedResponse(
+              draftAnswer: doseGuarded.safeText,
+              evidenceChunks: searchRes.chunks,
+              inEnglish: isEn,
+            );
+            final conflict = MedicalConflictResolverService.detectChunkConflicts(searchRes.chunks);
+            final conflictNote = conflict.hasConflict
+                ? '\n\n${isEn ? conflict.disclosureEn : conflict.disclosureAr}'
+                : '';
+            llmAnswer = '${verified.verifiedAnswer}$conflictNote';
+            engineMode = 'local_llm_active';
+          }
           if (ocrAnalysis == null && isSafeForStaticEducationalCache(query)) {
             final llmCacheKey = 'llm_${LocalLlmService.instance.detectedModelName}_${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${_normAr(query)}';
             try {

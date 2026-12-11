@@ -1,4 +1,4 @@
-# MEDIQ AI v2.3.0 — المساعد الطبي الذكي المحلي دون إنترنت
+# MEDIQ AI v2.5.0 — المساعد الطبي الذكي المحلي دون إنترنت
 
 **تصميم وتطوير نظام محادثة طبي ذكي يعمل دون اتصال بالإنترنت مع قاعدة معرفة موثقة وقابلة للتحديث المستقل**  
 *Design and Development of an Offline Intelligent Medical Chatbot with a Verified and Independently Updatable Knowledge Base*
@@ -6,7 +6,7 @@
 بحث تخرج مقدم إلى قسم تقنية المعلومات — كلية الهندسة وتقنية المعلومات — **جامعة السعيدة** (2026–2027)  
 إشراف: **د. صالح العمدي**
 
-## المعمارية والمكونات الفعلية (الإصدار `2.3.0+23` — قاعدة المعرفة `2026.3`)
+## المعمارية والمكونات الفعلية (الإصدار `2.5.0+25` — قاعدة المعرفة `2026.3`)
 
 | المكون | التنفيذ البرمجي في المستودع |
 |---|---|
@@ -20,6 +20,8 @@
 | **تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519 + SHA-256)** | `lib/services/knowledge_update_service.dart` (مع حظر التراجع لإصدارات أقدم) + أدوات البناء في `tools/knowledge_packager/` |
 | **الذكاء السريري والموثوقية (v2.2.0)** | `lib/services/medical_conflict_resolver_service.dart`, `lib/services/clinical_case_reasoning_service.dart`, `lib/services/medical_clarification_service.dart`, `lib/services/mediq_performance_monitor.dart`: تحقق متعدد المراحل على مستوى الادعاءات، حماية حقن الأوامر في التقارير، سجل المصادر الموثوقة (WHO/NICE/DailyMed/MedlinePlus/CDC)، كشف وحل تعارض المصادر، تحليل الحالات المركبة مع تتبع مصدر كل معلومة، الأسئلة التوضيحية الذكية، البحث متعدد الاستعلامات، تصنيف التقارير وجودة OCR، ومراقبة الأداء المستمرة |
 | **ذكاء التقارير والمقارنة الزمنية والتحقق السريري (v2.3.0)** | `lib/services/medical_report_intelligence_service.dart`: استخراج اسم المختبر وتاريخ التقرير والقيم والوحدات والمجالات المرجعية، حظر تفسير القيم ناقصة الوحدة، دعم التصحيح اليدوي، مقارنة زمنية عبر التقارير مع فحص توافق الوحدات، تصعيد اجتماع الأعراض الخطيرة، أرقام طوارئ حسب البلد، ونسخ احتياطي محلي مشفّر بـ PBKDF2+HMAC مع اختبار الاستعادة |
+| **فهم السؤال وحارس الصلة وموثوقية الإجابة (v2.4.0)** | `lib/services/medical_intent_classifier.dart`, `lib/services/medical_query_relevance_guard.dart`, `lib/services/medical_answer_validator.dart`, `lib/services/conversation_context_service.dart`: تصنيف النية والموضوع متعدد اللغات واللهجات، استرجاع مقيد بالموضوع يمنع تداخل الأمراض (مثل منع الإسهال في إجابات ضغط الدم)، عزل سياق المواضيع المستقلة، وفحص الإجابة بعد التوليد مع إعادة محاولة واحدة أو امتناع آمن |
+| **الذكاء السريري وإدارة الصحة الشخصية (v2.5.0)** | `lib/services/medical_quality_evaluation_service.dart`, `lib/services/personal_health_profile_service.dart`, `lib/services/health_monitoring_service.dart`, `lib/services/medication_management_service.dart`, `lib/services/medical_multimodal_analysis_service.dart`, `lib/services/medical_voice_assistant_service.dart`, `lib/services/medical_knowledge_governance_service.dart`: تقييم طبي مستمر لكل تخصص، فصل الوضع التثقيفي عن وضع الملف الصحي، متابعة القياسات الحيوية وملخص زيارة الطبيب، إدارة الأدوية وحظر تعديل الجرعات، فصل تقارير OCR عن تشخيص الصور الخام، مساعد صوتي محلي باللهجة اليمنية، وتقرير تغطية وحوكمة قاعدة المعرفة |
 | **المصادقة المحلية المشفرة** | `lib/services/local_auth_service.dart`: تجزئة **PBKDF2-HMAC-SHA256** (`v3`) مع مقارنة زمنية ثابتة، ترحيل تلقائي للرموز القديمة، وقفل تصاعدي (`30s → 300s`) |
 
 ## التشغيل على Android وWindows

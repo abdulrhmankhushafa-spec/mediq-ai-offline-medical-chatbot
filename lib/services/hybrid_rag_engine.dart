@@ -4,6 +4,7 @@ import '../core/utils/arabic_normalizer.dart';
 import '../core/utils/medical_dictionary.dart';
 import '../data/database/mediq_database.dart';
 import 'health_profile_service.dart';
+import 'medical_query_relevance_guard.dart';
 import 'mediq_performance_monitor.dart';
 import 'semantic_embedder_service.dart';
 
@@ -42,11 +43,15 @@ class HybridSearchResult {
   final List<RetrievedMedicalChunk> chunks;
   final int retrievalLatencyMs;
   final bool isHighConfidence;
+  final bool insufficientRelevantEvidence;
+  final List<RetrievedMedicalChunk> rejectedChunks;
 
   const HybridSearchResult({
     required this.chunks,
     required this.retrievalLatencyMs,
     this.isHighConfidence = false,
+    this.insufficientRelevantEvidence = false,
+    this.rejectedChunks = const [],
   });
 }
 
@@ -824,8 +829,16 @@ class HybridRagEngine {
 
     final isFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
-        isFollowUpQuery(query) &&
-        !isClinicalRefinementQuery(query);
+        (isFollowUpQuery(query) ||
+            MedicalQueryRelevanceGuard.isFollowUpToPreviousTopic(
+              query: query,
+              previousTopic: conversationTopic,
+            )) &&
+        !isClinicalRefinementQuery(query) &&
+        MedicalQueryRelevanceGuard.isFollowUpToPreviousTopic(
+          query: query,
+          previousTopic: conversationTopic,
+        );
 
     if (isFollowUp) {
       return search(
@@ -903,7 +916,11 @@ class HybridRagEngine {
 
     final isFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
-        isFollowUpQuery(query);
+        isFollowUpQuery(query) &&
+        MedicalQueryRelevanceGuard.isFollowUpToPreviousTopic(
+          query: query,
+          previousTopic: conversationTopic,
+        );
 
     final String rawEffective = isFollowUp
         ? normalizeDialect(conversationTopic.trim())
@@ -943,22 +960,34 @@ class HybridRagEngine {
         rSw.stop();
         lastRerankLatencyMs = rSw.elapsedMilliseconds;
       }
-      sw.stop();
-      lastLatencyMs = sw.elapsedMilliseconds;
-      totalSearches++;
-      totalLatencyMs += lastLatencyMs;
-      final res = HybridSearchResult(
-        chunks: finalChunks,
-        retrievalLatencyMs: sw.elapsedMilliseconds,
-        isHighConfidence: true,
+      // Topic-Constrained Relevance Guard (v2.4.0): reject cross-topic mismatches
+      final guardEval = MedicalQueryRelevanceGuard.evaluate(
+        query: isFollowUp ? rawEffective : query,
+        candidateChunks: finalChunks,
+        previousTopic: conversationTopic,
       );
-      if (canUseTier2Cache) {
-        if (_searchResultCache.length >= _maxSearchCacheSize) {
-          _searchResultCache.remove(_searchResultCache.keys.first);
+      if (guardEval.approvedChunks.isNotEmpty) {
+        finalChunks = guardEval.approvedChunks;
+        sw.stop();
+        lastLatencyMs = sw.elapsedMilliseconds;
+        totalSearches++;
+        totalLatencyMs += lastLatencyMs;
+        final res = HybridSearchResult(
+          chunks: finalChunks,
+          retrievalLatencyMs: sw.elapsedMilliseconds,
+          isHighConfidence: true,
+          rejectedChunks: guardEval.rejectedChunks,
+        );
+        if (canUseTier2Cache) {
+          if (_searchResultCache.length >= _maxSearchCacheSize) {
+            _searchResultCache.remove(_searchResultCache.keys.first);
+          }
+          _searchResultCache[tier2Key] = res;
         }
-        _searchResultCache[tier2Key] = res;
+        return res;
       }
-      return res;
+      // If Pass 1 returned ONLY cross-topic mismatched chunks, do NOT pass them!
+      // Fall through to Pass 2/3 or return InsufficientRelevantEvidence.
     }
 
     // Pass 2: Safe Fallback Fuzzy Correction ONLY when Pass 1 found no confident match
@@ -972,19 +1001,27 @@ class HybridRagEngine {
         negatedTerms: effectiveNegated,
       );
       if (pass2.isHighConfidence) {
-        sw.stop();
-        lastLatencyMs = sw.elapsedMilliseconds;
-        totalSearches++;
-        totalLatencyMs += lastLatencyMs;
-        return HybridSearchResult(
-          chunks: pass2.chunks,
-          retrievalLatencyMs: sw.elapsedMilliseconds,
-          isHighConfidence: true,
+        final guard2 = MedicalQueryRelevanceGuard.evaluate(
+          query: isFollowUp ? rawEffective : query,
+          candidateChunks: pass2.chunks,
+          previousTopic: conversationTopic,
         );
+        if (guard2.approvedChunks.isNotEmpty) {
+          sw.stop();
+          lastLatencyMs = sw.elapsedMilliseconds;
+          totalSearches++;
+          totalLatencyMs += lastLatencyMs;
+          return HybridSearchResult(
+            chunks: guard2.approvedChunks,
+            retrievalLatencyMs: sw.elapsedMilliseconds,
+            isHighConfidence: true,
+            rejectedChunks: guard2.rejectedChunks,
+          );
+        }
       }
     }
 
-    // Pass 3: MedicalDictionary synonym & phonetic expansion fallback
+    // Pass 3: MedicalDictionary synonym & phonetic expansion fallback (topic-constrained)
     final dictExpanded = MedicalDictionary.expandQueryForSearch(rawEffective);
     if (dictExpanded != rawEffective) {
       final pass3 = await _executeSearchPass(
@@ -995,18 +1032,26 @@ class HybridRagEngine {
         negatedTerms: effectiveNegated,
       );
       if (pass3.isHighConfidence) {
-        final finalChunks = (enableReranker && pass3.chunks.length > 1)
+        final reranked = (enableReranker && pass3.chunks.length > 1)
             ? rerankChunks(query, pass3.chunks)
             : pass3.chunks;
-        sw.stop();
-        lastLatencyMs = sw.elapsedMilliseconds;
-        totalSearches++;
-        totalLatencyMs += lastLatencyMs;
-        return HybridSearchResult(
-          chunks: finalChunks,
-          retrievalLatencyMs: sw.elapsedMilliseconds,
-          isHighConfidence: true,
+        final guard3 = MedicalQueryRelevanceGuard.evaluate(
+          query: isFollowUp ? rawEffective : query,
+          candidateChunks: reranked,
+          previousTopic: conversationTopic,
         );
+        if (guard3.approvedChunks.isNotEmpty) {
+          sw.stop();
+          lastLatencyMs = sw.elapsedMilliseconds;
+          totalSearches++;
+          totalLatencyMs += lastLatencyMs;
+          return HybridSearchResult(
+            chunks: guard3.approvedChunks,
+            retrievalLatencyMs: sw.elapsedMilliseconds,
+            isHighConfidence: true,
+            rejectedChunks: guard3.rejectedChunks,
+          );
+        }
       }
     }
 
@@ -1018,6 +1063,7 @@ class HybridRagEngine {
       chunks: const [],
       retrievalLatencyMs: sw.elapsedMilliseconds,
       isHighConfidence: false,
+      insufficientRelevantEvidence: true,
     );
   }
 
