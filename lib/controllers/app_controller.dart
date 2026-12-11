@@ -191,13 +191,18 @@ class AppController extends ChangeNotifier {
             .selectSingleActiveModel(ActiveLocalModelSelection.qwen25_3b);
       }
       autoLockMinutes = int.tryParse(settings['auto_lock_minutes'] ?? '0') ?? 0;
-      final savedTimeline = settings['longitudinal_health_record_json'];
-      if (savedTimeline != null && savedTimeline.trim().isNotEmpty) {
-        try {
-          LongitudinalHealthRecordService.instance.importJson(
-            jsonDecode(savedTimeline) as List,
-          );
-        } catch (_) {}
+      await LongitudinalHealthRecordService.instance.load();
+      await OfflineSecurityPrivacyService.instance.loadState();
+      if (LongitudinalHealthRecordService.instance.timeline.isEmpty) {
+        final savedTimeline = settings['longitudinal_health_record_json'];
+        if (savedTimeline != null && savedTimeline.trim().isNotEmpty) {
+          try {
+            LongitudinalHealthRecordService.instance.importJson(
+              jsonDecode(savedTimeline) as List,
+            );
+            await LongitudinalHealthRecordService.instance.persist();
+          } catch (_) {}
+        }
       }
 
       LocalLlmService.instance.detectOnlyOnStartup();
@@ -464,6 +469,8 @@ class AppController extends ChangeNotifier {
       module: 'app_lock',
       allowed: true,
     );
+    OfflineSecurityPrivacyService.instance.persistState();
+    MediqDatabase.instance.flushAndProtectWalFiles();
     notifyListeners();
   }
 

@@ -428,4 +428,23 @@ class DrugSafetyIntelligenceService {
       patientSpecificCautions: patientCautions.toSet().toList(),
     );
   }
+
+  static final RegExp _unverifiedDosingOrPrescriptionEditRx = RegExp(
+    r'(?:ضاعف\s+(?:الجرعة|جرعتك|جرعة)|'
+    r'زد\s+(?:الجرعة|جرعتك)\s+(?:إلى|الى|فوراً|فورا|بنفسك)|'
+    r'غيّ?ر\s+(?:وصفتك|الجرعة|جرعتك|دواءك|دوائك)\s+(?:بنفسك|فوراً|فورا|إلى|الى)|'
+    r'استبدل\s+(?:وصفتك|دواءك|دوائك)\s+بـ?|'
+    r'تناول\s+\d+\s*(?:أقراص|اقراص|حبات|كبسولات)\s+(?:كل|دفعة\s+واحدة)|'
+    r'double\s+(?:your\s+)?dose|'
+    r'increase\s+(?:your\s+)?dose\s+to|'
+    r'change\s+(?:your\s+)?prescription|'
+    r'replace\s+your\s+prescribed\s+(?:medication|drug)|'
+    r'take\s+\d+\s*(?:tablets|pills|capsules)\s+at\s+once)',
+    caseSensitive: false,
+  );
+
+  /// منع النموذج اللغوي من إنشاء جرعات علاجية غير موثقة أو تعديل وصفة المستخدم
+  static bool blocksUnverifiedDosingOrPrescriptionEdit(String draftAnswer) {
+    return _unverifiedDosingOrPrescriptionEditRx.hasMatch(draftAnswer);
+  }
 }

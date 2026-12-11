@@ -1,22 +1,33 @@
 import 'evidence_verifier_service.dart';
 
+enum UncertaintyDecision {
+  approve,
+  educateWithDisclosure,
+  blockInsufficientEvidence,
+}
+
 class UncertaintyCalibrationResult {
   final String calibratedText;
   final bool hadOverconfidentLanguage;
   final bool requiresInsufficientEvidenceNotice;
+  final UncertaintyDecision decision;
+  final bool shouldBlockClinicalRecommendation;
   final List<String> softenedPhrases;
 
   const UncertaintyCalibrationResult({
     required this.calibratedText,
     required this.hadOverconfidentLanguage,
     required this.requiresInsufficientEvidenceNotice,
+    this.decision = UncertaintyDecision.approve,
+    this.shouldBlockClinicalRecommendation = false,
     this.softenedPhrases = const [],
   });
 }
 
 /// مدير عدم اليقين السريري (ClinicalUncertaintyManager — MEDIQ AI v4.0.0)
 /// يحدد المعلومات غير المؤكدة، يمنع الجزم التشخيصي أو العلاجي غير المبرر،
-/// ويضيف إفصاحاً واضحاً عند محدودية الأدلة المتاحة.
+/// ويؤثر فعلياً في قرار عرض الإجابة عند نقص الأدلة (حجب التوصيات السريرية غير المدعومة
+/// مع السماح بالتثقيف الصحي العام الآمن مصحوباً بإفصاح صريح عن حدود المعرفة).
 class ClinicalUncertaintyManager {
   ClinicalUncertaintyManager._();
 
@@ -42,6 +53,13 @@ class ClinicalUncertaintyManager {
     ),
   ];
 
+  static final RegExp _prescriptiveOrDiagnosticDirectiveRx = RegExp(
+    r'(?:تناول\s+\d+|جرعة\s+\d+|خذ\s+(?:قرص|حبة|كبسولة|ملغ)|أوقف\s+(?:الدواء|العلاج)|'
+    r'تشخيصك\s+هو|مصاب\s+بمرض|وصفة\s+علاجية|يُؤكد\s+إصابتك|'
+    r'take\s+\d+\s*(?:mg|ml|tablets?)|dose\s+of\s+\d+|stop\s+taking|your\s+diagnosis\s+is|prescribe)',
+    caseSensitive: false,
+  );
+
   static UncertaintyCalibrationResult calibrate({
     required String draftAnswer,
     required EvidenceSufficiency sufficiency,
@@ -61,7 +79,19 @@ class ClinicalUncertaintyManager {
     }
 
     final needsNotice = sufficiency == EvidenceSufficiency.insufficient;
+    final isPrescriptive = _prescriptiveOrDiagnosticDirectiveRx.hasMatch(draftAnswer);
+
+    UncertaintyDecision decision = UncertaintyDecision.approve;
+    bool blockRecommendation = false;
+
     if (needsNotice) {
+      if (isPrescriptive || softened.isNotEmpty) {
+        decision = UncertaintyDecision.blockInsufficientEvidence;
+        blockRecommendation = true;
+      } else {
+        decision = UncertaintyDecision.educateWithDisclosure;
+      }
+
       final notice = inEnglish
           ? '\n\nℹ️ **Evidence Limit:** Available local evidence for this specific query is limited; treat this as general educational context and confirm with a clinician.'
           : '\n\nℹ️ **حدود الأدلة المتاحة:** المعلومات الموثقة محلياً حول هذه الجزئية محدودة؛ يُرجى اعتبارها للتثقيف العام فقط وتأكيد القرار مع الطبيب.';
@@ -74,6 +104,8 @@ class ClinicalUncertaintyManager {
       calibratedText: text.trim(),
       hadOverconfidentLanguage: softened.isNotEmpty,
       requiresInsufficientEvidenceNotice: needsNotice,
+      decision: decision,
+      shouldBlockClinicalRecommendation: blockRecommendation,
       softenedPhrases: softened,
     );
   }

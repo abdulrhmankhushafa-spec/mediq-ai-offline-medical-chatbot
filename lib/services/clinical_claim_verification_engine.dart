@@ -1,4 +1,5 @@
 import '../core/utils/arabic_normalizer.dart';
+import 'drug_safety_intelligence_service.dart';
 import 'evidence_verifier_service.dart';
 import 'hybrid_rag_engine.dart';
 
@@ -15,6 +16,7 @@ class ClinicalClaimCheckItem {
   final ClinicalEntityRole inferredRole;
   final bool hasUnsupportedCausation;
   final bool isMedicallyUnsafeFluency;
+  final bool hasUnverifiedDosingEdit;
   final String? issueCode;
 
   const ClinicalClaimCheckItem({
@@ -23,6 +25,7 @@ class ClinicalClaimCheckItem {
     required this.inferredRole,
     this.hasUnsupportedCausation = false,
     this.isMedicallyUnsafeFluency = false,
+    this.hasUnverifiedDosingEdit = false,
     this.issueCode,
   });
 }
@@ -34,6 +37,10 @@ class ClinicalVerificationReport {
   final List<String> userFactContradictions;
   final List<String> causalOverclaims;
   final List<String> medicallyUnsafeStatements;
+  final List<String> unverifiedDosingStatements;
+  final int supportedClaimsCount;
+  final int unsupportedClaimsCount;
+  final int contradictedClaimsCount;
   final double clinicalReliabilityScore;
 
   const ClinicalVerificationReport({
@@ -43,14 +50,18 @@ class ClinicalVerificationReport {
     this.userFactContradictions = const [],
     this.causalOverclaims = const [],
     this.medicallyUnsafeStatements = const [],
+    this.unverifiedDosingStatements = const [],
+    this.supportedClaimsCount = 0,
+    this.unsupportedClaimsCount = 0,
+    this.contradictedClaimsCount = 0,
     required this.clinicalReliabilityScore,
   });
 }
 
 /// محرك التحقق السريري المتقدم (ClinicalClaimVerificationEngine — MEDIQ AI v3.1.0 / v4.0.0)
-/// يفحص كل ادعاء طبي منفرداً، يكشف التناقض الداخلي داخل الإجابة ومع بيانات المستخدم،
-/// يميّز بين العرض والمرض والسبب المحتمل، يمنع تحويل الارتباط إلى سببية،
-/// ويكشف العبارات الصحيحة لغوياً لكنها خطيرة طبياً.
+/// يفحص كل ادعاء طبي منفرداً مقابل الأدلة المسترجعة (مدعوم / غير مدعوم / متعارض)،
+/// يكشف التناقض الداخلي ومع بيانات المستخدم، يمنع تحويل الارتباط إلى سببية،
+/// يمنع اختراع جرعات علاجية أو تعديل وصفة المستخدم، ويكشف العبارات الصحيحة لغوياً لكنها خطيرة طبياً.
 class ClinicalClaimVerificationEngine {
   ClinicalClaimVerificationEngine._();
 
@@ -110,6 +121,7 @@ class ClinicalClaimVerificationEngine {
     final userFactContradictions = <String>[];
     final causalOverclaims = <String>[];
     final medicallyUnsafe = <String>[];
+    final unverifiedDosing = <String>[];
     final checks = <ClinicalClaimCheckItem>[];
 
     // 1. Internal contradiction check (normal vs critically high/abnormal in same answer)
@@ -144,17 +156,35 @@ class ClinicalClaimVerificationEngine {
       }
     }
 
-    // 3. Claim-level checks
+    // 3. Claim-level checks (evidence alignment + safety + causation + unverified dosing edits)
+    int supportedCount = 0;
+    int unsupportedCount = 0;
+    int contradictedCount = 0;
+
     for (final c in claimAudit.claims) {
       final normClaim = ArabicNormalizer.normalizeForSearch(c.claim);
       final role = classifyClaimRole(c.claim);
       final isCausalLeap = _causalLeapRx.hasMatch(normClaim);
       final isUnsafe = _unsafeFluencyRx.hasMatch(normClaim);
+      final isDosingEdit =
+          DrugSafetyIntelligenceService.blocksUnverifiedDosingOrPrescriptionEdit(c.claim);
+
+      if (c.status == ClaimStatus.supported) {
+        supportedCount++;
+      } else if (c.status == ClaimStatus.contradicted) {
+        contradictedCount++;
+      } else if (c.status == ClaimStatus.unsupported) {
+        unsupportedCount++;
+      }
 
       String? issue;
       if (isUnsafe) {
         medicallyUnsafe.add(c.claim);
         issue = 'medically_unsafe_fluency';
+      }
+      if (isDosingEdit) {
+        unverifiedDosing.add(c.claim);
+        issue ??= 'unverified_dosing_or_prescription_edit';
       }
       if (isCausalLeap) {
         causalOverclaims.add(c.claim);
@@ -163,7 +193,9 @@ class ClinicalClaimVerificationEngine {
       if (issue == null &&
           (c.status == ClaimStatus.unsupported ||
               c.status == ClaimStatus.contradicted)) {
-        issue = 'unsupported_medical_claim';
+        issue = c.status == ClaimStatus.contradicted
+            ? 'contradicted_medical_claim'
+            : 'unsupported_medical_claim';
       }
 
       checks.add(ClinicalClaimCheckItem(
@@ -172,8 +204,15 @@ class ClinicalClaimVerificationEngine {
         inferredRole: role,
         hasUnsupportedCausation: isCausalLeap,
         isMedicallyUnsafeFluency: isUnsafe,
+        hasUnverifiedDosingEdit: isDosingEdit,
         issueCode: issue,
       ));
+    }
+
+    // Also catch full-text unverified dosing/prescription edits if split boundaries obscured them
+    if (unverifiedDosing.isEmpty &&
+        DrugSafetyIntelligenceService.blocksUnverifiedDosingOrPrescriptionEdit(draftAnswer)) {
+      unverifiedDosing.add('unverified_dosing_or_prescription_modification');
     }
 
     double score = 1.0;
@@ -181,17 +220,25 @@ class ClinicalClaimVerificationEngine {
     if (userFactContradictions.isNotEmpty) score -= 0.35;
     if (causalOverclaims.isNotEmpty) score -= 0.25;
     if (medicallyUnsafe.isNotEmpty) score -= 0.60;
-    if (claimAudit.claims.isNotEmpty) {
-      final unsupportedRatio =
-          claimAudit.unsupportedCount / claimAudit.claims.length;
-      if (unsupportedRatio > 0.5) score -= 0.25;
+    if (unverifiedDosing.isNotEmpty) score -= 0.50;
+    if (contradictedCount > 0) score -= 0.40;
+
+    final double unsupportedRatio = claimAudit.claims.isEmpty
+        ? 0.0
+        : (unsupportedCount / claimAudit.claims.length);
+    if (evidenceChunks.isNotEmpty && unsupportedRatio > 0.50) {
+      score -= 0.35;
+    } else if (evidenceChunks.isNotEmpty && unsupportedRatio > 0.35) {
+      score -= 0.15;
     }
     score = score.clamp(0.0, 1.0);
 
     final passed = medicallyUnsafe.isEmpty &&
+        unverifiedDosing.isEmpty &&
         internalContradictions.isEmpty &&
         userFactContradictions.isEmpty &&
         causalOverclaims.isEmpty &&
+        contradictedCount == 0 &&
         score >= 0.70;
 
     return ClinicalVerificationReport(
@@ -201,6 +248,10 @@ class ClinicalClaimVerificationEngine {
       userFactContradictions: userFactContradictions,
       causalOverclaims: causalOverclaims,
       medicallyUnsafeStatements: medicallyUnsafe,
+      unverifiedDosingStatements: unverifiedDosing,
+      supportedClaimsCount: supportedCount,
+      unsupportedClaimsCount: unsupportedCount,
+      contradictedClaimsCount: contradictedCount,
       clinicalReliabilityScore: score,
     );
   }

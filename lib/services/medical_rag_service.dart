@@ -26,6 +26,7 @@ import 'longitudinal_health_record_service.dart';
 import 'medical_document_security_guard.dart';
 import 'medical_memory_manager.dart';
 import 'medical_response_guard.dart';
+import 'model_orchestration_service.dart';
 import 'offline_security_privacy_service.dart';
 
 /// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.4 — الحل النهائي للسرعة والدقة)
@@ -916,10 +917,72 @@ class MedicalRagService {
       return safety.overrideReply!;
     }
 
+    // 1.35 الفرز السريري المستقل وتوجيه النموذج (ModelOrchestrationService + ClinicalTriageEngine)
+    // يُنفَّذ قبل استدعاء النموذج اللغوي بحيث لا تنتظر الحالات الطارئة التوليد أبداً
+    final taskType = ModelOrchestrationService.classifyTaskType(
+      query: query,
+      hasOcrReport: ocrRawText != null && ocrRawText.trim().isNotEmpty,
+    );
+    final routingDecision = ModelOrchestrationService.instance.routeQuery(
+      query: query,
+      taskType: taskType,
+      hasOcrReport: ocrRawText != null && ocrRawText.trim().isNotEmpty,
+      isDetailed: isDetailed,
+    );
+    final preTriage = ClinicalTriageEngine.evaluate(
+      query: query,
+      recentVitals: HealthMonitoringService.instance.allReadings,
+    );
+    if (routingDecision.route == MedicalTaskRoute.independentEmergencySafetyEngine ||
+        preTriage.bypassLlmForSafety) {
+      totalSw.stop();
+      final emBody = isEn ? preTriage.actionGuidanceEn : preTriage.actionGuidanceAr;
+      OfflineSecurityPrivacyService.instance.recordAuditEvent(
+        eventCode: 'emergency_bypass_before_llm',
+        module: 'clinical_triage',
+        allowed: true,
+      );
+      return {
+        'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+        'category': 'الطوارئ',
+        'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
+        'subtitle': isEn ? 'Emergency Triage Alert' : '🚨 تنبيه فرز طارئ فوري',
+        'topic': 'emergency_triage',
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.emergency_rounded,
+        'color': 0xFFDC2626,
+        'isFavorite': false,
+        'isEmergency': true,
+        'source': isEn
+            ? 'Independent Clinical Triage Safety Engine (WHO/ACLS Red-Flag Rules)'
+            : 'محرك الفرز الطبي المستقل (قواعد علامات الخطر المعتمدة)',
+        'question': query,
+        'imagePath': imagePath ?? '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': const <String>[],
+        'answerText': emBody,
+        'answerIntro': emBody,
+        'bullets': <String>[],
+        'importantNote': emBody,
+        'footer': '',
+        'engineMode': 'independent_emergency_triage_instant',
+        'latencyMs': totalSw.elapsedMilliseconds,
+        'triageLevel': 'urgent',
+        'triageLabel': isEn ? 'Emergency — Immediate ER' : '🚨 طوارئ فورية',
+        'groundingLabel': isEn ? 'Independent Safety Rules' : 'قواعد سلامة مستقلة',
+      };
+    }
+
     // 1.4 الحاسبات السريرية الفورية داخل الدردشة (جرعة الأطفال بالوزن / مؤشر كتلة الجسم BMI / محلول الإرواء ORS)
     if (ocrRawText == null) {
       final calcReply = _tryInlineClinicalCalculator(query, isEn);
       if (calcReply != null) {
+        final calcGuard = MedicalResponseGuard.inspectNonLlmFastPath(
+          query: query,
+          draftAnswer: calcReply.text,
+          inEnglish: isEn,
+          recentVitals: HealthMonitoringService.instance.allReadings,
+        );
         totalSw.stop();
         return {
           'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
@@ -931,14 +994,14 @@ class MedicalRagService {
           'icon': Icons.calculate_rounded,
           'color': 0xFF0F766E,
           'isFavorite': false,
-          'isEmergency': false,
+          'isEmergency': calcGuard.triage.urgency == TriageUrgencyLevel.emergency,
           'source': isEn ? 'WHO / BNF Clinical Dosing Guidelines' : 'إرشادات الجرعات السريرية المعتمدة (WHO/BNF)',
           'question': query,
           'imagePath': '',
           'labCards': const <Map<String, dynamic>>[],
           'suggestedFollowUps': calcReply.followUps,
-          'answerText': calcReply.text,
-          'answerIntro': calcReply.text,
+          'answerText': calcGuard.finalAnswer,
+          'answerIntro': calcGuard.finalAnswer,
           'bullets': <String>[],
           'importantNote': '',
           'footer': '',
@@ -955,6 +1018,12 @@ class MedicalRagService {
     if (ocrRawText == null) {
       final compReply = await _tryComparisonQuery(query, isEn);
       if (compReply != null) {
+        final compGuard = MedicalResponseGuard.inspectNonLlmFastPath(
+          query: query,
+          draftAnswer: ArabicNormalizer.sanitizeRtlMath(compReply.text),
+          inEnglish: isEn,
+          recentVitals: HealthMonitoringService.instance.allReadings,
+        );
         totalSw.stop();
         return {
           'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
@@ -966,14 +1035,14 @@ class MedicalRagService {
           'icon': Icons.compare_arrows_rounded,
           'color': 0xFF0284C7,
           'isFavorite': false,
-          'isEmergency': false,
+          'isEmergency': compGuard.triage.urgency == TriageUrgencyLevel.emergency,
           'source': compReply.source,
           'question': query,
           'imagePath': '',
           'labCards': const <Map<String, dynamic>>[],
           'suggestedFollowUps': compReply.followUps,
-          'answerText': ArabicNormalizer.sanitizeRtlMath(compReply.text),
-          'answerIntro': ArabicNormalizer.sanitizeRtlMath(compReply.text),
+          'answerText': compGuard.finalAnswer,
+          'answerIntro': compGuard.finalAnswer,
           'bullets': <String>[],
           'importantNote': '',
           'footer': '',
@@ -996,6 +1065,12 @@ class MedicalRagService {
       if (!hasExtraClinicalQuestion) {
         final vitalReply = _interpretStandaloneVitalQuery(query, isEn);
         if (vitalReply != null) {
+          final vitalGuard = MedicalResponseGuard.inspectNonLlmFastPath(
+            query: query,
+            draftAnswer: vitalReply,
+            inEnglish: isEn,
+            recentVitals: HealthMonitoringService.instance.allReadings,
+          );
           totalSw.stop();
           final vMeta = _vitalMetadata(qVitalCheck, isEn);
           return {
@@ -1008,14 +1083,14 @@ class MedicalRagService {
             'icon': Icons.monitor_heart_rounded,
             'color': 0xFF0284C7,
             'isFavorite': false,
-            'isEmergency': vitalReply.startsWith('🚨'),
+            'isEmergency': vitalReply.startsWith('🚨') || vitalGuard.triage.urgency == TriageUrgencyLevel.emergency,
             'source': vMeta.source,
             'question': query,
             'imagePath': '',
             'labCards': const <Map<String, dynamic>>[],
             'suggestedFollowUps': vMeta.followUps,
-            'answerText': vitalReply,
-            'answerIntro': vitalReply,
+            'answerText': vitalGuard.finalAnswer,
+            'answerIntro': vitalGuard.finalAnswer,
             'bullets': <String>[],
             'importantNote': '',
             'footer': '',
@@ -1296,7 +1371,9 @@ class MedicalRagService {
       }
       final allowPersonalContext =
           PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile &&
-              PersonalHealthProfileService.instance.profile.allowUseInChat;
+              PersonalHealthProfileService.instance.profile.allowUseInChat &&
+              OfflineSecurityPrivacyService.instance
+                  .hasPermission(DataPermissionScope.personalHealthProfile);
       final timelineNote = LongitudinalHealthRecordService.instance.buildAuthorizedChatContext(
         userConsented: allowPersonalContext,
         inEnglish: isEn,

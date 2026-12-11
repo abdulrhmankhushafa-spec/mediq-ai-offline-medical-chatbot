@@ -7,23 +7,28 @@ import 'health_monitoring_service.dart';
 import 'health_profile_service.dart';
 import 'lab_trend_service.dart';
 import 'local_auth_service.dart';
+import 'longitudinal_health_record_service.dart';
 import 'medication_management_service.dart';
+import 'offline_security_privacy_service.dart';
 import 'personal_health_profile_service.dart';
 
-/// خدمة النسخ الاحتياطي المشفر والاستعادة المحلية 100% (بدون إنترنت أو خوادم سحابية — MEDIQ AI v3.0.0)
-/// تحفظ الملف الصحي الموسع + القياسات الحيوية + الأدوية وسجل الجرعات + سجل الفحوصات المخبرية + الإعدادات
-/// مع دعم التشفير المحلي الموثق (PBKDF2-HMAC-SHA256 + HMAC-SHA256) بصيغة .mediqbak والتوافق العكسي مع .json.
+/// خدمة النسخ الاحتياطي المشفر والاستعادة المحلية 100% (بدون إنترنت أو خوادم سحابية — MEDIQ AI v4.0.0)
+/// - تحفظ: الملف الصحي الموسع + السجل الصحي الزمني الكامل + القياسات الحيوية + الأدوية والجرعات
+///   + الفحوصات المخبرية + صلاحيات الخصوصية وسجل التدقيق + الإعدادات
+/// - تشفير AES-256-GCM المعتمد (MEDIQ_ENC_V2_AESGCM) مع ترحيل آمن للنسخ القديمة (MEDIQ_ENC_V1)
+/// - كتابة ذرّية عبر ملف مؤقت ثم استبدال لمنع تلف النسخة عند انقطاع الطاقة
 class LocalBackupService {
   static Future<Map<String, dynamic>> _buildBackupPayload() async {
     await LabTrendService.instance.load();
+    await LongitudinalHealthRecordService.instance.load();
     final profile = await HealthProfileService.instance.load();
     final extProfile = PersonalHealthProfileService.instance.profile;
     final opMode = PersonalHealthProfileService.instance.operatingMode;
 
     return {
       'app': 'MEDIQ AI',
-      'schemaVersion': 3,
-      'appVersion': '3.0.0',
+      'schemaVersion': 4,
+      'appVersion': '4.0.0',
       'exportedAt': DateTime.now().toIso8601String(),
       'settings': {
         'app_lang': appController.language,
@@ -34,6 +39,8 @@ class LocalBackupService {
       },
       'healthProfile': profile.toJson(),
       'extendedHealthProfile': extProfile.toJson(),
+      'longitudinalHealthRecord': LongitudinalHealthRecordService.instance.exportJson(),
+      'privacyState': OfflineSecurityPrivacyService.instance.exportStateJson(),
       'medicalId': appController.medicalId,
       'vitalsLog': appController.vitalsLog,
       'medsList': appController.medsList,
@@ -44,37 +51,82 @@ class LocalBackupService {
     };
   }
 
+  /// تصدير حمولة السجل الصحي الزمني وصلاحيات الخصوصية كخريطة مستقلة (تُستخدم أيضاً في الاختبارات)
+  static Map<String, dynamic> buildPortableV4Snapshot() {
+    return {
+      'app': 'MEDIQ AI',
+      'schemaVersion': 4,
+      'appVersion': '4.0.0',
+      'exportedAt': DateTime.now().toIso8601String(),
+      'longitudinalHealthRecord': LongitudinalHealthRecordService.instance.exportJson(),
+      'privacyState': OfflineSecurityPrivacyService.instance.exportStateJson(),
+    };
+  }
+
+  /// استعادة السجل الصحي الزمني وصلاحيات الخصوصية من حمولة JSON
+  static Future<({int timelineRestored, bool privacyRestored})> restorePortableV4Snapshot(
+    Map<String, dynamic> decoded,
+  ) async {
+    int timelineCount = 0;
+    if (decoded['longitudinalHealthRecord'] is List) {
+      final list = decoded['longitudinalHealthRecord'] as List;
+      LongitudinalHealthRecordService.instance.importJson(list);
+      await LongitudinalHealthRecordService.instance.persist();
+      timelineCount = list.length;
+    }
+
+    bool privacyOk = false;
+    if (decoded['privacyState'] is Map) {
+      OfflineSecurityPrivacyService.instance.importStateJson(
+        Map<String, dynamic>.from(decoded['privacyState'] as Map),
+      );
+      await OfflineSecurityPrivacyService.instance.persistState();
+      privacyOk = true;
+    }
+    return (timelineRestored: timelineCount, privacyRestored: privacyOk);
+  }
+
+  /// كتابة ذرّية آمنة ضد انقطاع الطاقة المفاجئ (.tmp -> flush -> rename)
+  static Future<String> _atomicWriteFile(String targetPath, String content) async {
+    final tmpPath = '$targetPath.tmp';
+    final tmpFile = File(tmpPath);
+    await tmpFile.writeAsString(content, flush: true);
+    await tmpFile.rename(targetPath);
+    return targetPath;
+  }
+
   static Future<String> _saveBackupString(String content, String filename) async {
     if (Platform.isAndroid) {
       final dlDir = Directory('/storage/emulated/0/Download');
       if (await dlDir.exists()) {
         try {
           final out = p.join(dlDir.path, filename);
-          await File(out).writeAsString(content, flush: true);
-          return out;
+          return await _atomicWriteFile(out, content);
         } catch (_) {}
       }
     }
 
     final docs = await getApplicationDocumentsDirectory();
     final fallback = p.join(docs.path, filename);
-    await File(fallback).writeAsString(content, flush: true);
-    return fallback;
+    return _atomicWriteFile(fallback, content);
   }
 
-  /// تصدير نسخة احتياطية مشفرة محلياً (.mediqbak) بكلمة مرور عبر PBKDF2-HMAC-SHA256 + HMAC-SHA256
+  /// تصدير نسخة احتياطية مشفرة محلياً (.mediqbak) عبر AES-256-GCM المعتمد
   static Future<String> exportEncryptedBackup(String passphrase) async {
     if (passphrase.trim().length < 4) {
       throw ArgumentError('Passphrase must be at least 4 characters.');
     }
     final payload = await _buildBackupPayload();
     final jsonStr = jsonEncode(payload);
-    final encrypted = LocalAuthService.encryptLocalBackup(jsonStr, passphrase.trim());
+    final encrypted = await LocalAuthService.encryptLocalBackupAesGcm(
+      jsonStr,
+      passphrase.trim(),
+    );
     final filename = 'MEDIQ_Backup_${DateTime.now().millisecondsSinceEpoch}.mediqbak';
     return _saveBackupString(encrypted, filename);
   }
 
-  /// تصدير نسخة احتياطية بصيغة JSON (أو مشفرة تلقائياً عند تمرير كلمة مرور)
+  /// تصدير نسخة احتياطية بصيغة JSON (أو مشفرة تلقائياً عبر AES-256-GCM عند تمرير كلمة مرور)
   static Future<String> exportBackup({String? passphrase}) async {
     if (passphrase != null && passphrase.trim().isNotEmpty) {
       return exportEncryptedBackup(passphrase);
@@ -85,8 +137,11 @@ class LocalBackupService {
     return _saveBackupString(jsonStr, filename);
   }
 
-  static bool isEncryptedBackupContent(String raw) =>
-      raw.trimLeft().startsWith('MEDIQ_ENC_V1:');
+  static bool isEncryptedBackupContent(String raw) {
+    final t = raw.trimLeft();
+    return t.startsWith(LocalAuthService.aesGcmBackupPrefix) ||
+        t.startsWith(LocalAuthService.legacyXorBackupPrefix);
+  }
 
   static Future<({bool ok, String messageAr, String messageEn})> importBackupFromFile(
     String filePath, {
@@ -111,7 +166,7 @@ class LocalBackupService {
             messageEn: 'This backup is encrypted; please provide the passphrase to decrypt it.',
           );
         }
-        final decrypted = LocalAuthService.decryptLocalBackup(raw, passphrase.trim());
+        final decrypted = await LocalAuthService.decryptLocalBackupAny(raw, passphrase.trim());
         if (decrypted == null) {
           return (
             ok: false,
@@ -146,6 +201,9 @@ class LocalBackupService {
         );
         await appController.saveExtendedHealthProfile(ext);
       }
+
+      // Restore Longitudinal Health Record & Privacy Permissions/Audit Log (v4+)
+      final v4Restored = await restorePortableV4Snapshot(decoded);
 
       // Restore Medical ID, Vitals & Meds (v2+)
       if (decoded['medicalId'] is Map) {
@@ -229,8 +287,10 @@ class LocalBackupService {
 
       return (
         ok: true,
-        messageAr: 'تمت الاستعادة بنجاح ✓ (الملف الصحي + $labsRestored قراءة فحص)',
-        messageEn: 'Backup restored ✓ (Health profile + $labsRestored lab entries)',
+        messageAr:
+            'تمت الاستعادة بنجاح ✓ (الملف الصحي + ${v4Restored.timelineRestored} حدث زمني + $labsRestored فحص)',
+        messageEn:
+            'Backup restored ✓ (Health profile + ${v4Restored.timelineRestored} timeline events + $labsRestored lab entries)',
       );
     } catch (e) {
       return (

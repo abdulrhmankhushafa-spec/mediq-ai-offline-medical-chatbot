@@ -193,7 +193,9 @@ jobs:
           flutter build windows --release
 
       - name: Package Windows Release
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath MEDIQ-AI-Windows-Desktop.zip
+        run: |
+          Copy-Item docs/WINDOWS_OFFLINE_SETUP.md build/windows/x64/runner/Release/WINDOWS_OFFLINE_SETUP.md
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath MEDIQ-AI-Windows-Desktop.zip
 
       - name: Upload Windows Desktop Artifact
         uses: actions/upload-artifact@v4

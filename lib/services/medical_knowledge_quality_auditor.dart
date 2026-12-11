@@ -4,7 +4,7 @@ import 'medical_quality_evaluation_service.dart';
 class KbQualityAuditIssue {
   final String recordId;
   final String title;
-  final String issueType; // 'missing_source' | 'outdated_guideline' | 'potential_conflict'
+  final String issueType; // 'missing_source' | 'outdated_guideline' | 'potential_conflict' | 'missing_red_flags' | 'needs_expert_review'
   final String detail;
 
   const KbQualityAuditIssue({
@@ -20,6 +20,8 @@ class MedicalKnowledgeQualityReport {
   final int missingSourceCount;
   final int outdatedRecordsCount;
   final int potentialConflictCount;
+  final int missingRedFlagsCount;
+  final int needsExpertReviewCount;
   final List<String> weakSpecialties;
   final List<String> highErrorSpecialties;
   final List<KbQualityAuditIssue> issues;
@@ -29,6 +31,8 @@ class MedicalKnowledgeQualityReport {
     required this.missingSourceCount,
     required this.outdatedRecordsCount,
     required this.potentialConflictCount,
+    this.missingRedFlagsCount = 0,
+    this.needsExpertReviewCount = 0,
     this.weakSpecialties = const [],
     this.highErrorSpecialties = const [],
     this.issues = const [],
@@ -38,10 +42,29 @@ class MedicalKnowledgeQualityReport {
 }
 
 /// مدقق جودة قاعدة المعرفة الطبية (MedicalKnowledgeQualityAuditor — MEDIQ AI v3.1.0 / v4.0.0)
-/// يراقب السجلات دون مصدر، الإرشادات القديمة، التخصصات ضعيفة التغطية،
-/// والتخصصات التي تتكرر فيها أخطاء الإجابات.
+/// يراقب:
+/// - السجلات دون مصدر (missing_source)
+/// - الإرشادات القديمة (outdated_guideline)
+/// - السجلات المتعارضة (potential_conflict)
+/// - السجلات عالية الخطورة التي تفتقر إلى علامات الخطر (missing_red_flags)
+/// - السجلات التي تكتفي باسم مؤسسة فقط دون مرجع/إصدار/قسم محدد وتحتاج مراجعة مختص (needs_expert_review)
 class MedicalKnowledgeQualityAuditor {
   MedicalKnowledgeQualityAuditor._();
+
+  static const Set<MedicalTopicDomain> _highRiskRedFlagDomains = {
+    MedicalTopicDomain.cardiology,
+    MedicalTopicDomain.respiratory,
+    MedicalTopicDomain.hypertension,
+    MedicalTopicDomain.diabetes,
+    MedicalTopicDomain.kidney,
+    MedicalTopicDomain.fever,
+    MedicalTopicDomain.allergyAsthma,
+  };
+
+  static final RegExp _hasDetailedReferenceRx = RegExp(
+    r'(?:https?://|\b(?:20\d{2}|v\d|ch\.|sec\.|section|chapter|guideline|manual|edition|bnf|page|p\.\s*\d+|إصدار|طبعة|قسم|دليل))',
+    caseSensitive: false,
+  );
 
   static MedicalKnowledgeQualityReport auditRecords({
     required List<Map<String, dynamic>> rows,
@@ -54,6 +77,8 @@ class MedicalKnowledgeQualityAuditor {
     int missingSource = 0;
     int outdated = 0;
     int conflicts = 0;
+    int missingRedFlags = 0;
+    int needsExpertReview = 0;
 
     final byNormalizedTitle = <String, List<Map<String, dynamic>>>{};
     final domainCounts = <MedicalTopicDomain, int>{
@@ -75,7 +100,9 @@ class MedicalKnowledgeQualityAuditor {
       final title = (row['title'] ?? '').toString();
       final englishTerm = (row['english_term'] ?? '').toString();
       final content = (row['content'] ?? '').toString();
+      final redFlags = (row['red_flags'] ?? '').toString().trim();
       final sourceId = (row['source_id'] ?? '').toString().trim();
+      final sourceDoc = (row['source_doc'] ?? row['source_url'] ?? '').toString().trim();
       final updatedAtRaw = (row['updated_at'] ?? '').toString().trim();
 
       if (sourceId.isEmpty) {
@@ -85,6 +112,15 @@ class MedicalKnowledgeQualityAuditor {
           title: title,
           issueType: 'missing_source',
           detail: 'Record lacks verified source_id attribution.',
+        ));
+      } else if (sourceDoc.isEmpty || !_hasDetailedReferenceRx.hasMatch(sourceDoc)) {
+        // Institution name alone is not sufficient proof of clinical accuracy without document/version/section/URL
+        needsExpertReview++;
+        issues.add(KbQualityAuditIssue(
+          recordId: id,
+          title: title,
+          issueType: 'needs_expert_review',
+          detail: 'Source attribution lacks specific guideline edition, section, or reference URL.',
         ));
       }
 
@@ -115,6 +151,17 @@ class MedicalKnowledgeQualityAuditor {
         if (domainCounts.containsKey(d)) {
           domainCounts[d] = (domainCounts[d] ?? 0) + 1;
         }
+      }
+
+      final requiresRedFlags = domains.any(_highRiskRedFlagDomains.contains);
+      if (requiresRedFlags && redFlags.isEmpty) {
+        missingRedFlags++;
+        issues.add(KbQualityAuditIssue(
+          recordId: id,
+          title: title,
+          issueType: 'missing_red_flags',
+          detail: 'High-risk clinical domain record lacks documented red_flags.',
+        ));
       }
     }
 
@@ -156,6 +203,8 @@ class MedicalKnowledgeQualityAuditor {
       missingSourceCount: missingSource,
       outdatedRecordsCount: outdated,
       potentialConflictCount: conflicts,
+      missingRedFlagsCount: missingRedFlags,
+      needsExpertReviewCount: needsExpertReview,
       weakSpecialties: weakSpecialties,
       highErrorSpecialties: highErrorSpecialties,
       issues: issues,

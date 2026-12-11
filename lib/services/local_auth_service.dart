@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:math';
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as crypto_pkg;
+import 'package:cryptography/cryptography.dart' as crypto_aead;
 import 'package:flutter/foundation.dart';
 import '../data/database/mediq_database.dart';
 
-/// خدمة المصادقة المحلية الاختيارية لحماية سجل المحادثات (v3 — PBKDF2-HMAC-SHA256)
-/// تخزن رمز المرور المحلي باستخدام PBKDF2-HMAC-SHA256 (10,000 تكرار مع ملح عشوائي 128-بت)
-/// مع توافق عكسي وترحيل تلقائي للرموز القديمة، وتأخير تصاعدي ضد التخمين (Exponential Backoff) وفشل مغلق.
+/// خدمة المصادقة والتشفير المحلية لحماية المحادثات والسجل الصحي (v4 — AES-256-GCM + PBKDF2-HMAC-SHA256)
+/// - تشفير النسخ الاحتياطية والبيانات الحساسة بـ AES-256-GCM المعتمد (package:cryptography)
+/// - ترحيل آمن متوافق عكسياً لقراءة النسخ القديمة (MEDIQ_ENC_V1) مع ترقيتها لـ MEDIQ_ENC_V2_AESGCM
+/// - تخزين رمز المرور عبر PBKDF2-HMAC-SHA256 مع تأخير تصاعدي ضد التخمين وفشل مغلق
 String _hashPinV3Compute(List<String> args) =>
     LocalAuthService.hashPinV3(args[0], args[1]);
 
@@ -18,9 +20,14 @@ class LocalAuthService {
   static final LocalAuthService instance = LocalAuthService._();
 
   static const int _pbkdf2Iterations = 10000;
+  static const int _backupPbkdf2Iterations = 100000;
   static const int _v2HashIterations = 10000;
   static const int maxFailedAttempts = 5;
   static const Duration lockoutDuration = Duration(seconds: 30);
+
+  static const String aesGcmBackupPrefix = 'MEDIQ_ENC_V2_AESGCM:';
+  static const String legacyXorBackupPrefix = 'MEDIQ_ENC_V1:';
+  static const String dbAesGcmPrefix = 'MEDIQ_DB_AESGCM_V2:';
 
   int _failedAttempts = 0;
   int _lockoutCount = 0;
@@ -101,7 +108,6 @@ class LocalAuthService {
     if (isLockedOut) return false;
     final salt = await MediqDatabase.instance.getSecurityValue('local_pin_salt');
     final storedHash = await MediqDatabase.instance.getSecurityValue('local_pin_hash');
-    // Fail-closed: never unlock if salt or hash is missing/empty
     if (salt == null || salt.isEmpty || storedHash == null || storedHash.isEmpty) {
       return false;
     }
@@ -111,7 +117,6 @@ class LocalAuthService {
       _lockoutCount = 0;
       _lockedUntil = null;
       await _persistLockoutState();
-      // Transparently upgrade legacy v1/v2 hash to v3 PBKDF2-HMAC-SHA256
       if (!storedHash.startsWith('v3:pbkdf2:')) {
         final upgraded = await compute(_hashPinV3Compute, [pin, salt]);
         await MediqDatabase.instance.setSecurityValue('local_pin_hash', upgraded);
@@ -121,7 +126,6 @@ class LocalAuthService {
     _failedAttempts++;
     if (_failedAttempts >= maxFailedAttempts) {
       _lockoutCount++;
-      // Exponential backoff: 30s -> 60s -> 120s -> 240s (capped at 300s)
       final backoffSeconds = (30 * (1 << (_lockoutCount - 1).clamp(0, 3))).clamp(30, 300);
       _lockedUntil = DateTime.now().add(Duration(seconds: backoffSeconds));
     }
@@ -145,6 +149,11 @@ class LocalAuthService {
     return base64UrlEncode(bytes);
   }
 
+  static List<int> _generateRandomBytes(int length) {
+    final rng = Random.secure();
+    return List<int>.generate(length, (_) => rng.nextInt(256));
+  }
+
   String _generateRandomSalt() {
     final rng = Random.secure();
     final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
@@ -155,9 +164,8 @@ class LocalAuthService {
   static String hashPinV3(String pin, String salt, {int iterations = _pbkdf2Iterations}) {
     final passwordBytes = utf8.encode(pin);
     final saltBytes = utf8.encode('$salt::MEDIQ_PBKDF2_V3');
-    final hmac = Hmac(sha256, passwordBytes);
+    final hmac = crypto_pkg.Hmac(crypto_pkg.sha256, passwordBytes);
 
-    // Block 1 (big-endian int 1) -> 32 bytes (SHA-256 block size)
     final block1Input = Uint8List(saltBytes.length + 4)
       ..setAll(0, saltBytes)
       ..[saltBytes.length] = 0
@@ -180,14 +188,14 @@ class LocalAuthService {
   static String hashPinV2(String pin, String salt) {
     List<int> digest = utf8.encode('$salt::MEDIQ_LOCAL_AUTH_V2::$pin');
     for (int i = 0; i < _v2HashIterations; i++) {
-      digest = sha256.convert(digest).bytes;
+      digest = crypto_pkg.sha256.convert(digest).bytes;
     }
     return 'v2:${base64Encode(digest)}';
   }
 
   static String _hashPinLegacy(String pin, String salt) {
     final bytes = utf8.encode('$salt::MEDIQ_LOCAL_AUTH::$pin');
-    return sha256.convert(bytes).toString();
+    return crypto_pkg.sha256.convert(bytes).toString();
   }
 
   static bool verifyHash(String pin, String salt, String storedHash) {
@@ -215,12 +223,10 @@ class LocalAuthService {
 
   static DateTime _lastActivityAt = DateTime.now();
 
-  /// تسجيل نشاط المستخدم لتحديث مؤقت القفل التلقائي عند الخمول
   static void recordUserActivity({DateTime? at}) {
     _lastActivityAt = at ?? DateTime.now();
   }
 
-  /// التحقق مما إذا كان يجب قفل التطبيق تلقائياً بعد فترة خمول محددة
   static bool shouldAutoLock({
     Duration timeout = const Duration(minutes: 5),
     DateTime? now,
@@ -229,20 +235,150 @@ class LocalAuthService {
     return ref.difference(_lastActivityAt) >= timeout;
   }
 
-  /// تنقية سجلات الأخطاء من أي محتوى محادثة طبية أو أرقام تحاليل لمنع تسرب الخصوصية
   static String redactMedicalContentForLogs(String rawLog) {
     var out = rawLog;
-    out = out.replaceAll(RegExp(r'(?:query|message|prompt|lab|report)\s*[:=]\s*[^\n]+', caseSensitive: false), '[REDACTED_MEDICAL_CONTENT]');
+    out = out.replaceAll(
+      RegExp(r'(?:query|message|prompt|lab|report)\s*[:=]\s*[^\n]+', caseSensitive: false),
+      '[REDACTED_MEDICAL_CONTENT]',
+    );
     out = out.replaceAll(RegExp(r'\b\d{2,3}\s*/\s*\d{2,3}\b'), '[REDACTED_BP]');
     return out;
   }
+
+  // ==================== Audited AES-256-GCM Encryption (MEDIQ AI v4.0.0) ====================
+
+  /// تشفير النسخ الاحتياطية بخوارزمية AES-256-GCM الموثقة مع اشتقاق مفتاح PBKDF2-HMAC-SHA256 (100,000 تكرار)
+  static Future<String> encryptLocalBackupAesGcm(
+    String plaintext,
+    String passphrase, {
+    int iterations = _backupPbkdf2Iterations,
+  }) async {
+    final salt = _generateRandomBytes(16);
+    final nonce = _generateRandomBytes(12);
+    final pbkdf2 = crypto_aead.Pbkdf2(
+      macAlgorithm: crypto_aead.Hmac.sha256(),
+      iterations: iterations,
+      bits: 256,
+    );
+    final secretKey = await pbkdf2.deriveKeyFromPassword(
+      password: passphrase,
+      nonce: salt,
+    );
+    final algorithm = crypto_aead.AesGcm.with256bits();
+    final secretBox = await algorithm.encrypt(
+      utf8.encode(plaintext),
+      secretKey: secretKey,
+      nonce: nonce,
+    );
+    return '$aesGcmBackupPrefix$iterations:${base64Encode(salt)}:${base64Encode(secretBox.nonce)}:${base64Encode(secretBox.cipherText)}:${base64Encode(secretBox.mac.bytes)}';
+  }
+
+  /// فك تشفير النسخة الاحتياطية AES-256-GCM مع التحقق الصارم من Tag المصادقة (يرفض العبث وكلمة المرور الخاطئة)
+  static Future<String?> decryptLocalBackupAesGcm(
+    String encryptedBlob,
+    String passphrase,
+  ) async {
+    final trimmed = encryptedBlob.trim();
+    if (!trimmed.startsWith(aesGcmBackupPrefix)) return null;
+    final body = trimmed.substring(aesGcmBackupPrefix.length);
+    final parts = body.split(':');
+    if (parts.length != 5) return null;
+
+    final iterations = int.tryParse(parts[0]);
+    if (iterations == null || iterations < 1000 || iterations > 1000000) return null;
+
+    try {
+      final salt = base64Decode(parts[1]);
+      final nonce = base64Decode(parts[2]);
+      final cipherText = base64Decode(parts[3]);
+      final macBytes = base64Decode(parts[4]);
+
+      final pbkdf2 = crypto_aead.Pbkdf2(
+        macAlgorithm: crypto_aead.Hmac.sha256(),
+        iterations: iterations,
+        bits: 256,
+      );
+      final secretKey = await pbkdf2.deriveKeyFromPassword(
+        password: passphrase,
+        nonce: salt,
+      );
+      final algorithm = crypto_aead.AesGcm.with256bits();
+      final secretBox = crypto_aead.SecretBox(
+        cipherText,
+        nonce: nonce,
+        mac: crypto_aead.Mac(macBytes),
+      );
+      final plainBytes = await algorithm.decrypt(secretBox, secretKey: secretKey);
+      return utf8.decode(plainBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// فك تشفير النسخة الاحتياطية مع دعم الترحيل الآمن من V1 القديم إلى V2 AES-256-GCM
+  static Future<String?> decryptLocalBackupAny(String encryptedBlob, String passphrase) async {
+    final trimmed = encryptedBlob.trim();
+    if (trimmed.startsWith(aesGcmBackupPrefix)) {
+      return decryptLocalBackupAesGcm(trimmed, passphrase);
+    }
+    if (trimmed.startsWith(legacyXorBackupPrefix)) {
+      return decryptLocalBackup(trimmed, passphrase);
+    }
+    return null;
+  }
+
+  /// تشفير سجلات SQLite الحساسة (المحادثات والملف الصحي) بـ AES-256-GCM باستخدام مفتاح الخزينة 256-bit
+  static Future<String> encryptWithRawKeyAesGcm(String plaintext, List<int> key32) async {
+    if (key32.length != 32) {
+      throw ArgumentError('AES-256-GCM requires a 32-byte key.');
+    }
+    final algorithm = crypto_aead.AesGcm.with256bits();
+    final nonce = _generateRandomBytes(12);
+    final secretBox = await algorithm.encrypt(
+      utf8.encode(plaintext),
+      secretKey: crypto_aead.SecretKey(key32),
+      nonce: nonce,
+    );
+    return '$dbAesGcmPrefix${base64Encode(secretBox.nonce)}:${base64Encode(secretBox.cipherText)}:${base64Encode(secretBox.mac.bytes)}';
+  }
+
+  /// فك تشفير سجل SQLite محمي بـ AES-256-GCM (يرجع null عند فقدان المفتاح أو تلف النص أو العبث به)
+  static Future<String?> decryptWithRawKeyAesGcm(String blob, List<int> key32) async {
+    if (key32.length != 32) return null;
+    if (!blob.startsWith(dbAesGcmPrefix)) return null;
+    final parts = blob.substring(dbAesGcmPrefix.length).split(':');
+    if (parts.length != 3) return null;
+    try {
+      final nonce = base64Decode(parts[0]);
+      final cipherText = base64Decode(parts[1]);
+      final macBytes = base64Decode(parts[2]);
+      final algorithm = crypto_aead.AesGcm.with256bits();
+      final box = crypto_aead.SecretBox(
+        cipherText,
+        nonce: nonce,
+        mac: crypto_aead.Mac(macBytes),
+      );
+      final plainBytes = await algorithm.decrypt(
+        box,
+        secretKey: crypto_aead.SecretKey(key32),
+      );
+      return utf8.decode(plainBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool isEncryptedDbValue(String? raw) =>
+      raw != null && raw.startsWith(dbAesGcmPrefix);
+
+  // ==================== Legacy V1 Fallback (Migration & Backward Compatibility Only) ====================
 
   static Uint8List _deriveKeystream(Uint8List key, Uint8List nonce, int length) {
     final out = Uint8List(length);
     int offset = 0;
     int counter = 0;
     while (offset < length) {
-      final hmac = Hmac(sha256, key);
+      final hmac = crypto_pkg.Hmac(crypto_pkg.sha256, key);
       final ctrBytes = Uint8List(4)
         ..[0] = (counter >> 24) & 0xFF
         ..[1] = (counter >> 16) & 0xFF
@@ -259,7 +395,7 @@ class LocalAuthService {
     return out;
   }
 
-  /// تشفير نسخة احتياطية محلية بمفتاح مشتق عبر PBKDF2-HMAC-SHA256 مع توقيع سلامة HMAC-SHA256
+  /// صيغة V1 القديمة (محتفظ بها فقط للترحيل الآمن والتوافق العكسي — النسخ الجديدة تستخدم encryptLocalBackupAesGcm)
   static String encryptLocalBackup(String plaintext, String passphrase) {
     final salt = generateRandomSalt();
     final nonce = generateRandomSalt();
@@ -273,11 +409,12 @@ class LocalAuthService {
       cipher[i] = plainBytes[i] ^ ks[i];
     }
     final cipherB64 = base64Encode(cipher);
-    final mac = Hmac(sha256, keyBytes).convert(utf8.encode('$salt:$nonce:$cipherB64')).toString();
-    return 'MEDIQ_ENC_V1:$salt:$nonce:$cipherB64:$mac';
+    final mac = crypto_pkg.Hmac(crypto_pkg.sha256, keyBytes)
+        .convert(utf8.encode('$salt:$nonce:$cipherB64'))
+        .toString();
+    return '$legacyXorBackupPrefix$salt:$nonce:$cipherB64:$mac';
   }
 
-  /// فك تشفير واستعادة النسخة الاحتياطية مع رفض أي ملف معدّل أو كلمة مرور خاطئة
   static String? decryptLocalBackup(String encryptedBlob, String passphrase) {
     final parts = encryptedBlob.split(':');
     if (parts.length != 5 || parts[0] != 'MEDIQ_ENC_V1') return null;
@@ -288,7 +425,9 @@ class LocalAuthService {
 
     final keyStr = hashPinV3(passphrase, salt);
     final keyBytes = Uint8List.fromList(utf8.encode(keyStr));
-    final actualMac = Hmac(sha256, keyBytes).convert(utf8.encode('$salt:$nonce:$cipherB64')).toString();
+    final actualMac = crypto_pkg.Hmac(crypto_pkg.sha256, keyBytes)
+        .convert(utf8.encode('$salt:$nonce:$cipherB64'))
+        .toString();
     if (!_constantTimeEquals(actualMac, expectedMac)) return null;
 
     try {
@@ -304,5 +443,4 @@ class LocalAuthService {
       return null;
     }
   }
-
 }

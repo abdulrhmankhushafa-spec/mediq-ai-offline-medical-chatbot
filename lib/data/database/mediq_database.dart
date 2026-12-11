@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 import '../../services/knowledge_update_service.dart';
 import '../../services/local_auth_service.dart';
+import '../../services/local_key_vault_service.dart';
 import '../../services/semantic_embedder_service.dart';
 
 /// مدير قاعدة البيانات المحلية (SQLite 3 + FTS5 + 384d Embeddings)
@@ -55,6 +56,8 @@ class MediqDatabase {
     try {
       await db.rawQuery('PRAGMA journal_mode = WAL');
       await db.execute('PRAGMA synchronous = NORMAL');
+      await db.execute('PRAGMA secure_delete = ON');
+      await db.execute('PRAGMA temp_store = MEMORY');
     } catch (_) {}
 
     // Safe schema migration: add extra_json column, feedback_logs, llm_cache, and performance indexes
@@ -598,11 +601,58 @@ class MediqDatabase {
     return map;
   }
 
+  static const Set<String> _sensitiveSettingKeys = {
+    'longitudinal_health_record_v4',
+    'longitudinal_health_record',
+    'health_profile',
+    'extended_health_profile',
+    'meds_list',
+    'vitals_log',
+    'privacy_permissions_and_audit_v4',
+    'monitoring_readings',
+    'managed_medications',
+    'medication_dose_logs',
+    'lab_trends',
+  };
+
+  Future<String> _encryptIfSensitive(String key, String value, {bool forceEncrypt = false}) async {
+    if (!forceEncrypt && !_sensitiveSettingKeys.contains(key)) return value;
+    if (value.isEmpty || LocalAuthService.isEncryptedDbValue(value)) return value;
+    try {
+      final masterKey = await LocalKeyVaultService.instance.getOrCreateMasterKey();
+      if (masterKey != null) {
+        return await LocalAuthService.encryptWithRawKeyAesGcm(value, masterKey);
+      }
+    } catch (_) {}
+    return value;
+  }
+
+  Future<String?> _decryptIfEncrypted(String? raw) async {
+    if (raw == null || raw.isEmpty) return raw;
+    if (!LocalAuthService.isEncryptedDbValue(raw)) return raw;
+    try {
+      final masterKey = await LocalKeyVaultService.instance.getOrCreateMasterKey(createIfMissing: false);
+      if (masterKey == null) return null;
+      return await LocalAuthService.decryptWithRawKeyAesGcm(raw, masterKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// تفريغ وحماية ملفات WAL/SHM عند الإغلاق أو القفل التلقائي لمنع بقاء بيانات غير مدمجة على القرص
+  Future<void> flushAndProtectWalFiles() async {
+    try {
+      if (_db != null && _db!.isOpen) {
+        await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      }
+    } catch (_) {}
+  }
+
   Future<String?> getSetting(String key) async {
     final db = await database;
     final rows = await db.query('settings', where: 'key = ?', whereArgs: [key], limit: 1);
     if (rows.isEmpty) return null;
-    return rows.first['value']?.toString();
+    return _decryptIfEncrypted(rows.first['value']?.toString());
   }
 
   Future<void> saveFeedback({
@@ -686,9 +736,10 @@ class MediqDatabase {
   Future<void> setSetting(String key, String value) async {
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
+    final stored = await _encryptIfSensitive(key, value);
     await db.insert(
       'settings',
-      {'key': key, 'value': value, 'updated_at': now},
+      {'key': key, 'value': stored, 'updated_at': now},
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
@@ -697,15 +748,16 @@ class MediqDatabase {
     final db = await database;
     final rows = await db.query('security_data', where: 'key = ?', whereArgs: [key], limit: 1);
     if (rows.isEmpty) return null;
-    return rows.first['value']?.toString();
+    return _decryptIfEncrypted(rows.first['value']?.toString());
   }
 
   Future<void> setSecurityValue(String key, String value) async {
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
+    final stored = await _encryptIfSensitive(key, value, forceEncrypt: true);
     await db.insert(
       'security_data',
-      {'key': key, 'value': value, 'updated_at': now},
+      {'key': key, 'value': stored, 'updated_at': now},
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }

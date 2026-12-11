@@ -125,7 +125,11 @@ class LocalLlmService extends ChangeNotifier {
   int lastTtftMs = 0;
   int lastLoadTimeMs = 0;
   String? desktopLlamaBinaryPath;
+  String? desktopLlamaServerPath;
   Process? _desktopProcess;
+  Process? _desktopServerProcess;
+  String? _desktopServerLoadedModelPath;
+  static const int _desktopServerPort = 18085;
   int _generationEpoch = 0;
   int lastGenerationTokens = 0;
   int loadedThreads = 4;
@@ -458,8 +462,17 @@ class LocalLlmService extends ChangeNotifier {
     }
   }
 
+  Future<void> _stopPersistentDesktopServer() async {
+    try {
+      _desktopServerProcess?.kill();
+    } catch (_) {}
+    _desktopServerProcess = null;
+    _desktopServerLoadedModelPath = null;
+  }
+
   Future<void> unloadModel() async {
     await stopGeneration();
+    await _stopPersistentDesktopServer();
     if (Platform.isAndroid && _hasLoadedOnce) {
       try {
         await _controller.dispose();
@@ -623,11 +636,12 @@ class LocalLlmService extends ChangeNotifier {
 
     final attemptSw = Stopwatch()..start();
 
-    // Real Desktop (Windows/Linux/macOS) streaming via local llama.cpp CLI binary
+    // Real Desktop (Windows/Linux/macOS): prefer persistent local llama-server (keeps model warm in RAM), fallback to llama-cli
     if (!Platform.isAndroid) {
-      final bin = desktopLlamaBinaryPath;
       final model = detectedModelPath;
-      if (bin == null || model == null) {
+      desktopLlamaServerPath ??= await _findDesktopLlamaServerBinary();
+      final bin = desktopLlamaBinaryPath;
+      if ((desktopLlamaServerPath == null && bin == null) || model == null) {
         _isGenerating = false;
         notifyListeners();
         return;
@@ -639,6 +653,64 @@ class LocalLlmService extends ChangeNotifier {
           history: compactHistory,
           userPrompt: userPrompt,
         );
+
+        // Path A: Persistent local-only llama-server.exe (127.0.0.1) — avoids reloading GGUF from disk per query
+        if (desktopLlamaServerPath != null) {
+          final serverReady = await _ensurePersistentDesktopServerStarted(
+            serverBin: desktopLlamaServerPath!,
+            modelPath: model,
+          );
+          if (serverReady) {
+            final httpClient = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+            try {
+              final req = await httpClient.postUrl(
+                Uri.parse('http://127.0.0.1:$_desktopServerPort/completion'),
+              );
+              req.headers.contentType = ContentType.json;
+              req.write(jsonEncode({
+                'prompt': rawPrompt,
+                'n_predict': maxTokens,
+                'temperature': temperature,
+                'top_p': 0.85,
+                'repeat_penalty': 1.10,
+                'stream': true,
+              }));
+              final resp = await req.close();
+              if (resp.statusCode == 200) {
+                await for (final line in resp.transform(utf8.decoder).transform(const LineSplitter())) {
+                  if (myEpoch != _generationEpoch) break;
+                  if (!line.startsWith('data:')) continue;
+                  final payload = line.substring(5).trim();
+                  if (payload.isEmpty || payload == '[DONE]') break;
+                  try {
+                    final map = jsonDecode(payload) as Map<String, dynamic>;
+                    final content = (map['content'] ?? '').toString();
+                    if (content.isNotEmpty) {
+                      if (_containsStopToken(content)) {
+                        final cleanPart = _stripStopTokens(content);
+                        if (cleanPart.isNotEmpty) {
+                          if (emittedDesktop == 0) lastTtftMs = attemptSw.elapsedMilliseconds;
+                          emittedDesktop++;
+                          yield cleanPart;
+                        }
+                        break;
+                      }
+                      if (emittedDesktop == 0) lastTtftMs = attemptSw.elapsedMilliseconds;
+                      emittedDesktop++;
+                      yield content;
+                    }
+                    if (map['stop'] == true) break;
+                  } catch (_) {}
+                }
+              }
+            } finally {
+              httpClient.close(force: true);
+            }
+          }
+        }
+
+        // Path B: Fallback to llama-cli.exe if llama-server.exe is not installed or emitted nothing
+        if (emittedDesktop == 0 && bin != null) {
         final proc = await Process.start(bin, [
           '-m', model,
           '-p', rawPrompt,
@@ -683,9 +755,28 @@ class LocalLlmService extends ChangeNotifier {
         if (emittedDesktop == 0 && stderrBuf.isNotEmpty) {
           lastGenerationError = 'desktop_llama_stderr: ${stderrBuf.toString().trim()}';
         }
+        }
         attemptSw.stop();
         if (emittedDesktop > 0 && attemptSw.elapsedMilliseconds > 0) {
+          lastGenerationTokens = emittedDesktop;
           lastTokensPerSecond = emittedDesktop / (attemptSw.elapsedMilliseconds / 1000.0);
+          final rssMb = (ProcessInfo.currentRss / (1024 * 1024)).round();
+          ModelOrchestrationService.instance.recordBenchmark(
+            ModelBenchmarkEntry(
+              model: ModelOrchestrationService.instance.selectedModel,
+              avgTokensPerSecond: lastTokensPerSecond,
+              avgLatencyMs: attemptSw.elapsedMilliseconds,
+              ttftMs: lastTtftMs,
+              clinicalPassRatePercent: null,
+              evaluatedCasesCount: 0,
+              passedCasesCount: 0,
+              measuredRssRamMb: rssMb,
+              isMeasuredRam: rssMb > 0,
+              estimatedRamMb: ((modelSizeGb ?? 1.8) * 1024).round(),
+              modelLoadTimeMs: lastLoadTimeMs,
+              recordedAt: DateTime.now(),
+            ),
+          );
         }
       } catch (e) {
         lastGenerationError = 'desktop_exec_error: $e';
@@ -819,12 +910,18 @@ class LocalLlmService extends ChangeNotifier {
     if (emittedCount > 0 && attemptSw.elapsedMilliseconds > 0) {
       lastGenerationTokens = emittedCount;
       lastTokensPerSecond = emittedCount / (attemptSw.elapsedMilliseconds / 1000.0);
+      final rssMb = (ProcessInfo.currentRss / (1024 * 1024)).round();
       ModelOrchestrationService.instance.recordBenchmark(
         ModelBenchmarkEntry(
           model: ModelOrchestrationService.instance.selectedModel,
           avgTokensPerSecond: lastTokensPerSecond,
           avgLatencyMs: attemptSw.elapsedMilliseconds,
-          clinicalPassRatePercent: 100.0,
+          ttftMs: lastTtftMs,
+          clinicalPassRatePercent: null,
+          evaluatedCasesCount: 0,
+          passedCasesCount: 0,
+          measuredRssRamMb: rssMb,
+          isMeasuredRam: rssMb > 0,
           estimatedRamMb: ((modelSizeGb ?? 1.8) * 1024).round(),
           modelLoadTimeMs: lastLoadTimeMs,
           recordedAt: DateTime.now(),
@@ -988,6 +1085,70 @@ class LocalLlmService extends ChangeNotifier {
     return null;
   }
 
+  Future<String?> _findDesktopLlamaServerBinary() async {
+    final exeDir = p.dirname(Platform.resolvedExecutable);
+    final userProfile = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    final localAppData = Platform.environment['LOCALAPPDATA'] ?? '';
+    final serverName = Platform.isWindows ? 'llama-server.exe' : 'llama-server';
+    final candidates = <String>[
+      p.join(exeDir, serverName),
+      p.join(exeDir, 'llama', serverName),
+      p.join(exeDir, 'bin', serverName),
+      p.join(Directory.current.path, 'llama', serverName),
+      if (userProfile.isNotEmpty) ...[
+        p.join(userProfile, 'Downloads', serverName),
+        p.join(userProfile, 'llama.cpp', serverName),
+      ],
+      if (localAppData.isNotEmpty) p.join(localAppData, 'llama.cpp', serverName),
+    ];
+    for (final c in candidates) {
+      if (await File(c).exists()) return c;
+    }
+    return null;
+  }
+
+  Future<bool> _ensurePersistentDesktopServerStarted({
+    required String serverBin,
+    required String modelPath,
+  }) async {
+    if (_desktopServerProcess != null && _desktopServerLoadedModelPath == modelPath) {
+      return true;
+    }
+    await _stopPersistentDesktopServer();
+    try {
+      final loadSw = Stopwatch()..start();
+      _desktopServerProcess = await Process.start(serverBin, [
+        '-m', modelPath,
+        '--host', '127.0.0.1',
+        '--port', '$_desktopServerPort',
+        '-t', loadedThreads.toString(),
+        '-c', loadedContextSize.toString(),
+      ]);
+      _desktopServerLoadedModelPath = modelPath;
+      // Poll local health endpoint briefly until warm (strictly 127.0.0.1 offline)
+      final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 400);
+      try {
+        for (int i = 0; i < 20; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          try {
+            final req = await client.getUrl(Uri.parse('http://127.0.0.1:$_desktopServerPort/health'));
+            final resp = await req.close();
+            if (resp.statusCode == 200) {
+              loadSw.stop();
+              lastLoadTimeMs = loadSw.elapsedMilliseconds;
+              return true;
+            }
+          } catch (_) {}
+        }
+      } finally {
+        client.close(force: true);
+      }
+    } catch (_) {
+      await _stopPersistentDesktopServer();
+    }
+    return false;
+  }
+
   /// استجابة فورية لضغط الذاكرة العشوائية (RAM) لمنع الإغلاق القسري OOM
   Future<void> handleMemoryPressure() async {
     await stopGeneration();
@@ -1012,6 +1173,7 @@ class LocalLlmService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stopPersistentDesktopServer();
     if (Platform.isAndroid) {
       _controller.dispose();
     }

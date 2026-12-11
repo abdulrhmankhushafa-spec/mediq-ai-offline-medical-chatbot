@@ -475,6 +475,9 @@ void main() {
         occurredAt: DateTime(2026, 2, 1),
       ));
       expect(tl.buildAuthorizedChatContext(userConsented: false), isEmpty);
+      OfflineSecurityPrivacyService.instance.setPermission(DataPermissionScope.longitudinalTimeline, false);
+      expect(tl.buildAuthorizedChatContext(userConsented: true), isEmpty);
+      OfflineSecurityPrivacyService.instance.setPermission(DataPermissionScope.longitudinalTimeline, true);
       expect(tl.buildAuthorizedChatContext(userConsented: true), contains('السكري'));
       expect(
         tl.editEntry(LongitudinalHealthEntry(
