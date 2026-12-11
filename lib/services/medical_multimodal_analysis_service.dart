@@ -66,7 +66,7 @@ class MedicalMultimodalAnalysisService {
 
     // Text-extractable reports (lab, prescription, written radiology report, hospital summary)
     final parsed = extractedText.trim().isNotEmpty
-        ? MedicalReportIntelligenceService.parseReport(extractedText)
+        ? MedicalReportIntelligenceService.instance.parseReport(extractedText)
         : null;
 
     return MultimodalAnalysisOutcome(
