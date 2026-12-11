@@ -5,6 +5,28 @@ import 'health_profile_service.dart';
 /// - يدعم 14+ فحصاً نوعياً وسريعاً (جرثومة المعدة H. Pylori، ملاريا، تيفوئيد، ضنك، كبد B/C، حمل، بول، براز)
 /// - يدعم 65+ اسماً تجارياً وعلمياً للأدوية المتداولة
 /// - يولّد تفسيراً طبياً واضحاً للمريض بدلاً من إعادة طباعة النص الخام!
+
+/// نتيجة مقارنة التحليل الحالي مع القياس السابق (MEDIQ AI v2.1)
+class LabDeltaResult {
+  final String testName;
+  final double previousValue;
+  final double currentValue;
+  final double delta;
+  final double percentChange;
+  final String direction; // 'up', 'down', 'stable'
+  final String summary;
+
+  const LabDeltaResult({
+    required this.testName,
+    required this.previousValue,
+    required this.currentValue,
+    required this.delta,
+    required this.percentChange,
+    required this.direction,
+    required this.summary,
+  });
+}
+
 class OcrMedicalAnalysis {
   final String type; // 'lab_report', 'medication', 'general_medical'
   final List<LabFinding> labFindings;
@@ -775,4 +797,52 @@ class MedicalOcrAnalyzer {
       highMeaningEn: spec.highEn,
     );
   }
+
+  /// استخراج المجال المرجعي المطبوع من المختبر في نفس السطر (مثل: Ref: 13.0 - 17.0 أو 70-100)
+  /// لضمان عدم اعتبار قيمة مرتفعة أو منخفضة دون مراعاة المجال المرجعي الخاص بالمختبر.
+  static ({double min, double max})? extractCustomReferenceRange(String rawLine) {
+    final m = RegExp(
+      r'(?:ref(?:erence)?|range|normal|المجال|الطبيعي)?\s*[:\(\[]?\s*(\d+(?:\.\d+)?)\s*(?:-|–|to|إلى|الى)\s*(\d+(?:\.\d+)?)',
+      caseSensitive: false,
+    ).firstMatch(rawLine);
+    if (m == null) return null;
+    final lo = double.tryParse(m.group(1)!);
+    final hi = double.tryParse(m.group(2)!);
+    if (lo == null || hi == null || hi <= lo) return null;
+    return (min: lo, max: hi);
+  }
+
+  /// حساب التغير مقارنةً بالقياس السابق لنفس التحليل المخبري
+  static LabDeltaResult compareWithPreviousLab({
+    required String testName,
+    required double previousValue,
+    required double currentValue,
+    required String unit,
+    required bool inEnglish,
+  }) {
+    final delta = currentValue - previousValue;
+    final pct = previousValue.abs() > 1e-6 ? (delta / previousValue) * 100.0 : 0.0;
+    final String dir;
+    if (pct.abs() < 2.0) {
+      dir = 'stable';
+    } else if (delta > 0) {
+      dir = 'up';
+    } else {
+      dir = 'down';
+    }
+    final sign = delta > 0 ? '+' : '';
+    final summary = inEnglish
+        ? '$testName changed from $previousValue to $currentValue $unit ($sign${delta.toStringAsFixed(1)} / $sign${pct.toStringAsFixed(1)}%).'
+        : 'تغيّر $testName من $previousValue إلى $currentValue $unit ($sign${delta.toStringAsFixed(1)} بنسبة $sign${pct.toStringAsFixed(1)}%).';
+    return LabDeltaResult(
+      testName: testName,
+      previousValue: previousValue,
+      currentValue: currentValue,
+      delta: delta,
+      percentChange: pct,
+      direction: dir,
+      summary: summary,
+    );
+  }
+
 }

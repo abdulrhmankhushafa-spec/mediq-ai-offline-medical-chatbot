@@ -234,4 +234,188 @@ void main() {
       expect(alerts.length, greaterThanOrEqualTo(2));
     });
   });
+
+  group('MEDIQ AI v2.1.0 — Evidence-Grounded RAG, Reranker, Context, Risk & Performance', () {
+    test('MedicalDictionary maps bilingual synonyms, brand-generic drugs & Arabic phonetics', () {
+      final mi = MedicalDictionary.matchEntries('مايوكارديال انفاركشن');
+      expect(mi.any((e) => e.canonicalEn == 'Myocardial Infarction'), isTrue);
+
+      final hypo = MedicalDictionary.matchEntries('هايبوجلايسيميا');
+      expect(hypo.any((e) => e.canonicalEn == 'Hypoglycemia'), isTrue);
+
+      final drug = MedicalDictionary.matchEntries('جلوكوفاج');
+      expect(drug.any((e) => e.canonicalEn == 'Metformin'), isTrue);
+
+      final expanded = MedicalDictionary.expandQueryForSearch('مايوكارديال انفاركشن');
+      expect(expanded, contains('احتشاء عضلة القلب'));
+      expect(expanded, contains('Myocardial Infarction'));
+    });
+
+    test('ConversationContextService tracks multi-turn clinical facts without assuming causation', () {
+      const sid = 'test_diabetes_dizziness';
+      final svc = ConversationContextService.instance;
+      svc.clearSession(sid);
+
+      svc.updateFromUserMessage(sid, 'أعاني من السكري منذ 3 سنوات');
+      svc.updateFromUserMessage(sid, 'وأشعر بدوخة');
+      expect(svc.isContextDependentFollowUp(sid, 'هل يمكن أن يكون بسبب الدواء؟'), isTrue);
+
+      final enriched = svc.buildContextAwareSearchQuery(sid, 'هل يمكن أن يكون بسبب الدواء؟');
+      expect(enriched, contains('داء السكري'));
+      expect(enriched, contains('الدوخة'));
+
+      final promptCtx = svc.getContext(sid).formatForPrompt(inEnglish: false);
+      expect(promptCtx, contains('لا تفترض سبباً غير مؤكد'));
+      expect(promptCtx, contains('لم تُذكر بعد'));
+    });
+
+    test('EvidenceVerifierService flags unsupported numeric dosages & builds provenance footer', () {
+      const chunk = RetrievedMedicalChunk(
+        id: '1',
+        category: 'drugs',
+        title: 'باراسيتامول',
+        englishTerm: 'Paracetamol',
+        content: 'مسكن للألم وخافض للحرارة بجرعة معتادة 500 مجم عند اللزوم.',
+        redFlags: '',
+        sourceName: 'WHO Essential Medicines',
+        sourceDoc: '2026',
+        rrfScore: 0.04,
+        vectorSimilarity: 0.65,
+        matchedLexical: true,
+      );
+
+      final assess = EvidenceVerifierService.assessEvidence([chunk]);
+      expect(assess.sufficiency, EvidenceSufficiency.strong);
+      expect(assess.relevancePercent, greaterThanOrEqualTo(50));
+
+      // Supported dose (500 مجم) -> no dosage warning
+      final okRes = EvidenceVerifierService.verifyGroundedResponse(
+        draftAnswer: 'الباراسيتامول مسكن للألم وخافض للحرارة بجرعة 500 مجم.',
+        evidenceChunks: [chunk],
+        inEnglish: false,
+      );
+      expect(okRes.hadUnsupportedDosageFlag, isFalse);
+      expect(okRes.groundednessScore, greaterThan(0.3));
+
+      // Unsupported hallucinated dose (2500 mg) -> flagged automatically
+      final badRes = EvidenceVerifierService.verifyGroundedResponse(
+        draftAnswer: 'تناول 2500 mg فوراً.',
+        evidenceChunks: [chunk],
+        inEnglish: false,
+      );
+      expect(badRes.hadUnsupportedDosageFlag, isTrue);
+      expect(badRes.verifiedAnswer, contains('تنبيه التحقق من الجرعة'));
+
+      final footer = EvidenceVerifierService.formatEvidenceFooter(assess, inEnglish: false);
+      expect(footer, contains('WHO Essential Medicines'));
+      expect(footer, contains('2026.3'));
+
+      // Insufficient evidence -> explicit refusal notice
+      final emptyAssess = EvidenceVerifierService.assessEvidence(const []);
+      expect(emptyAssess.sufficiency, EvidenceSufficiency.insufficient);
+      expect(
+        EvidenceVerifierService.formatEvidenceFooter(emptyAssess, inEnglish: false),
+        contains('عدم كفاية الأدلة المحلية'),
+      );
+    });
+
+    test('HybridRagEngine.rerankChunks promotes exact clinical entity & intent match to Rank #1', () {
+      const genericChunk = RetrievedMedicalChunk(
+        id: 'g1',
+        category: 'diseases',
+        title: 'أمراض المرارة',
+        englishTerm: 'Gallbladder Disease',
+        content: 'التهاب المرارة يسبب ألماً في البطن.',
+        redFlags: '',
+        sourceName: 'MedlinePlus',
+        sourceDoc: '',
+        rrfScore: 0.032,
+        vectorSimilarity: 0.30,
+        matchedLexical: true,
+      );
+      const exactChunk = RetrievedMedicalChunk(
+        id: 'e1',
+        category: 'labs',
+        title: 'إنزيمات الكبد',
+        englishTerm: 'Liver Function Tests',
+        content: 'أسباب ارتفاع إنزيمات الكبد تشمل الكبد الدهني والتهاب الكبد وبعض الأدوية.',
+        redFlags: '',
+        sourceName: 'Mayo Clinic',
+        sourceDoc: '',
+        rrfScore: 0.030,
+        vectorSimilarity: 0.35,
+        matchedLexical: true,
+      );
+
+      final reranked = HybridRagEngine.rerankChunks(
+        'ما أسباب ارتفاع إنزيمات الكبد؟',
+        [genericChunk, exactChunk],
+      );
+      expect(reranked.first.id, 'e1');
+    });
+
+    test('MedicalSafetyLayer 4-level risk triage & 0% false alarm rate on educational queries', () {
+      expect(
+        MedicalSafetyLayer.evaluateClinicalRisk('ما هو داء السكري؟').level,
+        ClinicalRiskLevel.level1GeneralInfo,
+      );
+      expect(
+        MedicalSafetyLayer.evaluateClinicalRisk('عندي صداع خفيف وزكام').level,
+        ClinicalRiskLevel.level2NonUrgentSymptom,
+      );
+      expect(
+        MedicalSafetyLayer.evaluateClinicalRisk('عندي حرارة عالية 39 ودم في البول').level,
+        ClinicalRiskLevel.level3UrgentEvaluation,
+      );
+      expect(
+        MedicalSafetyLayer.evaluateClinicalRisk('ألم شديد في الصدر يمتد للذراع').level,
+        ClinicalRiskLevel.level4EmergencyImmediate,
+      );
+
+      // Safe Tier-3 Cache Guard: static educational -> true, personal patient -> false
+      expect(MedicalRagService.isSafeForStaticEducationalCache('ما هو ارتفاع ضغط الدم؟'), isTrue);
+      expect(MedicalRagService.isSafeForStaticEducationalCache('عندي صداع ودوخة منذ يومين'), isFalse);
+      expect(MedicalRagService.isSafeForStaticEducationalCache('ضغطي 160/100 ماذا أفعل؟'), isFalse);
+    });
+
+    test('DevicePerformanceMode tuned Qwen2.5 3B defaults, Tier-1 embedding cache & Lab delta/range', () {
+      const balanced = DeviceModeConfig.balanced;
+      expect(balanced.temperature, 0.2);
+      expect(balanced.topP, 0.85);
+      expect(balanced.repeatPenalty, 1.1);
+      expect(balanced.contextLength, 4096);
+      expect(balanced.maxOutputTokens, 512);
+      expect(DeviceModeConfig.economy.enableReranker, isFalse);
+      expect(DeviceModeConfig.advanced.ragTopK, 7);
+
+      // Tier-1 Query Embedding LRU Cache
+      final emb = SemanticEmbedderService.instance;
+      emb.clearEmbeddingCache();
+      emb.embed('أسباب ارتفاع ضغط الدم');
+      emb.embed('أسباب ارتفاع ضغط الدم');
+      expect(emb.embeddingCacheHits, greaterThanOrEqualTo(1));
+
+      // Lab custom reference range extraction & delta comparison
+      final range = MedicalOcrAnalyzer.extractCustomReferenceRange('Hb: 11.5 g/dL (Ref: 13.0 - 17.0)');
+      expect(range, isNotNull);
+      expect(range!.min, 13.0);
+      expect(range.max, 17.0);
+
+      final delta = MedicalOcrAnalyzer.compareWithPreviousLab(
+        testName: 'HbA1c',
+        previousValue: 8.2,
+        currentValue: 6.8,
+        unit: '%',
+        inEnglish: false,
+      );
+      expect(delta.direction, 'down');
+      expect(delta.summary, contains('HbA1c'));
+
+      // Absence-of-interaction drug safety disclaimer
+      expect(
+        DrugInteractionService.buildAbsenceOfInteractionDisclaimer(inEnglish: false),
+        contains('لا يُعدّ دليلاً قاطعاً'),
+      );
+    });
+  });
 }

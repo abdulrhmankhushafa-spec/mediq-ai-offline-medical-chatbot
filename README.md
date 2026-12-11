@@ -1,4 +1,4 @@
-# MEDIQ AI — المساعد الطبي الذكي المحلي دون إنترنت
+# MEDIQ AI v2.1.0 — المساعد الطبي الذكي المحلي دون إنترنت
 
 **تصميم وتطوير نظام محادثة طبي ذكي يعمل دون اتصال بالإنترنت مع قاعدة معرفة موثقة وقابلة للتحديث المستقل**  
 *Design and Development of an Offline Intelligent Medical Chatbot with a Verified and Independently Updatable Knowledge Base*
@@ -6,33 +6,33 @@
 بحث تخرج مقدم إلى قسم تقنية المعلومات — كلية الهندسة وتقنية المعلومات — **جامعة السعيدة** (2026–2027)  
 إشراف: **د. صالح العمدي**
 
----
-
-## المعمارية والمكونات المنفذة وفق خطة المشروع
+## المعمارية والمكونات الفعلية (الإصدار `2.1.0+21` — قاعدة المعرفة `2026.3`)
 
 | المكون | التنفيذ البرمجي في المستودع |
 |---|---|
 | **الواجهة وتجربة المستخدم (Flutter + MVVM)** | `lib/screens/`, `lib/widgets/`, `lib/controllers/app_controller.dart` |
-| **النموذج اللغوي المحلي (Qwen2.5-3B 4-bit GGUF)** | `lib/services/local_llm_service.dart` عبر `llama.cpp` (`llama_flutter_android`) مع **التعرف التلقائي** على `qwen2.5-3b-instruct-q4_k_m.gguf` في مجلد التنزيلات (`Download`) |
-| **قاعدة البيانات المحلية (10 جداول — جدول 3.2)** | `lib/data/database/mediq_database.dart` (`users`, `conversations`, `messages`, `attachments`, `medical_knowledge`, `medical_knowledge_fts`, `sources`, `knowledge_versions`, `embeddings`, `settings`, `security_data`) |
-| **البحث الهجين (FTS5 + 384d Embeddings + RRF)** | `lib/services/semantic_embedder_service.dart` و `lib/services/hybrid_rag_engine.dart` |
-| **طبقة الأمان والسلامة الطبية (الفصل 3.6.5)** | `lib/services/medical_safety_layer.dart` (رصد الأعراض الطارئة Red Flags، منع التشخيص والوصفات الفردية، الاعتذار المنهجي، وتنقيح المخرجات) |
-| **قراءة التقارير الطبية المصورة (OCR)** | `lib/services/ocr_service.dart` (Google ML Kit لأندرويد + Tesseract لسطح المكتب + حفظ في جدول `attachments`) |
-| **تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519 + SHA-256)** | `lib/services/knowledge_update_service.dart` + أداة بايثون في `tools/knowledge_packager/` |
-| **المصادقة المحلية المشفرة (الفصل 3.6.1)** | `lib/services/local_auth_service.dart` (تجزئة Salted SHA-256) |
+| **النموذج اللغوي المحلي (Android + Windows)** | `lib/services/local_llm_service.dart`: تشغيل فعلي على Android عبر `llama_flutter_android` وعلى Windows عبر `llama-cli.exe` (`Process.start`) مع 3 أوضاع تشغيل (`Economy` / `Balanced` / `Advanced`)، إعدادات Qwen2.5 3B (`temp 0.2`, `top_p 0.85`, `repeat_penalty 1.1`, `ctx 4096`)، قياس `TTFT` و`tok/s`، وتحرير تلقائي للذاكرة عند ضغط الرام |
+| **قاعدة البيانات المحلية (`2026.3` — 659 سجلاً)** | `lib/data/database/mediq_database.dart`: 659 سجلاً طبياً، 659 صف FTS5، 659 متجه 384d، فحص سلامة `PRAGMA quick_check`، ومنع تثبيت إصدارات أقدم مع التحقق من المتجهات والتراجع الآمن (Rollback) |
+| **البحث الهجين + Reranker + القاموس الطبي** | `lib/services/hybrid_rag_engine.dart`, `lib/services/semantic_embedder_service.dart`, `lib/core/utils/medical_dictionary.dart`: مصفوفة متجهات مسطحة `Float32List`، إعادة ترتيب سريرية محلية (`rerankChunks`)، قاموس عربي/إنجليزي/صوتي، وتخزين مؤقت ثلاثي الطبقات |
+| **نظام الإجابة المعتمدة على الأدلة (Evidence-Grounded RAG)** | `lib/services/evidence_verifier_service.dart` و `lib/services/conversation_context_service.dart`: تقييم كفاية الأدلة، فحص الجرعات غير المدعومة، ذاكرة سياقية طبية منظمة، وحارس تخزين مؤقت آمن يمنع تخزين أسئلة المرضى |
+| **طبقة السلامة وتقييم الخطورة (4 مستويات)** | `lib/services/medical_safety_layer.dart` و `lib/services/drug_interaction_service.dart`: تقييم خطورة من 4 مستويات (تثقيفي ← غير طارئ ← عاجل ← طوارئ فورية)، احترام النفي، وتنبيهات التداخلات الدوائية |
+| **قراءة التقارير والتحاليل (OCR عربي + إنجليزي)** | `lib/services/ocr_service.dart` و `lib/services/medical_ocr_analyzer.dart`: ML Kit + مسار عربي احتياطي على Android، وTesseract (`ara+eng`) على Windows، مع استخراج المجال المرجعي للمختبر وحساب التغير عن القياس السابق |
+| **تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519 + SHA-256)** | `lib/services/knowledge_update_service.dart` (مع حظر التراجع لإصدارات أقدم) + أدوات البناء في `tools/knowledge_packager/` |
+| **المصادقة المحلية المشفرة** | `lib/services/local_auth_service.dart`: تجزئة **PBKDF2-HMAC-SHA256** (`v3`) مع مقارنة زمنية ثابتة، ترحيل تلقائي للرموز القديمة، وقفل تصاعدي (`30s → 300s`) |
 
-## كيفية تشغيل النموذج اللغوي تلقائياً على الهاتف
-1. حمّل ملف التطبيق `app-release.apk` من صفحة **Releases** أو **Actions** في هذا المستودع وثبّته على هاتفك.
-2. تأكد من وجود ملف النموذج بالاسم الدقيق:
-   ```
-   /storage/emulated/0/Download/qwen2.5-3b-instruct-q4_k_m.gguf
-   ```
-3. عند فتح التطبيق ومنح صلاحية الوصول للملفات، يتعرف التطبيق تلقائياً على النموذج ويحمّله للعمل المحلي الكامل دون إنترنت.
-4. لاختبار التحديث الموثق لقاعدة المعرفة، حمّل الحزمة الموقّعة `packages/mediq_kb_v2026.2.mediqpkg` واخترها من **الإعدادات ← تثبيت حزمة تحديث موقعة (.mediqpkg)**.
+## التشغيل على Android وWindows
 
-## إعادة بناء قاعدة المعرفة عبر أداة بايثون
-```bash
-pip install numpy cryptography
-python3 tools/knowledge_packager/build_knowledge_base.py
-python3 tools/knowledge_packager/verify_package.py packages/mediq_kb_v2026.2.mediqpkg tools/knowledge_packager/keys/mediq_public_key.hex
-```
+### 1. Android
+1. حمّل ملف `app-release.apk` من صفحة **Releases** أو **Actions** في المستودع وثبّته على الهاتف.
+2. ضع ملف النموذج اللغوي `qwen2.5-3b-instruct-q4_k_m.gguf` في مجلد التنزيلات أو اختره من داخل التطبيق عبر الإعدادات.
+
+### 2. Windows Desktop
+1. حمّل حزمة Windows من صفحة **Actions** (`MEDIQ-AI-Windows-Desktop`) وفك الضغط.
+2. لتفعيل النموذج اللغوي المحلي على Windows: ضع `llama-cli.exe` (من إصدارات `llama.cpp`) بجوار ملف التطبيق أو داخل مجلد `llama/` أو ضمن `PATH`، ثم اختر ملف `.gguf` من الإعدادات.
+3. لتفعيل OCR العربي والإنجليزي على Windows: ثبّت **Tesseract-OCR** (`C:\Program Files\Tesseract-OCR\tesseract.exe`) مع حزمة اللغة العربية (`ara.traineddata`) وسيتم اكتشافه تلقائياً.
+
+## بوابة الجودة السريرية المستمرة (CI Quality Gate)
+يعمل سير عمل GitHub Actions (`.github/workflows/build.yml`) تلقائياً عند كل تحديث للتحقق من:
+- التحليل الساكن (`flutter analyze`): **0 أخطاء**.
+- سلامة SQLite الفعلية (659 سجلاً، FTS5، متجهات 384d، التوقيع الرقمي Ed25519).
+- مؤشرات الجودة السريرية: **Recall@5**، **Precision@5**، **MRR**، **Groundedness**، **Emergency Sensitivity (100%)**، **False Alarm Rate**، و**p95 Latency**.

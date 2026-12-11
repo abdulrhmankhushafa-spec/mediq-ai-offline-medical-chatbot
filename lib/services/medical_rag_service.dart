@@ -6,6 +6,8 @@ import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
 import 'drug_interaction_service.dart';
 import 'health_profile_service.dart';
+import 'conversation_context_service.dart';
+import 'evidence_verifier_service.dart';
 import 'hybrid_rag_engine.dart';
 import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
@@ -879,6 +881,7 @@ class MedicalRagService {
 
     // 1. فحص السلامة والطوارئ
     final safety = MedicalSafetyLayer.inspectInput(query);
+    ConversationContextService.instance.updateFromUserMessage(conversationTopic ?? 'default_session', query);
     if (safety.isBlocked && safety.overrideReply != null) {
       return safety.overrideReply!;
     }
@@ -1187,7 +1190,7 @@ class MedicalRagService {
       // Persistent SQLite LLM Cache check (< 5ms on repeat questions!)
       final llmCacheKey = 'llm_${LocalLlmService.instance.detectedModelName}_${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${_normAr(query)}';
       String? persistedLlm;
-      if (!bypassCache && ocrAnalysis == null) {
+      if (!bypassCache && ocrAnalysis == null && isSafeForStaticEducationalCache(query)) {
         try {
           persistedLlm = await MediqDatabase.instance.getCachedLlmResponse(llmCacheKey);
         } catch (_) {}
@@ -1292,9 +1295,14 @@ class MedicalRagService {
           isEn: isEn,
         );
         if (sanitized.length >= 16) {
-          llmAnswer = sanitized;
+          final verified = EvidenceVerifierService.verifyGroundedResponse(
+            draftAnswer: sanitized,
+            evidenceChunks: searchRes.chunks,
+            inEnglish: isEn,
+          );
+          llmAnswer = verified.verifiedAnswer;
           engineMode = 'local_llm_active';
-          if (ocrAnalysis == null) {
+          if (ocrAnalysis == null && isSafeForStaticEducationalCache(query)) {
             final llmCacheKey = 'llm_${LocalLlmService.instance.detectedModelName}_${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${_normAr(query)}';
             try {
               await MediqDatabase.instance.setCachedLlmResponse(

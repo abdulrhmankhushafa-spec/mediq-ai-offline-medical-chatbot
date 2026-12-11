@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 import '../core/utils/arabic_normalizer.dart';
+import '../core/utils/medical_dictionary.dart';
 import '../data/database/mediq_database.dart';
 import 'health_profile_service.dart';
 import 'semantic_embedder_service.dart';
@@ -236,10 +237,80 @@ class HybridRagEngine {
     } catch (_) {}
   }
 
+  bool enableReranker = true;
+  int lastRerankLatencyMs = 0;
+
+  // Tier-2 LRU Cache for frequent hybrid search results (max 64 entries)
+  static const int _maxSearchCacheSize = 64;
+  final Map<String, HybridSearchResult> _searchResultCache = {};
+  int searchCacheHits = 0;
+
   void invalidateCache() {
     _cachedEmbeddings = null;
     _flatVectors = null;
     _kbVocab = null;
+    _searchResultCache.clear();
+    searchCacheHits = 0;
+  }
+
+  /// إعادة ترتيب نتائج البحث محلياً (Lightweight Local Clinical Reranker — MEDIQ AI v2.1)
+  /// يرفع ترتيب النتائج الأكثر صلة بالنية السريرية والكيانات الطبية دون تحميل نموذج ثقيل إضافي.
+  static List<RetrievedMedicalChunk> rerankChunks(
+    String query,
+    List<RetrievedMedicalChunk> chunks,
+  ) {
+    if (chunks.length <= 1) return chunks;
+    final normQ = ArabicNormalizer.normalizeForSearch(query);
+    final dictHits = MedicalDictionary.matchEntries(query);
+    final asksCauses = RegExp(r'(?:اسباب|سبب|لماذا|causes|why|etiology)', caseSensitive: false).hasMatch(normQ);
+    final asksSymptoms = RegExp(r'(?:اعراض|علامات|symptoms|signs)', caseSensitive: false).hasMatch(normQ);
+    final asksTreatment = RegExp(r'(?:علاج|دواء|جرعه|treatment|dose|drug|medication)', caseSensitive: false).hasMatch(normQ);
+    final asksLab = RegExp(r'(?:تحليل|فحص|انزيمات|نسبه|lab|test|level|range)', caseSensitive: false).hasMatch(normQ);
+
+    final scored = <({RetrievedMedicalChunk chunk, double rerankScore})>[];
+    for (int i = 0; i < chunks.length; i++) {
+      final c = chunks[i];
+      double bonus = 0.0;
+      final normTitle = ArabicNormalizer.normalizeForSearch('${c.title} ${c.englishTerm}');
+      final normContent = ArabicNormalizer.normalizeForSearch(c.content);
+
+      // 1. Exact MedicalDictionary entity alignment
+      for (final d in dictHits) {
+        final arN = ArabicNormalizer.normalizeForSearch(d.canonicalAr);
+        final enN = ArabicNormalizer.normalizeForSearch(d.canonicalEn);
+        if (normTitle.contains(arN) || normTitle.contains(enN)) {
+          bonus += 0.35;
+        } else if (normContent.contains(arN) || normContent.contains(enN)) {
+          bonus += 0.12;
+        }
+      }
+
+      // 2. Intent-section alignment
+      if (asksCauses && (normContent.contains('اسباب') || normContent.contains('سبب') || normContent.contains('cause'))) {
+        bonus += 0.12;
+      }
+      if (asksSymptoms && (normContent.contains('اعراض') || normContent.contains('symptom'))) {
+        bonus += 0.12;
+      }
+      if (asksTreatment && (c.category == 'drugs' || normContent.contains('علاج') || normContent.contains('جرع'))) {
+        bonus += 0.14;
+      }
+      if (asksLab && (c.category == 'labs' || normContent.contains('فحص') || normContent.contains('تحليل'))) {
+        bonus += 0.15;
+      }
+
+      // 3. Lexical + vector agreement boost
+      if (c.matchedLexical && c.vectorSimilarity >= 0.25) {
+        bonus += 0.10;
+      }
+
+      // Preserve strong base RRF ordering with controlled clinical rerank adjustment
+      final combined = c.rrfScore * (1.0 + bonus) + (bonus * 0.015) - (i * 0.0005);
+      scored.add((chunk: c, rerankScore: combined));
+    }
+
+    scored.sort((a, b) => b.rerankScore.compareTo(a.rerankScore));
+    return scored.map((e) => e.chunk).toList();
   }
 
   void clearMemoryCache() {
@@ -837,6 +908,19 @@ class HybridRagEngine {
         ? normalizeDialect(conversationTopic.trim())
         : normalizeDialect(query.trim());
 
+    final bool canUseTier2Cache = !isFollowUp && negatedTerms.isEmpty;
+    final String tier2Key = '${rawEffective}__k${topK}__r${enableReranker ? 1 : 0}';
+    if (canUseTier2Cache && _searchResultCache.containsKey(tier2Key)) {
+      searchCacheHits++;
+      final cachedHit = _searchResultCache.remove(tier2Key)!;
+      _searchResultCache[tier2Key] = cachedHit;
+      sw.stop();
+      lastLatencyMs = sw.elapsedMilliseconds;
+      totalSearches++;
+      totalLatencyMs += lastLatencyMs;
+      return cachedHit;
+    }
+
     // Pass 1: Search with the user's exact query FIRST (no speculative fuzzy mutation!)
     final effectiveNegated = <String>{
       ...extractNegatedTerms(query),
@@ -851,15 +935,29 @@ class HybridRagEngine {
     );
 
     if (pass1.isHighConfidence) {
+      List<RetrievedMedicalChunk> finalChunks = pass1.chunks;
+      if (enableReranker && finalChunks.length > 1) {
+        final rSw = Stopwatch()..start();
+        finalChunks = rerankChunks(query, finalChunks);
+        rSw.stop();
+        lastRerankLatencyMs = rSw.elapsedMilliseconds;
+      }
       sw.stop();
       lastLatencyMs = sw.elapsedMilliseconds;
       totalSearches++;
       totalLatencyMs += lastLatencyMs;
-      return HybridSearchResult(
-        chunks: pass1.chunks,
+      final res = HybridSearchResult(
+        chunks: finalChunks,
         retrievalLatencyMs: sw.elapsedMilliseconds,
         isHighConfidence: true,
       );
+      if (canUseTier2Cache) {
+        if (_searchResultCache.length >= _maxSearchCacheSize) {
+          _searchResultCache.remove(_searchResultCache.keys.first);
+        }
+        _searchResultCache[tier2Key] = res;
+      }
+      return res;
     }
 
     // Pass 2: Safe Fallback Fuzzy Correction ONLY when Pass 1 found no confident match
@@ -879,6 +977,32 @@ class HybridRagEngine {
         totalLatencyMs += lastLatencyMs;
         return HybridSearchResult(
           chunks: pass2.chunks,
+          retrievalLatencyMs: sw.elapsedMilliseconds,
+          isHighConfidence: true,
+        );
+      }
+    }
+
+    // Pass 3: MedicalDictionary synonym & phonetic expansion fallback
+    final dictExpanded = MedicalDictionary.expandQueryForSearch(rawEffective);
+    if (dictExpanded != rawEffective) {
+      final pass3 = await _executeSearchPass(
+        dictExpanded,
+        cached: cached,
+        topK: topK,
+        isFollowUp: isFollowUp,
+        negatedTerms: effectiveNegated,
+      );
+      if (pass3.isHighConfidence) {
+        final finalChunks = (enableReranker && pass3.chunks.length > 1)
+            ? rerankChunks(query, pass3.chunks)
+            : pass3.chunks;
+        sw.stop();
+        lastLatencyMs = sw.elapsedMilliseconds;
+        totalSearches++;
+        totalLatencyMs += lastLatencyMs;
+        return HybridSearchResult(
+          chunks: finalChunks,
           retrievalLatencyMs: sw.elapsedMilliseconds,
           isHighConfidence: true,
         );

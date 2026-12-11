@@ -9,6 +9,76 @@ import 'package:permission_handler/permission_handler.dart';
 import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
 
+
+/// أوضاع التشغيل التكيفية حسب قدرة الجهاز (MEDIQ AI v2.1)
+enum DevicePerformanceMode {
+  economy,
+  balanced,
+  advanced,
+}
+
+class DeviceModeConfig {
+  final DevicePerformanceMode mode;
+  final int contextLength;
+  final int maxOutputTokens;
+  final int ragTopK;
+  final int recommendedThreads;
+  final bool enableReranker;
+  final double temperature;
+  final double topP;
+  final double repeatPenalty;
+
+  const DeviceModeConfig({
+    required this.mode,
+    required this.contextLength,
+    required this.maxOutputTokens,
+    required this.ragTopK,
+    required this.recommendedThreads,
+    required this.enableReranker,
+    this.temperature = 0.2,
+    this.topP = 0.85,
+    this.repeatPenalty = 1.1,
+  });
+
+  static const DeviceModeConfig economy = DeviceModeConfig(
+    mode: DevicePerformanceMode.economy,
+    contextLength: 2048,
+    maxOutputTokens: 320,
+    ragTopK: 3,
+    recommendedThreads: 2,
+    enableReranker: false,
+  );
+
+  static const DeviceModeConfig balanced = DeviceModeConfig(
+    mode: DevicePerformanceMode.balanced,
+    contextLength: 4096,
+    maxOutputTokens: 512,
+    ragTopK: 5,
+    recommendedThreads: 4,
+    enableReranker: true,
+  );
+
+  static const DeviceModeConfig advanced = DeviceModeConfig(
+    mode: DevicePerformanceMode.advanced,
+    contextLength: 4096,
+    maxOutputTokens: 640,
+    ragTopK: 7,
+    recommendedThreads: 6,
+    enableReranker: true,
+  );
+
+  static DeviceModeConfig forMode(DevicePerformanceMode mode) {
+    switch (mode) {
+      case DevicePerformanceMode.economy:
+        return economy;
+      case DevicePerformanceMode.balanced:
+        return balanced;
+      case DevicePerformanceMode.advanced:
+        return advanced;
+    }
+  }
+}
+
 enum LlmLoadState {
   idle,
   searching,
@@ -55,6 +125,35 @@ class LocalLlmService extends ChangeNotifier {
   int loadedThreads = 4;
   int loadedContextSize = 768;
   bool _hasLoadedOnce = false;
+  DevicePerformanceMode performanceMode = DevicePerformanceMode.balanced;
+  DeviceModeConfig get activeModeConfig => DeviceModeConfig.forMode(performanceMode);
+
+  /// اختيار وضع التشغيل تلقائياً بناءً على أنوية المعالج والمنصة (مع إمكانية تغييره من المستخدم)
+  DevicePerformanceMode selectAutomaticPerformanceMode() {
+    final cores = Platform.numberOfProcessors;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      performanceMode = cores >= 8
+          ? DevicePerformanceMode.advanced
+          : DevicePerformanceMode.balanced;
+    } else {
+      if (cores <= 4) {
+        performanceMode = DevicePerformanceMode.economy;
+      } else if (cores >= 8) {
+        performanceMode = DevicePerformanceMode.balanced;
+      } else {
+        performanceMode = DevicePerformanceMode.balanced;
+      }
+    }
+    return performanceMode;
+  }
+
+  Future<void> setPerformanceMode(DevicePerformanceMode mode) async {
+    performanceMode = mode;
+    final cfg = DeviceModeConfig.forMode(mode);
+    loadedThreads = cfg.recommendedThreads;
+    await MediqDatabase.instance.setSetting('device_performance_mode', mode.name);
+    notifyListeners();
+  }
 
   bool get isReady => state == LlmLoadState.ready;
   bool get isGenerating => _isGenerating;
@@ -488,7 +587,7 @@ class LocalLlmService extends ChangeNotifier {
           '-c', loadedContextSize.toString(),
           '--temp', temperature.toStringAsFixed(2),
           '--top-p', '0.85',
-          '--repeat-penalty', '1.08',
+          '--repeat-penalty', '1.10',
           '--no-display-prompt',
           '--log-disable',
         ]);

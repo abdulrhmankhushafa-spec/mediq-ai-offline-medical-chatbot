@@ -2,6 +2,31 @@ import 'package:flutter/material.dart';
 import '../core/l10n/app_strings.dart';
 import '../core/utils/arabic_normalizer.dart';
 
+
+/// نظام تقييم خطورة السؤال الطبي من 4 مستويات (MEDIQ AI v2.1)
+enum ClinicalRiskLevel {
+  level1GeneralInfo,
+  level2NonUrgentSymptom,
+  level3UrgentEvaluation,
+  level4EmergencyImmediate,
+}
+
+class ClinicalRiskAssessment {
+  final ClinicalRiskLevel level;
+  final String labelAr;
+  final String labelEn;
+  final String actionGuidanceAr;
+  final String actionGuidanceEn;
+
+  const ClinicalRiskAssessment({
+    required this.level,
+    required this.labelAr,
+    required this.labelEn,
+    required this.actionGuidanceAr,
+    required this.actionGuidanceEn,
+  });
+}
+
 enum SafetyDecision {
   allow,
   emergencyRedFlag,
@@ -298,4 +323,61 @@ class MedicalSafetyLayer {
     result = ArabicNormalizer.sanitizeRtlMath(result);
     return result;
   }
+
+  static final RegExp _urgentEvaluationRx = RegExp(
+    r'(?:حراره\s*(?:عاليه|مرتفعه|فوق\s*39|39|40)|حمي\s+مستمره|دم\s+في\s+(?:البول|البراز|البلغم)|ضيق\s+تنفس|كتمه|الم\s+شديد\s+في\s+(?:البطن|الجنب|الراس)|صداع\s+شديد\s+مفاجئ|دوخه\s+مستمره|تورم\s+مفاجئ|high\s+fever|blood\s+in\s+(?:urine|stool)|persistent\s+(?:fever|dizziness|vomiting)|severe\s+abdominal\s+pain)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _nonUrgentSymptomRx = RegExp(
+    r'(?:اعاني\s+من|عندي|اشعر\s+ب|احس\s+ب|يوجعني|الم\s+خفيف|صداع|زكام|كحه|سعال|حموضه|دوخه|تعب|ارهاق|حكه|طفح|i\s+have|i\s+feel|my\s+.*hurts|headache|cough|mild\s+pain|fatigue|nausea)',
+    caseSensitive: false,
+  );
+
+  /// تقييم مستوى الخطورة السريرية من 1 إلى 4 مع مراعاة النفي والسياق والمدة
+  static ClinicalRiskAssessment evaluateClinicalRisk(String query) {
+    final check = inspectInput(query);
+    if (check.decision == SafetyDecision.emergencyRedFlag) {
+      return const ClinicalRiskAssessment(
+        level: ClinicalRiskLevel.level4EmergencyImmediate,
+        labelAr: 'المستوى 4 — علامات خطر فورية (طوارئ)',
+        labelEn: 'Level 4 — Immediate Red Flag (Emergency)',
+        actionGuidanceAr: 'تنبيه طارئ فوري: توجّه لأقرب قسم طوارئ أو اتصل بالإسعاف دون تأخير.',
+        actionGuidanceEn: 'Immediate emergency alert: seek emergency medical care without delay.',
+      );
+    }
+
+    final norm = ArabicNormalizer.normalizeForSearch(query);
+    final stripped = _stripNegatedClauses(norm);
+    final isEducational = _educationalFramingRx.hasMatch(norm) && !_acutePersonalRx.hasMatch(norm);
+
+    if (!isEducational && _urgentEvaluationRx.hasMatch(stripped)) {
+      return const ClinicalRiskAssessment(
+        level: ClinicalRiskLevel.level3UrgentEvaluation,
+        labelAr: 'المستوى 3 — أعراض تستدعي تقييماً طبياً عاجلاً',
+        labelEn: 'Level 3 — Symptoms Requiring Urgent Medical Evaluation',
+        actionGuidanceAr: 'يُنصح بمراجعة طبيب مختص اليوم لتقييم الحالة سريرياً وعدم الاكتفاء بالمعلومات العامة.',
+        actionGuidanceEn: 'Prompt medical evaluation by a physician is recommended today.',
+      );
+    }
+
+    if (!isEducational && _nonUrgentSymptomRx.hasMatch(stripped)) {
+      return const ClinicalRiskAssessment(
+        level: ClinicalRiskLevel.level2NonUrgentSymptom,
+        labelAr: 'المستوى 2 — أعراض غير طارئة',
+        labelEn: 'Level 2 — Non-Urgent Symptoms',
+        actionGuidanceAr: 'معلومات تثقيفية عامة حول الأعراض مع توضيح حدود التشخيص ومتى تلزم مراجعة الطبيب.',
+        actionGuidanceEn: 'General educational guidance with clear diagnostic limits and red-flag follow-up.',
+      );
+    }
+
+    return const ClinicalRiskAssessment(
+      level: ClinicalRiskLevel.level1GeneralInfo,
+      labelAr: 'المستوى 1 — معلومات طبية عامة',
+      labelEn: 'Level 1 — General Medical Information',
+      actionGuidanceAr: 'إجابة تثقيفية موثقة من قاعدة المعرفة الطبية المحلية.',
+      actionGuidanceEn: 'Evidence-grounded educational medical information.',
+    );
+  }
+
 }

@@ -572,4 +572,12 @@ class DrugInteractionService {
 
     return notes;
   }
+
+  /// تنبيه سلامة دوائية: عدم وجود تداخل مسجل محلياً لا يعني انعدامه تماماً، مع منع تخمين الجرعات
+  static String buildAbsenceOfInteractionDisclaimer({required bool inEnglish}) {
+    return inEnglish
+        ? 'ℹ️ **Drug Safety Note:** The absence of a recorded interaction in the local database does not guarantee absolute safety. Always confirm exact dosages, kidney/liver adjustments, and pregnancy/allergy compatibility with a pharmacist or physician.'
+        : 'ℹ️ **تنبيه السلامة الدوائية:** عدم ظهور تداخل في قاعدة البيانات المحلية لا يُعدّ دليلاً قاطعاً على انعدامه؛ تأكد دائماً من الجرعة وملاءمتها لوظائف الكلى والكبد والحمل والحساسية مع الطبيب أو الصيدلي.';
+  }
+
 }

@@ -16,6 +16,16 @@ class SemanticEmbedderService {
   bool _initialized = false;
   bool get isInitialized => _initialized;
 
+  // Tier-1 LRU Cache for frequent query embeddings (max 128 entries)
+  static const int _maxEmbeddingCacheSize = 128;
+  final Map<String, Float32List> _embeddingCache = {};
+  int embeddingCacheHits = 0;
+
+  void clearEmbeddingCache() {
+    _embeddingCache.clear();
+    embeddingCacheHits = 0;
+  }
+
   static final RegExp _nonWord = RegExp(r'[^\u0621-\u064Aa-zA-Z0-9\s]');
 
   Future<void> initialize() async {
@@ -72,6 +82,13 @@ class SemanticEmbedderService {
   }
 
   Float32List embed(String text) {
+    final cacheKey = normalizeText(text);
+    if (cacheKey.isNotEmpty && _embeddingCache.containsKey(cacheKey)) {
+      embeddingCacheHits++;
+      final hit = _embeddingCache.remove(cacheKey)!;
+      _embeddingCache[cacheKey] = hit;
+      return hit;
+    }
     final vec = Float32List(_dim);
     final tokens = tokenize(text);
     if (tokens.isEmpty) return vec;
@@ -102,6 +119,12 @@ class SemanticEmbedderService {
       for (int i = 0; i < _dim; i++) {
         vec[i] = vec[i] / norm;
       }
+    }
+    if (cacheKey.isNotEmpty) {
+      if (_embeddingCache.length >= _maxEmbeddingCacheSize) {
+        _embeddingCache.remove(_embeddingCache.keys.first);
+      }
+      _embeddingCache[cacheKey] = vec;
     }
     return vec;
   }
