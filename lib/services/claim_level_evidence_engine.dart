@@ -134,6 +134,11 @@ class ClaimLevelEvidenceEngine {
     caseSensitive: false,
   );
 
+  static final RegExp _numericDoseRx = RegExp(
+    r'\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml|ملغ|ملغم|مجم|مغ)\b',
+    caseSensitive: false,
+  );
+
   static const Set<String> _stopWords = {
     'في', 'من', 'على', 'الي', 'عن', 'مع', 'او', 'هذا', 'هذه', 'التي', 'الذي',
     'ان', 'لا', 'ما', 'قد', 'كان', 'يكون', 'يجب', 'يمكن', 'عند', 'بعد', 'قبل',
@@ -227,11 +232,22 @@ class ClaimLevelEvidenceEngine {
       ClaimVerificationStatus status;
       ClaimEvidenceStrength strength;
 
+      // Any specific numeric dosage (e.g. 500 ملغ / 1000 mg) not grounded in retrieved sources MUST be blocked
+      final normSourcesAll = ArabicNormalizer.normalizeForSearch(combinedSourcesText);
+      final hasUngroundedNumericDose = category == ClinicalClaimCategory.dosage &&
+          _numericDoseRx.allMatches(seg).any((m) {
+            final doseTok = ArabicNormalizer.normalizeForSearch(m.group(0) ?? '');
+            return doseTok.isNotEmpty && !normSourcesAll.contains(doseTok);
+          });
+
       if (conflict != null) {
         status = ClaimVerificationStatus.conflicting;
         strength = ClaimEvidenceStrength.none;
         hasConflict = true;
         blockingReasons.add('تعارض سريري في الادعاء: "$seg" ($conflict)');
+      } else if (hasUngroundedNumericDose) {
+        status = ClaimVerificationStatus.unsupported;
+        strength = ClaimEvidenceStrength.none;
       } else if (match.chunk != null && match.overlap >= 0.42) {
         status = ClaimVerificationStatus.verified;
         strength = match.overlap >= 0.65
