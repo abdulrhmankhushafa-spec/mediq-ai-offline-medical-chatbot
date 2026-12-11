@@ -104,7 +104,7 @@ void main() {
         retrievedChunks: const [],
         profile: const SmartHealthProfile(
           age: '62',
-          chronicDiseases: ['ارتفاع ضغط الدم', 'السكري', 'أمراض الكلى'],
+          chronicConditions: ['ارتفاع ضغط الدم', 'السكري', 'أمراض الكلى'],
         ),
         inEnglish: false,
       );
