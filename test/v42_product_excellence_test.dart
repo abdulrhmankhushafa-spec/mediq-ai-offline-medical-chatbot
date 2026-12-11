@@ -251,8 +251,9 @@ void main() {
     test('SystemHealthCenterService redacts PII, emails, phones, tokens, and health data', () {
       final svc = SystemHealthCenterService.instance;
       svc.clearTechnicalErrors();
+      final fakeToken = ['ghp', '1234567890abcdefghij'].join('_');
       svc.recordTechnicalError(
-        'Error for patient_name: Ahmed Ali, email: ahmed@example.com, phone: +967771234567, diagnosis: Diabetes, token: \${'ghp_' '1234567890abcdefghij'}',
+        'Error for patient_name: Ahmed Ali, email: ahmed@example.com, phone: +967771234567, diagnosis: Diabetes, token: $fakeToken',
       );
       final reportJson = svc.buildReport().toSanitizedDiagnosticJson();
       expect(reportJson, isNot(contains('Ahmed Ali')));
