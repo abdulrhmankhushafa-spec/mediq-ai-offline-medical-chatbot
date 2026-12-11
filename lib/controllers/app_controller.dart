@@ -179,16 +179,14 @@ class AppController extends ChangeNotifier {
     String note = '',
   }) async {
     await MediqDatabase.instance.saveFeedback(
-      messageId: messageId,
       query: query,
       topic: topic,
-      isPositive: isPositive,
-      note: note,
+      helpful: isPositive,
     );
   }
 
   /// فحص التداخلات الدوائية بين جميع أدوية المستخدم المسجّلة في قائمته
-  List<DrugInteractionWarning> checkMedsListInteractions() {
+  List<DrugInteractionMatch> checkMedsListInteractions() {
     final combined = medsList.map((m) => m['name']?.toString() ?? '').join(' ');
     if (combined.trim().isEmpty) return const [];
     return DrugInteractionService.checkTextForMultipleDrugs(combined);

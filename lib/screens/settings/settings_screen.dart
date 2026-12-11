@@ -460,10 +460,10 @@ class SettingsScreen extends StatelessWidget {
                 AppStrings.t('فحص الآن', 'Run Check'),
                 () async {
                   final check = await MediqDatabase.instance.verifyIntegrity();
-                  final ok = check['ok'] == true;
-                  final kb = check['kbCount'] ?? 0;
-                  final emb = check['embCount'] ?? 0;
-                  final fts = check['ftsCount'] ?? 0;
+                  final kb = check['knowledge'] ?? 0;
+                  final emb = check['embeddings'] ?? 0;
+                  final fts = check['fts'] ?? 0;
+                  final ok = kb > 0 && kb == fts && kb == emb;
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(

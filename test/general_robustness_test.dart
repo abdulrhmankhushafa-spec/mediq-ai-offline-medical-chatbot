@@ -172,10 +172,10 @@ void main() {
       final nsaid = DrugInteractionService.checkTextForMultipleDrugs('هل آخذ بروفين مع كاتافلام؟');
       expect(nsaid, isNotEmpty);
 
-      final equiv = DrugInteractionService.findDuplicateActiveIngredients('هل بنادول هو نفسه باراسيتامول؟');
+      final equiv = DrugInteractionService.findDuplicateActiveIngredients('هل بنادول هو نفسه باراسيتامول؟', inEnglish: false);
       expect(equiv, isEmpty);
 
-      final food = DrugInteractionService.checkFoodAndLifestyleInteractions('أخذت حبوب حديد مع شاي');
+      final food = DrugInteractionService.checkFoodAndLifestyleInteractions('أخذت حبوب حديد مع شاي', inEnglish: false);
       expect(food, isNotEmpty);
     });
 

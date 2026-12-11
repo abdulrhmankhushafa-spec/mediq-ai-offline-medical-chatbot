@@ -638,7 +638,7 @@ class MedicalRagService {
         'icon': Icons.auto_awesome_rounded,
         'color': 0xFF0284C7,
         'isFavorite': false,
-        'isEmergency': triageInfo['level'] == 'urgent' || safety.showEducationalEmergencyBanner,
+        'isEmergency': false,
         'source': '',
         'question': query,
         'imagePath': '',
@@ -1265,7 +1265,6 @@ class MedicalRagService {
               await MediqDatabase.instance.setCachedLlmResponse(
                 llmCacheKey,
                 sanitized,
-                LocalLlmService.instance.detectedModelName,
               );
             } catch (_) {}
           }
@@ -1415,7 +1414,7 @@ class MedicalRagService {
       'icon': _iconForCategory(category),
       'color': _colorForCategory(category),
       'isFavorite': false,
-      'isEmergency': false,
+      'isEmergency': triageInfo['level'] == 'urgent' || safety.showEducationalEmergencyBanner,
       'source': verifiedSource,
       'question': query,
       'imagePath': imagePath ?? '',
