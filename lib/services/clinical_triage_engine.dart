@@ -41,15 +41,15 @@ class ClinicalTriageEngine {
 
   static final RegExp _emergencyRedFlagRx = RegExp(
     r'(?:الم\s+(?:شديد\s+)?في\s+الصدر|الم\s+صدر\s+يمتد|ضيق\s+تنفس\s+شديد|لا\s+استطيع\s+التنفس|'
-    r'فقدان\s+الوعي|اغماء|تشنجات|شلل\s+نصفي|ثقل\s+اللسان|نزيف\s+شديد|تقيؤ\s+دم|'
-    r'افكار\s+انتحار|اؤذي\s+نفسي|تورم\s+الوجه\s+واللسان|'
+    r'فقدان\s+الوعي|اغماء|تشنجات|شلل\s+نصفي|ثقل\s+اللسان|نزيف\s+شديد|(?:تقيو|اتقيا)\s+دما?|'
+    r'افكار\s+انتحار|اوذي\s+نفسي|تورم\s+الوجه\s+واللسان|'
     r'severe\s+chest\s+pain|cannot\s+breathe|unconscious|seizure|stroke|slurred\s+speech|coughing\s+blood|severe\s+bleeding)',
     caseSensitive: false,
   );
 
   static final RegExp _urgentSameDayRx = RegExp(
-    r'(?:حراره\s+مرتفعه\s+جدا|حمى\s+شديده|تقيؤ\s+مستمر|جفاف\s+شديد|عدم\s+التبول|'
-    r'الم\s+بطن\s+شديد|صداع\s+مفاجئ\s+شديد|دوخه\s+شديده\s+مع\s+تعرق|'
+    r'(?:حراره\s+مرتفعه\s+جدا|حمي\s+(?:شديده|مرتفعه)|تقيو\s+مستمر|جفاف\s+شديد|عدم\s+التبول|'
+    r'عدم\s+تحمل\s+السوايل|الم\s+بطن\s+شديد|صداع\s+مفاجي\s+شديد|دوخه\s+شديده\s+مع\s+تعرق|'
     r'high\s+fever|persistent\s+vomiting|severe\s+dehydration|severe\s+abdominal\s+pain|sudden\s+severe\s+headache)',
     caseSensitive: false,
   );
