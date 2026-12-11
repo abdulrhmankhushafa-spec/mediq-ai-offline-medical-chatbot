@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../controllers/app_controller.dart';
 import '../../data/database/mediq_database.dart';
+import '../../services/pdf_export_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../services/local_auth_service.dart';
 import '../../services/local_backup_service.dart';
@@ -418,7 +419,7 @@ class SettingsScreen extends StatelessWidget {
                           isDark,
                           AppStrings.t('سرعة التوليد', 'LLM Speed'),
                           llm.lastTokensPerSecond > 0
-                              ? '${llm.lastTokensPerSecond.toStringAsFixed(1)} tok/s'
+                              ? '${llm.lastTokensPerSecond.toStringAsFixed(1)} tok/s${llm.lastTtftMs > 0 ? " • ${(llm.lastTtftMs / 1000.0).toStringAsFixed(1)}s TTFT" : ""}'
                               : '${llm.loadedThreads}T / ${llm.loadedContextSize}ctx',
                         ),
                       ],
@@ -482,6 +483,53 @@ class SettingsScreen extends StatelessWidget {
                         duration: const Duration(seconds: 4),
                       ),
                     );
+                  }
+                },
+              ),
+
+              _tile(
+                context,
+                Icons.picture_as_pdf_outlined,
+                AppStrings.t('تصدير ملخص زيارة الطبيب (PDF)', 'Export Doctor Visit Brief (PDF)'),
+                AppStrings.t('تصدير', 'Export'),
+                () async {
+                  try {
+                    final recentExchanges = appController.chats.isNotEmpty
+                        ? ((appController.chats.first['exchanges'] as List?)
+                                ?.cast<Map<String, dynamic>>() ??
+                            [appController.chats.first])
+                        : <Map<String, dynamic>>[];
+                    final path = await PdfExportService.exportThreadSummaryPdf(
+                      exchanges: recentExchanges,
+                      isArabic: appController.isArabic,
+                    );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            AppStrings.t(
+                              'تم حفظ ملخص زيارة الطبيب بنجاح ✓',
+                              'Doctor Visit Brief PDF saved ✓',
+                            ),
+                          ),
+                          backgroundColor: const Color(0xFF059669),
+                          action: SnackBarAction(
+                            label: AppStrings.t('مشاركة', 'Share'),
+                            textColor: Colors.white,
+                            onPressed: () => PdfExportService.sharePdfFile(
+                              path,
+                              isArabic: appController.isArabic,
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('تعذر تصدير PDF: $e')),
+                      );
+                    }
                   }
                 },
               ),

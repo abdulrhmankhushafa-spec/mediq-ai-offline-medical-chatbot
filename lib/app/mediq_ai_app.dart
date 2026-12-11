@@ -52,6 +52,7 @@ class _MediqAiAppState extends State<MediqAiApp> with WidgetsBindingObserver {
     // Automatically release in-memory caches if Android warns of low RAM
     HybridRagEngine.instance.clearMemoryCache();
     MedicalRagService.clearAnswerCache();
+    LocalLlmService.instance.handleMemoryPressure();
     super.didHaveMemoryPressure();
   }
 

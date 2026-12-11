@@ -14,6 +14,7 @@ class SemanticEmbedderService {
   int _dim = 384;
   Map<String, double> _idfMap = {};
   bool _initialized = false;
+  bool get isInitialized => _initialized;
 
   static final RegExp _nonWord = RegExp(r'[^\u0621-\u064Aa-zA-Z0-9\s]');
 

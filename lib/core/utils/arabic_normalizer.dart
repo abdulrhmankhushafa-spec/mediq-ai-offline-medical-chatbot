@@ -78,7 +78,13 @@ class ArabicNormalizer {
         .replaceAll('حراراه', 'حراره')
         .replaceAll('سخونيه', 'سخونه')
         .replaceAll('تعبانه', 'تعب')
-        .replaceAll('مصدع', 'صداع');
+        .replaceAll('مصدع', 'صداع')
+        .replaceAll('صكر', 'سكر')
+        .replaceAll('باراستمول', 'باراسيتامول')
+        .replaceAll('اموكسلين', 'اموكسيسيلين')
+        .replaceAll('ايبوبروفن', 'ايبوبروفين')
+        .replaceAll('همجلوبين', 'هيموغلوبين')
+        .replaceAll('انتيبيوتك', 'مضاد حيوي');
     // Strip punctuation FIRST so word-boundary replacements (e.g. "صدع؟") match cleanly
     t = t.replaceAll(_nonWord, ' ');
     t = t.replaceAll(_multiSpace, ' ').trim();
@@ -132,5 +138,38 @@ class ArabicNormalizer {
         .replaceAllMapped(RegExp(r'>=\s*(\d+(?:\.\d+)?)'), (m) => '${m.group(1)} أو أكثر')
         .replaceAllMapped(RegExp(r'<\s*(\d+(?:\.\d+)?)'), (m) => 'أقل من ${m.group(1)}')
         .replaceAllMapped(RegExp(r'>\s*(\d+(?:\.\d+)?)'), (m) => 'أكثر من ${m.group(1)}');
+  }
+
+  static const Map<String, String> _medicalAcronyms = {
+    'mi': 'myocardial infarction heart attack جلطة قلبية احتشاء عضلة القلب',
+    'ecg': 'electrocardiogram تخطيط القلب الكهربائي',
+    'ekg': 'electrocardiogram تخطيط القلب الكهربائي',
+    'copd': 'chronic obstructive pulmonary disease الانسداد الرئوي المزمن',
+    'htn': 'hypertension ارتفاع ضغط الدم',
+    'dm': 'diabetes mellitus مرض السكري',
+    'dka': 'diabetic ketoacidosis الحماض الكيتوني السكري',
+    'ckd': 'chronic kidney disease الفشل الكلوي المزمن',
+    'uti': 'urinary tract infection التهاب المسالك البولية',
+    'gerd': 'acid reflux ارتجاع المريء الحموضة',
+    'pcos': 'polycystic ovary syndrome تكيس المبايض',
+    'ibs': 'irritable bowel syndrome القولون العصبي',
+    'lft': 'liver function test وظائف الكبد ALT AST',
+    'kft': 'kidney function test وظائف الكلى كرياتينين',
+    'rft': 'renal function test وظائف الكلى كرياتينين',
+    'esr': 'erythrocyte sedimentation rate سرعة الترسيب',
+    'crp': 'c-reactive protein البروتين التفاعلي سي الالتهاب',
+    'bp': 'blood pressure ضغط الدم',
+    'spo2': 'oxygen saturation نسبة الأكسجين في الدم',
+    'ors': 'oral rehydration solution محلول الإرواء الفموي الجفاف',
+  };
+
+  /// توسيع الاختصارات الطبية الإنجليزية الشائعة إلى مكافئاتها العربية والإنجليزية
+  static String expandMedicalAcronyms(String input) {
+    if (input.trim().isEmpty) return input;
+    return input.replaceAllMapped(RegExp(r'\b([A-Za-z][A-Za-z0-9]{1,4})\b'), (m) {
+      final token = m.group(1)!;
+      final exp = _medicalAcronyms[token.toLowerCase()];
+      return exp != null ? '$token $exp' : token;
+    });
   }
 }

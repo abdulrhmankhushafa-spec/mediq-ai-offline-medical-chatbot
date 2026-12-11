@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -46,6 +47,10 @@ class LocalLlmService extends ChangeNotifier {
   double? modelSizeGb;
   bool _isGenerating = false;
   double lastTokensPerSecond = 0.0;
+  int lastTtftMs = 0;
+  String? desktopLlamaBinaryPath;
+  Process? _desktopProcess;
+  int _generationEpoch = 0;
   int lastGenerationTokens = 0;
   int loadedThreads = 4;
   int loadedContextSize = 768;
@@ -249,8 +254,22 @@ class LocalLlmService extends ChangeNotifier {
       await MediqDatabase.instance.setSetting('custom_model_path', modelPath);
 
       if (!Platform.isAndroid) {
+        final binPath = await _findDesktopLlamaBinary();
+        if (binPath == null) {
+          state = LlmLoadState.error;
+          lastGenerationError = 'desktop_llama_binary_missing';
+          statusMessage =
+              'تم العثور على ملف GGUF (${modelSizeGb!.toStringAsFixed(2)} GB) لكن محرك llama-cli غير موجود بجانب التطبيق أو في PATH.';
+          notifyListeners();
+          return false;
+        }
+        desktopLlamaBinaryPath = binPath;
+        loadedThreads = await getSavedThreadPreference();
+        loadedContextSize = (modelSizeGb ?? 2.0) <= 1.55 ? 1024 : 768;
         state = LlmLoadState.ready;
-        statusMessage = 'تم التعرف على النموذج (${modelSizeGb!.toStringAsFixed(2)} GB)';
+        lastGenerationError = null;
+        statusMessage =
+            'النموذج جاهز على سطح المكتب عبر llama.cpp ($detectedModelFamilyLabel — ${modelSizeGb!.toStringAsFixed(2)} GB)';
         notifyListeners();
         return true;
       }
@@ -398,16 +417,19 @@ class LocalLlmService extends ChangeNotifier {
     int maxTokens = 140,
     double temperature = 0.15,
   }) async* {
-    if (!Platform.isAndroid || state != LlmLoadState.ready) {
+    if (state != LlmLoadState.ready) {
       return;
     }
 
+    final myEpoch = ++_generationEpoch;
     if (_isGenerating) {
       await stopGeneration();
     }
+    if (myEpoch != _generationEpoch) return;
 
     _isGenerating = true;
     lastGenerationError = null;
+    lastTtftMs = 0;
     notifyListeners();
 
     // Keep ONLY the last 1 turn (max 95 chars each) so prefill stays ultra-fast!
@@ -422,11 +444,74 @@ class LocalLlmService extends ChangeNotifier {
       compactHistory.add({'role': h['role'] ?? 'user', 'content': content});
     }
 
+    final attemptSw = Stopwatch()..start();
+
+    // Real Desktop (Windows/Linux/macOS) streaming via local llama.cpp CLI binary
+    if (!Platform.isAndroid) {
+      final bin = desktopLlamaBinaryPath;
+      final model = detectedModelPath;
+      if (bin == null || model == null) {
+        _isGenerating = false;
+        notifyListeners();
+        return;
+      }
+      int emittedDesktop = 0;
+      try {
+        final rawPrompt = _buildModelPrompt(
+          systemPrompt: systemPrompt,
+          history: compactHistory,
+          userPrompt: userPrompt,
+        );
+        final proc = await Process.start(bin, [
+          '-m', model,
+          '-p', rawPrompt,
+          '-n', maxTokens.toString(),
+          '-t', loadedThreads.toString(),
+          '-c', loadedContextSize.toString(),
+          '--temp', temperature.toStringAsFixed(2),
+          '--top-p', '0.85',
+          '--repeat-penalty', '1.08',
+          '--no-display-prompt',
+          '--log-disable',
+        ]);
+        _desktopProcess = proc;
+        await for (final chunk in proc.stdout.transform(utf8.decoder)) {
+          if (myEpoch != _generationEpoch) break;
+          if (_containsStopToken(chunk)) {
+            final cleanPart = _stripStopTokens(chunk);
+            if (cleanPart.isNotEmpty) {
+              if (emittedDesktop == 0) lastTtftMs = attemptSw.elapsedMilliseconds;
+              emittedDesktop++;
+              yield cleanPart;
+            }
+            break;
+          }
+          if (chunk.isNotEmpty) {
+            if (emittedDesktop == 0) lastTtftMs = attemptSw.elapsedMilliseconds;
+            emittedDesktop++;
+            yield chunk;
+          }
+        }
+        attemptSw.stop();
+        if (emittedDesktop > 0 && attemptSw.elapsedMilliseconds > 0) {
+          lastTokensPerSecond = emittedDesktop / (attemptSw.elapsedMilliseconds / 1000.0);
+        }
+      } catch (e) {
+        lastGenerationError = 'desktop_exec_error: $e';
+      } finally {
+        try {
+          _desktopProcess?.kill();
+        } catch (_) {}
+        _desktopProcess = null;
+        _isGenerating = false;
+        notifyListeners();
+      }
+      return;
+    }
+
     try {
       await _controller.clearContext();
     } catch (_) {}
-
-    final attemptSw = Stopwatch()..start();
     int emittedCount = 0;
     bool timedOut = false;
 
@@ -459,7 +544,11 @@ class LocalLlmService extends ChangeNotifier {
             },
           );
           if (!hasNext) break;
-          gotFirstToken = true;
+          if (!gotFirstToken) {
+            gotFirstToken = true;
+            lastTtftMs = attemptSw.elapsedMilliseconds;
+          }
+          if (myEpoch != _generationEpoch) break;
 
           final token = iterator.current;
           if (_containsStopToken(token)) {
@@ -637,7 +726,47 @@ class LocalLlmService extends ChangeNotifier {
     );
   }
 
+  Future<String?> _findDesktopLlamaBinary() async {
+    final exeDir = p.dirname(Platform.resolvedExecutable);
+    final binNames = Platform.isWindows
+        ? const ['llama-cli.exe', 'main.exe']
+        : const ['llama-cli', 'main'];
+    final candidates = <String>[
+      for (final name in binNames) p.join(exeDir, name),
+      for (final name in binNames) p.join(exeDir, 'llama', name),
+      for (final name in binNames) p.join(Directory.current.path, 'llama', name),
+    ];
+    for (final c in candidates) {
+      if (await File(c).exists()) return c;
+    }
+    // Check system PATH
+    try {
+      final probe = Platform.isWindows ? 'where' : 'which';
+      final res = await Process.run(probe, [binNames.first]);
+      if (res.exitCode == 0) {
+        final firstLine = res.stdout.toString().trim().split(RegExp(r'[
+]+')).first.trim();
+        if (firstLine.isNotEmpty && await File(firstLine).exists()) {
+          return firstLine;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// استجابة فورية لضغط الذاكرة العشوائية (RAM) لمنع الإغلاق القسري OOM
+  Future<void> handleMemoryPressure() async {
+    await stopGeneration();
+    if (state == LlmLoadState.ready) {
+      await unloadModel();
+    }
+  }
+
   Future<void> stopGeneration() async {
+    try {
+      _desktopProcess?.kill();
+      _desktopProcess = null;
+    } catch (_) {}
     if (Platform.isAndroid && _isGenerating) {
       try {
         await _controller.stop();

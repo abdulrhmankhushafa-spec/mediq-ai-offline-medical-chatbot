@@ -28,7 +28,7 @@ class AppController extends ChangeNotifier {
   bool localLockEnabled = false;
   bool isAppUnlocked = true;
 
-  String knowledgeVersion = '2026.2';
+  String knowledgeVersion = '2026.3';
   int knowledgeRecordsCount = 659;
   String searchQuery = '';
   bool showFavoritesOnly = false;
@@ -447,6 +447,55 @@ class AppController extends ChangeNotifier {
     }
     return reply;
   }
-}
 
-final AppController appController = AppController();
+  /// كشف الاتجاهات الخطرة في سجل القراءات الحيوية (ضغط متكرر مرتفع / سكر مرتفع / أكسجين منخفض)
+  List<String> analyzeVitalsTrends({bool? inEnglish}) {
+    final isEn = inEnglish ?? !isArabic;
+    final alerts = <String>[];
+    int highBpCount = 0;
+    int highSugarCount = 0;
+    int lowSpo2Count = 0;
+
+    for (final v in vitalsLog.take(10)) {
+      final type = (v['type'] ?? '').toString().toLowerCase();
+      final val = (v['val'] ?? '').toString();
+      if (type.contains('ضغط') || type.contains('bp') || type.contains('pressure')) {
+        final m = RegExp(r'(\d{2,3})\s*/\s*(\d{2,3})').firstMatch(val);
+        if (m != null) {
+          final sys = int.tryParse(m.group(1)!) ?? 0;
+          final dia = int.tryParse(m.group(2)!) ?? 0;
+          if (sys >= 140 || dia >= 90) highBpCount++;
+        }
+      } else if (type.contains('سكر') || type.contains('sugar') || type.contains('glucose')) {
+        final m = RegExp(r'(\d{2,3})').firstMatch(val);
+        if (m != null && (int.tryParse(m.group(1)!) ?? 0) >= 180) highSugarCount++;
+      } else if (type.contains('اكسجين') || type.contains('أكسجين') || type.contains('spo2')) {
+        final m = RegExp(r'(\d{2,3})').firstMatch(val);
+        if (m != null && (int.tryParse(m.group(1)!) ?? 100) <= 94) lowSpo2Count++;
+      }
+    }
+
+    if (highBpCount >= 2) {
+      alerts.add(
+        isEn
+            ? '⚠️ Blood pressure was elevated (≥140/90) in $highBpCount recent readings — share your log with a doctor.'
+            : '⚠️ تم رصد ارتفاع متكرر في ضغط الدم (140/90 أو أكثر) في $highBpCount قراءات أخيرة — يُنصح بعرض السجل على الطبيب.',
+      );
+    }
+    if (highSugarCount >= 2) {
+      alerts.add(
+        isEn
+            ? '⚠️ Blood sugar was high (≥180 mg/dL) in $highSugarCount recent readings — check HbA1c and review treatment.'
+            : '⚠️ تم رصد ارتفاع متكرر في سكر الدم (180 أو أكثر) في $highSugarCount قراءات أخيرة — يُنصح بمراجعة الطبيب وفحص التراكمي.',
+      );
+    }
+    if (lowSpo2Count >= 1) {
+      alerts.add(
+        isEn
+            ? '🚨 Low oxygen saturation (≤94% SpO2) recorded recently — monitor closely and seek medical evaluation.'
+            : '🚨 تم تسجيل انخفاض في نسبة الأكسجين (94% أو أقل) مؤخراً — يُنصح بالتقييم الطبي الفوري عند وجود ضيق تنفس.',
+      );
+    }
+    return alerts;
+  }
+}

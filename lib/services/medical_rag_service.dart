@@ -918,6 +918,41 @@ class MedicalRagService {
       }
     }
 
+    // 1.45 وضع المقارنة الذكي (مثل "الفرق بين باراسيتامول وبروفين" أو "الفرق بين الضنك والملاريا")
+    if (ocrRawText == null) {
+      final compReply = await _tryComparisonQuery(query, isEn);
+      if (compReply != null) {
+        totalSw.stop();
+        return {
+          'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+          'category': compReply.category,
+          'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
+          'subtitle': isEn ? 'Side-by-Side Comparison' : 'مقارنة طبية مباشرة',
+          'topic': compReply.topic,
+          'time': isEn ? 'Now' : 'الآن',
+          'icon': Icons.compare_arrows_rounded,
+          'color': 0xFF0284C7,
+          'isFavorite': false,
+          'isEmergency': false,
+          'source': compReply.source,
+          'question': query,
+          'imagePath': '',
+          'labCards': const <Map<String, dynamic>>[],
+          'suggestedFollowUps': compReply.followUps,
+          'answerText': ArabicNormalizer.sanitizeRtlMath(compReply.text),
+          'answerIntro': ArabicNormalizer.sanitizeRtlMath(compReply.text),
+          'bullets': <String>[],
+          'importantNote': '',
+          'footer': '',
+          'engineMode': 'clinical_comparison_instant',
+          'latencyMs': totalSw.elapsedMilliseconds,
+          'triageLevel': 'self_care',
+          'triageLabel': isEn ? 'Self-Care & Monitoring' : 'تثقيف ومتابعة منزلية',
+          'groundingLabel': isEn ? 'Verified Medical KB Comparison' : 'مقارنة من قاعدة المعرفة الموثقة',
+        };
+      }
+    }
+
     // 1.5 تفسير القيم الحيوية المباشرة في الدردشة (فقط إذا لم يتضمن السؤال دواءً أو استفساراً علاجياً/تحذيراً للأطفال)
     if (ocrRawText == null) {
       final qVitalCheck = _normAr(query);
@@ -1031,7 +1066,7 @@ class MedicalRagService {
         intent == 'general';
 
     final shouldInvokeLocalLlm = !isInstantOnly &&
-        Platform.isAndroid &&
+        (Platform.isAndroid || Platform.isWindows || Platform.isLinux || Platform.isMacOS) &&
         LocalLlmService.instance.isReady &&
         (isDetailed || !hasInstantVerifiedAnswer || isFreeFormFollowUp || isClinicalRefinement || bypassCache);
 
@@ -2436,6 +2471,16 @@ class MedicalRagService {
           ? ['Pain is on one side with light sensitivity', 'No fever, started with stress', 'When should I see a doctor?']
           : ['الصداع في جانب واحد مع حساسية للضوء', 'بدون حرارة وبدأ مع الإجهاد', 'متى أراجع الطبيب؟'];
     }
+    if (RegExp(r'(دوخه|دوار|dizz|vertigo)').hasMatch(q)) {
+      return isEn
+          ? ['Dizziness when standing up quickly', 'Room spinning with nausea', 'When should I see a doctor?']
+          : ['دوخة عند الوقوف المفاجئ', 'إحساس بدوران الغرفة مع غثيان', 'متى أراجع الطبيب؟'];
+    }
+    if (RegExp(r'(حمي|حمى|حراره|سخونه|fever)').hasMatch(q)) {
+      return isEn
+          ? ['Fever with joint pain or rash', 'Fever with chills and sweating', 'When should I see a doctor?']
+          : ['حمى مع ألم مفاصل أو طفح جلدي', 'حمى مع قشعريرة ورعشة', 'متى أراجع الطبيب؟'];
+    }
     return defaultFollowUps;
   }
 
@@ -2646,5 +2691,80 @@ class MedicalRagService {
     }
     if (ar == null) return null;
     return isEn ? '🩺 **Recommended Specialty:** $en' : '🩺 **التخصص الطبي الأنسب:** $ar';
+  }
+
+  /// وضع المقارنة الذكي بين مرضين أو دواءين (مثل "الفرق بين باراسيتامول وبروفين" أو "الفرق بين الضنك والملاريا")
+  static Future<({String text, String topic, String category, String source, List<String> followUps})?> _tryComparisonQuery(
+    String query,
+    bool isEn,
+  ) async {
+    final q = _normAr(query);
+    final arMatch = RegExp(
+      r'(?:الفرق\s+بين|مقارنه\s+بين|قارن\s+بين)\s+(.+?)\s+(?:و|وبين|ام|أو)\s+(.+)',
+    ).firstMatch(q);
+    final enMatch = RegExp(
+      r'(?:difference\s+between|compare)\s+(.+?)\s+(?:and|vs\.?|versus)\s+(.+)|^(.+?)\s+vs\.?\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(q);
+
+    String? partA;
+    String? partB;
+    if (arMatch != null) {
+      partA = arMatch.group(1)?.trim();
+      partB = arMatch.group(2)?.trim();
+    } else if (enMatch != null) {
+      partA = (enMatch.group(1) ?? enMatch.group(3))?.trim();
+      partB = (enMatch.group(2) ?? enMatch.group(4))?.trim();
+    }
+    if (partA == null || partB == null || partA.length < 2 || partB.length < 2) {
+      return null;
+    }
+
+    final results = await Future.wait([
+      HybridRagEngine.instance.search(partA, topK: 1),
+      HybridRagEngine.instance.search(partB, topK: 1),
+    ]);
+    final resA = results[0];
+    final resB = results[1];
+    if (!resA.isHighConfidence || !resB.isHighConfidence || resA.chunks.isEmpty || resB.chunks.isEmpty) {
+      return null;
+    }
+    final a = resA.chunks.first;
+    final b = resB.chunks.first;
+    if (a.id == b.id) return null;
+
+    final titleA = _cleanShortTitle(a.title, stripEnglishParens: !isEn);
+    final titleB = _cleanShortTitle(b.title, stripEnglishParens: !isEn);
+    final linesA = a.content.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).take(3).toList();
+    final linesB = b.content.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).take(3).toList();
+
+    final sb = StringBuffer();
+    sb.writeln(isEn ? '**Comparison: $titleA vs. $titleB**' : '**مقارنة طبية: $titleA مقابل $titleB**');
+    sb.writeln();
+    sb.writeln('**1. $titleA:**');
+    for (final l in linesA) {
+      sb.writeln('- ${_humanizeKbLine(l, isFirstLine: false).replaceFirst(RegExp(r'^-\s*'), '')}');
+    }
+    sb.writeln();
+    sb.writeln('**2. $titleB:**');
+    for (final l in linesB) {
+      sb.writeln('- ${_humanizeKbLine(l, isFirstLine: false).replaceFirst(RegExp(r'^-\s*'), '')}');
+    }
+
+    final inters = DrugInteractionService.checkTextForMultipleDrugs('$titleA ${a.englishTerm} $titleB ${b.englishTerm}');
+    if (inters.isNotEmpty) {
+      sb.writeln();
+      sb.writeln(isEn ? '⚠️ **Interaction Note:** ${inters.first.summaryEn}' : '⚠️ **تنبيه تداخل دوائي بينهما:** ${inters.first.summaryAr}');
+    }
+
+    return (
+      text: sb.toString().trim(),
+      topic: '$titleA vs $titleB',
+      category: a.category,
+      source: a.sourceName == b.sourceName ? a.sourceName : '${a.sourceName} / ${b.sourceName}',
+      followUps: isEn
+          ? ['Side effects of $titleA', 'Side effects of $titleB', 'When to visit a doctor?']
+          : ['معلومات أكثر عن $titleA', 'معلومات أكثر عن $titleB', 'متى أراجع الطبيب؟'],
+    );
   }
 }

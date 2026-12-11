@@ -205,8 +205,8 @@ class MediqDatabase {
       orderBy: 'installed_at DESC',
       limit: 1,
     );
-    if (rows.isEmpty) return '2026.1';
-    return rows.first['version']?.toString() ?? '2026.1';
+    if (rows.isEmpty) return '2026.3';
+    return rows.first['version']?.toString() ?? '2026.3';
   }
 
   Future<List<Map<String, dynamic>>> getKnowledgeVersionsHistory() async {
@@ -627,6 +627,19 @@ class MediqDatabase {
     } catch (_) {}
   }
 
+  /// فحص سلامة ملف SQLite (PRAGMA quick_check) للحماية ضد تلف قاعدة البيانات
+  Future<bool> runQuickIntegrityCheck() async {
+    try {
+      final db = await database;
+      final res = await db.rawQuery('PRAGMA quick_check');
+      if (res.isEmpty) return false;
+      final firstVal = res.first.values.first?.toString().toLowerCase() ?? '';
+      return firstVal == 'ok';
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, int>> verifyIntegrity() async {
     final db = await database;
     final mk = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM medical_knowledge')) ?? 0;
@@ -672,6 +685,11 @@ class MediqDatabase {
     required List<Map<String, dynamic>> records,
   }) async {
     final db = await database;
+    final activeVer = await getActiveKnowledgeVersion();
+    if (KnowledgeUpdateService.compareVersions(version, activeVer) <= 0) {
+      throw StateError('Downgrade blocked: package version $version <= active version $activeVer');
+    }
+
     final now = DateTime.now().toUtc().toIso8601String();
     int appliedCount = 0;
 
@@ -724,6 +742,9 @@ class MediqDatabase {
 
         if (r['embedding_b64'] != null) {
           final Uint8List blob = base64Decode(r['embedding_b64'].toString());
+          if (!KnowledgeUpdateService.isValidEmbeddingBlob(blob)) {
+            throw FormatException('Invalid 384d embedding vector for record $id');
+          }
           await txn.insert(
             'embeddings',
             {
@@ -734,6 +755,26 @@ class MediqDatabase {
             },
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
+        } else {
+          // Never leave a stale embedding for an updated record: regenerate locally or delete old vector
+          await txn.delete('embeddings', where: 'knowledge_id = ?', whereArgs: [id]);
+          if (SemanticEmbedderService.instance.isInitialized) {
+            final textForVec = '${r['title'] ?? ''} ${r['english_term'] ?? ''} ${r['keywords'] ?? ''} ${r['content'] ?? ''}';
+            final vec = SemanticEmbedderService.instance.embed(textForVec);
+            final regenBlob = Uint8List.view(vec.buffer, vec.offsetInBytes, vec.lengthInBytes);
+            if (KnowledgeUpdateService.isValidEmbeddingBlob(regenBlob)) {
+              await txn.insert(
+                'embeddings',
+                {
+                  'knowledge_id': id,
+                  'model_name': 'mediq-multilingual-medical-384d',
+                  'dim': vec.length,
+                  'vector_blob': regenBlob,
+                },
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+            }
+          }
         }
         appliedCount++;
       }

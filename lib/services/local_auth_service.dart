@@ -1,14 +1,15 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import '../data/database/mediq_database.dart';
 
-/// خدمة المصادقة المحلية الاختيارية لحماية سجل المحادثات (الفصل الثالث 3.6.1)
-/// تخزن رمز المرور المحلي بصورة مجزأة ومملحة ومتكررة (Iterated Salted SHA-256)
-/// مع حماية ضد التخمين (Rate Limiting) وفشل مغلق (Fail-Closed).
-String _hashPinV2Compute(List<String> args) =>
-    LocalAuthService.hashPinV2(args[0], args[1]);
+/// خدمة المصادقة المحلية الاختيارية لحماية سجل المحادثات (v3 — PBKDF2-HMAC-SHA256)
+/// تخزن رمز المرور المحلي باستخدام PBKDF2-HMAC-SHA256 (10,000 تكرار مع ملح عشوائي 128-بت)
+/// مع توافق عكسي وترحيل تلقائي للرموز القديمة، وتأخير تصاعدي ضد التخمين (Exponential Backoff) وفشل مغلق.
+String _hashPinV3Compute(List<String> args) =>
+    LocalAuthService.hashPinV3(args[0], args[1]);
 
 bool _verifyHashCompute(List<String> args) =>
     LocalAuthService.verifyHash(args[0], args[1], args[2]);
@@ -17,11 +18,13 @@ class LocalAuthService {
   LocalAuthService._();
   static final LocalAuthService instance = LocalAuthService._();
 
-  static const int _hashIterations = 10000;
+  static const int _pbkdf2Iterations = 10000;
+  static const int _v2HashIterations = 10000;
   static const int maxFailedAttempts = 5;
   static const Duration lockoutDuration = Duration(seconds: 30);
 
   int _failedAttempts = 0;
+  int _lockoutCount = 0;
   DateTime? _lockedUntil;
 
   bool get isLockedOut {
@@ -37,7 +40,7 @@ class LocalAuthService {
 
   int get remainingLockoutSeconds {
     if (!isLockedOut || _lockedUntil == null) return 0;
-    return _lockedUntil!.difference(DateTime.now()).inSeconds.clamp(1, 30);
+    return _lockedUntil!.difference(DateTime.now()).inSeconds.clamp(1, 300);
   }
 
   Future<bool> hasPinConfigured() async {
@@ -47,11 +50,12 @@ class LocalAuthService {
 
   Future<void> setPin(String pin) async {
     final salt = _generateSalt();
-    final hash = await compute(_hashPinV2Compute, [pin, salt]);
+    final hash = await compute(_hashPinV3Compute, [pin, salt]);
     await MediqDatabase.instance.setSecurityValue('local_pin_salt', salt);
     await MediqDatabase.instance.setSecurityValue('local_pin_hash', hash);
     await MediqDatabase.instance.setSetting('local_lock_enabled', 'true');
     _failedAttempts = 0;
+    _lockoutCount = 0;
     _lockedUntil = null;
     await _persistLockoutState();
   }
@@ -60,8 +64,12 @@ class LocalAuthService {
     try {
       final attemptsRaw = await MediqDatabase.instance.getSecurityValue('pin_failed_attempts');
       final lockedRaw = await MediqDatabase.instance.getSecurityValue('pin_locked_until');
+      final countRaw = await MediqDatabase.instance.getSecurityValue('pin_lockout_count');
       if (attemptsRaw != null && attemptsRaw.isNotEmpty) {
         _failedAttempts = int.tryParse(attemptsRaw) ?? _failedAttempts;
+      }
+      if (countRaw != null && countRaw.isNotEmpty) {
+        _lockoutCount = int.tryParse(countRaw) ?? _lockoutCount;
       }
       if (lockedRaw != null && lockedRaw.isNotEmpty) {
         final ms = int.tryParse(lockedRaw);
@@ -81,6 +89,7 @@ class LocalAuthService {
   Future<void> _persistLockoutState() async {
     try {
       await MediqDatabase.instance.setSecurityValue('pin_failed_attempts', _failedAttempts.toString());
+      await MediqDatabase.instance.setSecurityValue('pin_lockout_count', _lockoutCount.toString());
       await MediqDatabase.instance.setSecurityValue(
         'pin_locked_until',
         _lockedUntil != null ? _lockedUntil!.millisecondsSinceEpoch.toString() : '',
@@ -100,18 +109,22 @@ class LocalAuthService {
     final ok = await compute(_verifyHashCompute, [pin, salt, storedHash]);
     if (ok) {
       _failedAttempts = 0;
+      _lockoutCount = 0;
       _lockedUntil = null;
       await _persistLockoutState();
-      // Transparently upgrade legacy v1 hash to v2 iterated hash
-      if (!storedHash.startsWith('v2:')) {
-        final upgraded = await compute(_hashPinV2Compute, [pin, salt]);
+      // Transparently upgrade legacy v1/v2 hash to v3 PBKDF2-HMAC-SHA256
+      if (!storedHash.startsWith('v3:pbkdf2:')) {
+        final upgraded = await compute(_hashPinV3Compute, [pin, salt]);
         await MediqDatabase.instance.setSecurityValue('local_pin_hash', upgraded);
       }
       return true;
     }
     _failedAttempts++;
     if (_failedAttempts >= maxFailedAttempts) {
-      _lockedUntil = DateTime.now().add(lockoutDuration);
+      _lockoutCount++;
+      // Exponential backoff: 30s -> 60s -> 120s -> 240s (capped at 300s)
+      final backoffSeconds = (30 * (1 << (_lockoutCount - 1).clamp(0, 3))).clamp(30, 300);
+      _lockedUntil = DateTime.now().add(Duration(seconds: backoffSeconds));
     }
     await _persistLockoutState();
     return false;
@@ -122,6 +135,7 @@ class LocalAuthService {
     await MediqDatabase.instance.setSecurityValue('local_pin_hash', '');
     await MediqDatabase.instance.setSecurityValue('local_pin_salt', '');
     _failedAttempts = 0;
+    _lockoutCount = 0;
     _lockedUntil = null;
     await _persistLockoutState();
   }
@@ -132,9 +146,35 @@ class LocalAuthService {
     return base64Encode(bytes);
   }
 
+  /// PBKDF2-HMAC-SHA256 (RFC 2898) — 32-byte derived key
+  static String hashPinV3(String pin, String salt, {int iterations = _pbkdf2Iterations}) {
+    final passwordBytes = utf8.encode(pin);
+    final saltBytes = utf8.encode('$salt::MEDIQ_PBKDF2_V3');
+    final hmac = Hmac(sha256, passwordBytes);
+
+    // Block 1 (big-endian int 1) -> 32 bytes (SHA-256 block size)
+    final block1Input = Uint8List(saltBytes.length + 4)
+      ..setAll(0, saltBytes)
+      ..[saltBytes.length] = 0
+      ..[saltBytes.length + 1] = 0
+      ..[saltBytes.length + 2] = 0
+      ..[saltBytes.length + 3] = 1;
+
+    var u = Uint8List.fromList(hmac.convert(block1Input).bytes);
+    final result = Uint8List.fromList(u);
+    for (int i = 1; i < iterations; i++) {
+      u = Uint8List.fromList(hmac.convert(u).bytes);
+      for (int j = 0; j < result.length; j++) {
+        result[j] ^= u[j];
+      }
+    }
+    return 'v3:pbkdf2:$iterations:${base64Encode(result)}';
+  }
+
+  /// Legacy v2 iterated SHA-256 (retained for backward compatibility & existing tests)
   static String hashPinV2(String pin, String salt) {
     List<int> digest = utf8.encode('$salt::MEDIQ_LOCAL_AUTH_V2::$pin');
-    for (int i = 0; i < _hashIterations; i++) {
+    for (int i = 0; i < _v2HashIterations; i++) {
       digest = sha256.convert(digest).bytes;
     }
     return 'v2:${base64Encode(digest)}';
@@ -147,6 +187,12 @@ class LocalAuthService {
 
   static bool verifyHash(String pin, String salt, String storedHash) {
     if (salt.isEmpty || storedHash.isEmpty) return false;
+    if (storedHash.startsWith('v3:pbkdf2:')) {
+      final parts = storedHash.split(':');
+      final iters = parts.length >= 4 ? (int.tryParse(parts[2]) ?? _pbkdf2Iterations) : _pbkdf2Iterations;
+      final computed = hashPinV3(pin, salt, iterations: iters);
+      return _constantTimeEquals(computed, storedHash);
+    }
     final computed = storedHash.startsWith('v2:')
         ? hashPinV2(pin, salt)
         : _hashPinLegacy(pin, salt);

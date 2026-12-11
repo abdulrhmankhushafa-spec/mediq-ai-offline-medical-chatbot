@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
+import 'health_profile_service.dart';
 import 'semantic_embedder_service.dart';
 
 class RetrievedMedicalChunk {
@@ -76,6 +77,8 @@ class HybridRagEngine {
   static const int _rrfK = 60;
 
   List<_CachedEmbedding>? _cachedEmbeddings;
+  Float32List? _flatVectors;
+  int _vecDim = 384;
   Set<String>? _kbVocab;
   bool _warmingUp = false;
 
@@ -235,11 +238,13 @@ class HybridRagEngine {
 
   void invalidateCache() {
     _cachedEmbeddings = null;
+    _flatVectors = null;
     _kbVocab = null;
   }
 
   void clearMemoryCache() {
     _cachedEmbeddings = null;
+    _flatVectors = null;
     _kbVocab = null;
   }
 
@@ -412,10 +417,11 @@ class HybridRagEngine {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return '';
     // Single-pass replacement prevents cascading double-expansion
-    return trimmed.replaceAllMapped(_dialectRegex, (m) {
+    final dialectExpanded = trimmed.replaceAllMapped(_dialectRegex, (m) {
       final matched = m.group(0) ?? '';
       return _dialectMap[matched] ?? _dialectMap[matched.toLowerCase()] ?? matched;
     });
+    return ArabicNormalizer.expandMedicalAcronyms(dialectExpanded);
   }
 
   Future<List<_CachedEmbedding>> _getEmbeddingsCache() async {
@@ -452,6 +458,14 @@ class HybridRagEngine {
           ),
         );
       }
+    }
+    if (list.isNotEmpty) {
+      _vecDim = list.first.unitVec.length;
+      final flat = Float32List(list.length * _vecDim);
+      for (int i = 0; i < list.length; i++) {
+        flat.setRange(i * _vecDim, (i + 1) * _vecDim, list[i].unitVec);
+      }
+      _flatVectors = flat;
     }
     _cachedEmbeddings = list;
     _kbVocab = vocab;
@@ -860,6 +874,9 @@ class HybridRagEngine {
       );
       if (pass2.isHighConfidence) {
         sw.stop();
+        lastLatencyMs = sw.elapsedMilliseconds;
+        totalSearches++;
+        totalLatencyMs += lastLatencyMs;
         return HybridSearchResult(
           chunks: pass2.chunks,
           retrievalLatencyMs: sw.elapsedMilliseconds,
@@ -869,6 +886,9 @@ class HybridRagEngine {
     }
 
     sw.stop();
+    lastLatencyMs = sw.elapsedMilliseconds;
+    totalSearches++;
+    totalLatencyMs += lastLatencyMs;
     return HybridSearchResult(
       chunks: const [],
       retrievalLatencyMs: sw.elapsedMilliseconds,
@@ -983,9 +1003,21 @@ class HybridRagEngine {
 
     final scoredVec = <({_CachedEmbedding item, double sim})>[];
     final cachedById = <String, _CachedEmbedding>{};
-    for (final item in cached) {
+    final flat = _flatVectors;
+    final dim = _vecDim;
+    final useFlat = flat != null && flat.length == cached.length * dim && queryUnitVec.length == dim;
+    for (int idx = 0; idx < cached.length; idx++) {
+      final item = cached[idx];
       cachedById[item.id] = item;
-      final sim = _fastDot(queryUnitVec, item.unitVec);
+      double sim = 0.0;
+      if (useFlat) {
+        final offset = idx * dim;
+        for (int k = 0; k < dim; k++) {
+          sim += queryUnitVec[k] * flat[offset + k];
+        }
+      } else {
+        sim = _fastDot(queryUnitVec, item.unitVec);
+      }
       scoredVec.add((item: item, sim: sim));
     }
     scoredVec.sort((a, b) => b.sim.compareTo(a.sim));
@@ -1168,6 +1200,11 @@ class HybridRagEngine {
       // Mild symptom tie-breaker ONLY when title tokens genuinely cover the query (>= 50%)
       if (category == 'الأعراض' && titleHit && coverage >= 0.5) {
         score += 0.010;
+      }
+      // Profile-Aware Clinical Boost (mild, non-intrusive)
+      final prof = HealthProfileService.instance.current;
+      if (titleHit && prof.isPregnant && (id.contains('pregnan') || id.contains('gestational'))) {
+        score += 0.008;
       }
 
       // Direct canonical anchors ONLY when user explicitly mentions that symptom

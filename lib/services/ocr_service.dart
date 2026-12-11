@@ -101,14 +101,23 @@ class OcrService {
         final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
         try {
           final recognized = await recognizer.processImage(inputImage);
-          final extracted = _reconstructTableRows(recognized);
+          var extracted = _reconstructTableRows(recognized);
+          var usedEngine = 'google_mlkit';
+          // If ML Kit Latin returned empty/tiny text (e.g. Arabic-only report/prescription), try local Arabic OCR fallback
+          if (extracted.length < 6) {
+            final arFallback = await _tryLocalArabicTesseract(imagePath);
+            if (arFallback != null && arFallback.length > extracted.length) {
+              extracted = arFallback;
+              usedEngine = 'tesseract_arabic_fallback';
+            }
+          }
           if (extracted.isEmpty) {
             return OcrExtractionResult(
               success: false,
               text: '',
               filePath: imagePath,
-              engine: 'google_mlkit',
-              error: 'لم يتم العثور على نص مطبوع واضح في الصورة. تأكد من الإضاءة ووضوح التقرير.',
+              engine: usedEngine,
+              error: 'لم يتم العثور على نص مطبوع واضح في الصورة. تأكد من الإضاءة أو استخدم أيقونة القلم لإدخال القيم.',
             );
           }
 
@@ -116,14 +125,14 @@ class OcrService {
             conversationId: conversationId,
             filePath: imagePath,
             extractedText: extracted,
-            ocrEngine: 'google_mlkit',
+            ocrEngine: usedEngine,
           );
 
           return OcrExtractionResult(
             success: true,
             text: extracted,
             filePath: imagePath,
-            engine: 'google_mlkit',
+            engine: usedEngine,
           );
         } finally {
           await recognizer.close();
@@ -140,14 +149,28 @@ class OcrService {
           );
         }
         imagePath = picked.files.single.path!;
-        final proc = await Process.run('tesseract', [imagePath, 'stdout', '-l', 'ara+eng']);
+        final tessBin = await _resolveTesseractBinary();
+        if (tessBin == null) {
+          return OcrExtractionResult(
+            success: false,
+            text: '',
+            filePath: imagePath,
+            engine: 'tesseract_desktop',
+            error: 'تأكد من تثبيت Tesseract OCR على نظام سطح المكتب (مع حزمة اللغة العربية ara).',
+          );
+        }
+        // Try Arabic + English table-mode (--psm 6) first; gracefully fall back to English if ara.traineddata is missing
+        var proc = await Process.run(tessBin, [imagePath, 'stdout', '-l', 'ara+eng', '--psm', '6']);
+        if (proc.exitCode != 0) {
+          proc = await Process.run(tessBin, [imagePath, 'stdout', '-l', 'eng', '--psm', '6']);
+        }
         if (proc.exitCode != 0) {
           return OcrExtractionResult(
             success: false,
             text: '',
             filePath: imagePath,
             engine: 'tesseract_desktop',
-            error: 'تأكد من تثبيت Tesseract OCR على نظام سطح المكتب.',
+            error: 'تعذر قراءة الصورة عبر Tesseract OCR. تأكد من وضوح الصورة وتثبيت ملفات اللغة.',
           );
         }
         final extracted = proc.stdout.toString().trim();
@@ -176,5 +199,39 @@ class OcrService {
         error: 'حدث خطأ أثناء قراءة التقرير: $e',
       );
     }
+  }
+
+  Future<String?> _resolveTesseractBinary() async {
+    if (Platform.isWindows) {
+      const winCandidates = [
+        r'C:\Program Files\Tesseract-OCR\tesseract.exe',
+        r'C:\Program Files (x86)\Tesseract-OCR\tesseract.exe',
+      ];
+      for (final c in winCandidates) {
+        if (await File(c).exists()) return c;
+      }
+    }
+    try {
+      final probe = Platform.isWindows ? 'where' : 'which';
+      final res = await Process.run(probe, ['tesseract']);
+      if (res.exitCode == 0) {
+        final found = res.stdout.toString().trim().split(RegExp(r'[\r\n]+')).first.trim();
+        if (found.isNotEmpty) return found;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<String?> _tryLocalArabicTesseract(String imagePath) async {
+    try {
+      final bin = await _resolveTesseractBinary();
+      if (bin == null) return null;
+      final res = await Process.run(bin, [imagePath, 'stdout', '-l', 'ara+eng', '--psm', '6']);
+      if (res.exitCode == 0) {
+        final out = res.stdout.toString().trim();
+        if (out.isNotEmpty) return out;
+      }
+    } catch (_) {}
+    return null;
   }
 }

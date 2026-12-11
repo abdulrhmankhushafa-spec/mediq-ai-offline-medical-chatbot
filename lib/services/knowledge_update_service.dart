@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto_hash;
 import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
@@ -28,6 +29,32 @@ class KnowledgeUpdateResult {
 class KnowledgeUpdateService {
   KnowledgeUpdateService._();
   static final KnowledgeUpdateService instance = KnowledgeUpdateService._();
+
+  /// مقارنة رقمية دقيقة لإصدارات قاعدة المعرفة (مثل 2026.3 > 2026.2 و 2026.10 > 2026.9)
+  static int compareVersions(String a, String b) {
+    final pa = a.trim().split('.').map((s) => int.tryParse(s.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).toList();
+    final pb = b.trim().split('.').map((s) => int.tryParse(s.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).toList();
+    final len = pa.length > pb.length ? pa.length : pb.length;
+    for (int i = 0; i < len; i++) {
+      final va = i < pa.length ? pa[i] : 0;
+      final vb = i < pb.length ? pb[i] : 0;
+      if (va != vb) return va.compareTo(vb);
+    }
+    return 0;
+  }
+
+  /// التحقق من سلامة متجه التضمين قبل إدخاله (384 بُعداً، قيم منتهية وغير صفرية)
+  static bool isValidEmbeddingBlob(Uint8List blob, {int expectedDim = 384}) {
+    if (blob.lengthInBytes != expectedDim * 4) return false;
+    final floats = blob.buffer.asFloat32List(blob.offsetInBytes, expectedDim);
+    double normSq = 0.0;
+    for (int i = 0; i < expectedDim; i++) {
+      final v = floats[i];
+      if (v.isNaN || v.isInfinite) return false;
+      normSq += v * v;
+    }
+    return normSq > 1e-10;
+  }
 
   Future<KnowledgeUpdateResult> pickAndInstallSignedPackage() async {
     try {
@@ -119,6 +146,28 @@ class KnowledgeUpdateService {
       final records = (payload['records'] as List? ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
+
+      // 3.5 Downgrade Protection: block installing an older or already-installed KB version
+      final activeVersion = await MediqDatabase.instance.getActiveKnowledgeVersion();
+      if (compareVersions(version, activeVersion) <= 0) {
+        return KnowledgeUpdateResult(
+          success: false,
+          message: 'تم رفض التحديث: إصدار الحزمة ($version) أقدم من أو مطابق للإصدار النشط حالياً ($activeVersion).',
+        );
+      }
+
+      // 3.6 Pre-validate any attached embedding blobs before opening SQLite transaction
+      for (final r in records) {
+        if (r['embedding_b64'] != null) {
+          final blob = base64Decode(r['embedding_b64'].toString());
+          if (!isValidEmbeddingBlob(blob)) {
+            return KnowledgeUpdateResult(
+              success: false,
+              message: 'فشل التحقق من سلامة متجهات البحث في السجل (${r['id']}). تم إلغاء التحديث لحماية قاعدة البيانات.',
+            );
+          }
+        }
+      }
 
       final added = await MediqDatabase.instance.applyVerifiedKnowledgeUpdate(
         version: version,
