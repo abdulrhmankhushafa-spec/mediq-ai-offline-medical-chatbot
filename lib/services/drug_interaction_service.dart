@@ -448,7 +448,7 @@ class DrugInteractionService {
 
     final isChild = RegExp(r'(طفل|طفلي|اطفال|رضيع|ولدي|ابني|بنتي|عمره\s*\d|child|infant|baby|pediatric|toddler)').hasMatch(q);
     final isPregnant = RegExp(r'(حامل|الحامل|حمل|الحمل|pregnant|pregnancy)').hasMatch(q);
-    final isKidneyOrUlcer = RegExp(r'(مريض\s*كلى|فشل\s*كلوي|قصور\s*كلوي|قرحه\s*معده|قرحة|kidney\s*disease|renal|stomach\s*ulcer)').hasMatch(q);
+    final isKidneyOrUlcer = RegExp(r'(مريض\s*كل[ىي]|الكلي|الكلى|فشل\s*كلوي|قصور\s*كلوي|قرح[هة]|kidney\s*disease|renal|stomach\s*ulcer)').hasMatch(q);
 
     final hasAspirin = RegExp(r'(اسبرين|aspirin|جوسبرين)').hasMatch(q);
     final hasNsaid = RegExp(r'(بروفين|ايبوبروفين|كاتافلام|كتافلام|فولتارين|فولترين|ديكلوفيناك|نابروكسين|مسكنات|ibuprofen|diclofenac|naproxen|nsaid|voltaren|cataflam)').hasMatch(q);
