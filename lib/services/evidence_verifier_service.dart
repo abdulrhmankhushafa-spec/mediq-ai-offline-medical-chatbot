@@ -45,7 +45,7 @@ class VerificationResult {
 /// - يضيف بطاقة موثوقية المصدر (المصدر، تاريخ التحديث، درجة الارتباط، وتنبيه ضعف الأدلة)
 class EvidenceVerifierService {
   static final RegExp _dosageClaimRx = RegExp(
-    r'\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml|g|iu|مجم|ملجم|ملغم|ميكروجرام|مل|جرام)\b',
+    r'(?<![0-9])\d+(?:\.\d+)?\s*(?:mg|mcg|ml|g|iu|مجم|ملجم|ملغم|ميكروجرام|مل|جرام)(?![\u0621-\u064Aa-zA-Z])',
     caseSensitive: false,
   );
 

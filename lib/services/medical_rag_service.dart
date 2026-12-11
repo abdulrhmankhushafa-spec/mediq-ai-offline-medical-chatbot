@@ -37,6 +37,19 @@ class MedicalRagService {
     }
   }
 
+  /// حارس طبقة التخزين المؤقت الثالثة (Tier-3 Safe Cache Guard — MEDIQ AI v2.1)
+  /// يمنع استخدام إجابة مخزنة مؤقتاً في أي سؤال يتضمن حالة مريض أو أعراضاً شخصية أو أدوية أو أرقام تحاليل أو طوارئ.
+  static bool isSafeForStaticEducationalCache(String query) {
+    final risk = MedicalSafetyLayer.evaluateClinicalRisk(query);
+    if (risk.level != ClinicalRiskLevel.level1GeneralInfo) return false;
+    final norm = _normAr(query);
+    final personalOrClinicalStateRx = RegExp(
+      r'(?:اعاني|عندي|اشعر|احس|يوجعني|اخذت|اتناول|جرعتي|دوائي|نتيجتي|تحليلي|حامل|طفلي|ابني|والدي|والدتي|عمري|\b\d{2,3}\s*/\s*\d{2,3}\b|\bi\s+(?:have|feel|take|am)\b|\bmy\s+(?:lab|test|blood|sugar|pressure|med)\b)',
+      caseSensitive: false,
+    );
+    return !personalOrClinicalStateRx.hasMatch(norm);
+  }
+
   static String _normAr(String s) {
     return HybridRagEngine.stripDiacritics(s)
         .trim()
