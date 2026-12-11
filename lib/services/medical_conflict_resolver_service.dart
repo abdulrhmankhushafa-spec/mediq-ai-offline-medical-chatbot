@@ -105,7 +105,8 @@ class MedicalSourceRegistry {
     for (final s in sources) {
       if (lower.contains(s.id) ||
           lower.contains(s.organization.toLowerCase()) ||
-          lower.contains(s.name.toLowerCase())) {
+          lower.contains(s.name.toLowerCase()) ||
+          s.name.toLowerCase().contains(lower)) {
         return s;
       }
     }
