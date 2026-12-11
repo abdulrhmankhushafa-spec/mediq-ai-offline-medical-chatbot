@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
+import '../../services/knowledge_update_service.dart';
+import '../../services/semantic_embedder_service.dart';
 
 /// مدير قاعدة البيانات المحلية (SQLite 3 + FTS5 + 384d Embeddings)
 /// يدعم حفظ واسترجاع المحادثات المتعددة الأدوار تحت نفس conversation_id

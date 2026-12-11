@@ -499,3 +499,5 @@ class AppController extends ChangeNotifier {
     return alerts;
   }
 }
+
+final AppController appController = AppController();

@@ -394,6 +394,24 @@ class LocalLlmService extends ChangeNotifier {
     return sb.toString();
   }
 
+
+  static String _stripStopTokens(String text) {
+    var out = text;
+    for (final stop in const [
+      '<|im_end|>',
+      '<|endoftext|>',
+      '<|eot_id|>',
+      '</s>',
+      '<|im_start|>',
+    ]) {
+      final idx = out.indexOf(stop);
+      if (idx >= 0) {
+        out = out.substring(0, idx);
+      }
+    }
+    return out;
+  }
+
   static bool _containsStopToken(String token) {
     return token.contains('<|im_end|>') ||
         token.contains('<|endoftext|>') ||
@@ -744,8 +762,7 @@ class LocalLlmService extends ChangeNotifier {
       final probe = Platform.isWindows ? 'where' : 'which';
       final res = await Process.run(probe, [binNames.first]);
       if (res.exitCode == 0) {
-        final firstLine = res.stdout.toString().trim().split(RegExp(r'[
-]+')).first.trim();
+        final firstLine = res.stdout.toString().trim().split(RegExp(r'[\r\n]+')).first.trim();
         if (firstLine.isNotEmpty && await File(firstLine).exists()) {
           return firstLine;
         }
