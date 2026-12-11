@@ -464,7 +464,7 @@ class SettingsScreen extends StatelessWidget {
                         style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
                       ),
                     ],
-                    if (llm.lastGenerationError != null) ...[
+                    if (llm.lastGenerationError != null && llm.lastGenerationError != llm.statusMessage) ...[
                       const SizedBox(height: 4),
                       Text(
                         llm.lastGenerationError!,
@@ -618,6 +618,27 @@ class SettingsScreen extends StatelessWidget {
 
               const SizedBox(height: 14),
               _sectionHeader(AppStrings.t('لوحة تدقيق الأداء والموثوقية', 'AI & System Audit Dashboard')),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SystemHealthScreen()),
+                      );
+                    },
+                    icon: const Icon(Icons.monitor_heart_outlined, size: 18),
+                    label: Text(
+                      AppStrings.t(
+                        'فتح مركز صحة النظام والنماذج وFHIR',
+                        'Open System Health, Models & FHIR Center',
+                      ),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+              ),
               MediqCard(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: Column(

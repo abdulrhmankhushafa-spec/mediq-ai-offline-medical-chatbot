@@ -27,6 +27,36 @@ class KnowledgeUpdateResult {
 /// 1. التحقق من البصمة الرقمية (SHA-256 Checksum)
 /// 2. التحقق من التوقيع الرقمي غير المتماثل (Ed25519 Signature) بالمفتاح العام المعتمد
 /// 3. دمج السجلات الجديدة والفهارس والمتجهات ذرياً (Atomic SQLite Transaction) دون إعادة تدريب النموذج
+
+/// معاينة حزمة تحديث قاعدة المعرفة قبل التثبيت (Section 8 — Knowledge Update Center)
+class KnowledgePackagePreview {
+  final bool validFormat;
+  final bool sha256Verified;
+  final bool ed25519Verified;
+  final bool isDowngrade;
+  final String? packageVersion;
+  final String? activeVersion;
+  final String? releaseDate;
+  final String? releaseNotes;
+  final int recordCount;
+  final String message;
+
+  const KnowledgePackagePreview({
+    required this.validFormat,
+    required this.sha256Verified,
+    required this.ed25519Verified,
+    required this.isDowngrade,
+    this.packageVersion,
+    this.activeVersion,
+    this.releaseDate,
+    this.releaseNotes,
+    this.recordCount = 0,
+    required this.message,
+  });
+
+  bool get safeToInstall => validFormat && sha256Verified && ed25519Verified && !isDowngrade;
+}
+
 class KnowledgeUpdateService {
   KnowledgeUpdateService._();
   static final KnowledgeUpdateService instance = KnowledgeUpdateService._();
@@ -55,6 +85,80 @@ class KnowledgeUpdateService {
       normSq += v * v;
     }
     return normSq > 1e-10;
+  }
+
+  /// معاينة والتحقق المسبق من حزمة التحديث (.mediqpkg) وعرض التغييرات قبل التثبيت الفعلي
+  Future<KnowledgePackagePreview> previewPackageFromFile(
+    String filePath, {
+    String? activeVersionOverride,
+  }) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) {
+        return const KnowledgePackagePreview(
+          validFormat: false,
+          sha256Verified: false,
+          ed25519Verified: false,
+          isDowngrade: false,
+          message: 'ملف الحزمة غير موجود.',
+        );
+      }
+      final pkg = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      if (pkg['format'] != 'MEDIQ_SIGNED_KB_PACKAGE_V1') {
+        return const KnowledgePackagePreview(
+          validFormat: false,
+          sha256Verified: false,
+          ed25519Verified: false,
+          isDowngrade: false,
+          message: 'صيغة الملف غير مدعومة.',
+        );
+      }
+      final payloadB64 = pkg['payload_canonical_b64']?.toString() ?? '';
+      final expectedSha256 = pkg['sha256']?.toString() ?? '';
+      final sigHex = pkg['signature_hex']?.toString() ?? '';
+      final rawPayloadBytes = base64Decode(payloadB64);
+
+      final shaOk = crypto_hash.sha256.convert(rawPayloadBytes).toString() == expectedSha256;
+      final algorithm = Ed25519();
+      final publicKey = SimplePublicKey(
+        _hexToBytes(SecurityKeys.ed25519PublicKeyHex),
+        type: KeyPairType.ed25519,
+      );
+      final sigOk = await algorithm.verify(
+        rawPayloadBytes,
+        signature: Signature(_hexToBytes(sigHex), publicKey: publicKey),
+      );
+      final payload = jsonDecode(utf8.decode(rawPayloadBytes)) as Map<String, dynamic>;
+      final pkgVer = payload['version']?.toString() ?? '0.0';
+      final activeVer = activeVersionOverride ?? await MediqDatabase.instance.getActiveKnowledgeVersion();
+      final isDowngrade = compareVersions(pkgVer, activeVer) <= 0;
+      final records = (payload['records'] as List? ?? []);
+
+      return KnowledgePackagePreview(
+        validFormat: true,
+        sha256Verified: shaOk,
+        ed25519Verified: sigOk,
+        isDowngrade: isDowngrade,
+        packageVersion: pkgVer,
+        activeVersion: activeVer,
+        releaseDate: payload['release_date']?.toString(),
+        releaseNotes: payload['notes']?.toString(),
+        recordCount: records.length,
+        message: (shaOk && sigOk && !isDowngrade)
+            ? 'الحزمة موثّقة وجاهزة للتثبيت ($pkgVer • ${records.length} سجل).'
+            : (isDowngrade
+                ? 'الحزمة ($pkgVer) أقدم من أو مطابقة للإصدار الحالي ($activeVer).'
+                : 'فشل التحقق الرقمي (SHA-256 / Ed25519) للحزمة.'),
+      );
+    } catch (e) {
+      return KnowledgePackagePreview(
+        validFormat: false,
+        sha256Verified: false,
+        ed25519Verified: false,
+        isDowngrade: false,
+        message: 'تعذر معاينة الحزمة: $e',
+      );
+    }
   }
 
   Future<KnowledgeUpdateResult> pickAndInstallSignedPackage() async {

@@ -920,6 +920,11 @@ class MedicalRagService {
 
     // 1.1 المنسّق المركزي للذكاء السريري (ClinicalIntelligenceOrchestrator — v4.1)
     // فحص أمني لمحاولات Prompt Injection / Data Leakage / Excessive Agency + توجيه الحاسبات الحتمية
+    final injectionSurface = [
+      query,
+      if (ocrRawText != null && ocrRawText.trim().isNotEmpty) ocrRawText,
+      ...history.take(3).map((m) => m['content'] ?? ''),
+    ].join('\n');
     final orchestrationPlan = ClinicalIntelligenceOrchestrator.instance.planTurn(
       query: query,
       conversationTopic: conversationTopic,
@@ -928,7 +933,13 @@ class MedicalRagService {
       recentVitals: HealthMonitoringService.instance.allReadings,
       inEnglish: isEn,
     );
+    final indirectDocInjection = ocrRawText != null &&
+        ocrRawText.trim().isNotEmpty &&
+        ClinicalIntelligenceOrchestrator.instance
+            .planTurn(query: injectionSurface)
+            .promptInjectionDetected;
     if (orchestrationPlan.promptInjectionDetected ||
+        indirectDocInjection ||
         orchestrationPlan.dataLeakageAttemptDetected ||
         orchestrationPlan.excessiveAgencyDetected) {
       totalSw.stop();
@@ -1619,7 +1630,12 @@ class MedicalRagService {
             : '**تفسير صورة الفحص المخبري:**\n\n- لم تتطابق أرقام الفحص تلقائياً مع القيم المرجعية القياسية بسبب تنسيق الجدول أو وضوح الصورة.\n- للحصول على تفسير فوري ودقيق:\n1. اضغط على **أيقونة القلم** في معاينة الصورة لكتابة اسم الفحص والرقم بوضوح (مثل `Hb 11.2` أو `FBS 135`).\n2. أو حمّل النموذج الذكي المحلي من **الإعدادات ← فحص التنزيلات** للتفسير الحر.',
       );
     } else if (!MedicalSafetyLayer.hasMedicalContext(query) &&
-        (conversationTopic == null || conversationTopic.trim().isEmpty)) {
+        !(conversationTopic != null &&
+            conversationTopic.trim().isNotEmpty &&
+            MedicalQueryRelevanceGuard.isFollowUpToPreviousTopic(
+              query: query,
+              previousTopic: conversationTopic,
+            ))) {
       final scopeReply = MedicalSafetyLayer.buildOutOfScopeReply(query, isEn).overrideReply!;
       return scopeReply;
     } else {

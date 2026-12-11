@@ -180,12 +180,15 @@ class MedicalCalculatorEngine {
     int? ageYears,
     double? weightKg,
     double? serumCreatinineMgDl,
+    double? serumCreatinineUmolL,
     bool? isFemale,
   }) {
+    final effectiveScrMgDl = serumCreatinineMgDl ??
+        (serumCreatinineUmolL != null ? serumCreatinineUmolL / 88.4 : null);
     final missing = <String>[];
     if (ageYears == null) missing.add('العمر (بالسنوات)');
     if (weightKg == null) missing.add('الوزن (كجم)');
-    if (serumCreatinineMgDl == null) missing.add('الكرياتينين في الدم (mg/dL)');
+    if (effectiveScrMgDl == null) missing.add('الكرياتينين في الدم (mg/dL أو µmol/L)');
     if (isFemale == null) missing.add('الجنس (ذكر/أنثى)');
     if (missing.isNotEmpty) {
       return _missingInputResult(
@@ -197,7 +200,7 @@ class MedicalCalculatorEngine {
         missing: missing,
       );
     }
-    if (ageYears! < 18 || ageYears > 120 || weightKg! < 20 || weightKg > 300 || serumCreatinineMgDl! <= 0.1 || serumCreatinineMgDl > 30) {
+    if (ageYears! < 18 || ageYears > 120 || weightKg! < 20 || weightKg > 300 || effectiveScrMgDl! <= 0.1 || effectiveScrMgDl > 30) {
       return _outOfRangeResult(
         id: 'crcl_cockcroft_gault',
         titleAr: 'حاسبة تصفية الكرياتينين (Cockcroft-Gault)',
@@ -209,7 +212,7 @@ class MedicalCalculatorEngine {
       );
     }
 
-    var crcl = ((140 - ageYears) * weightKg) / (72.0 * serumCreatinineMgDl);
+    var crcl = ((140 - ageYears) * weightKg) / (72.0 * effectiveScrMgDl);
     if (isFemale!) {
       crcl *= 0.85;
     }
@@ -256,6 +259,7 @@ class MedicalCalculatorEngine {
     required String medication, // 'paracetamol' | 'ibuprofen'
     double? weightKg,
     int? ageMonths,
+    double? concentrationMgPer5Ml,
   }) {
     final med = medication.trim().toLowerCase();
     final isIbuprofen = med.contains('ibuprofen') || med.contains('بروفين') || med.contains('ايبوبروفين');
@@ -351,7 +355,9 @@ class MedicalCalculatorEngine {
       unit: 'mg/dose',
       formulaUsed: '10–15 mg/kg/dose every 4–6h (max ${maxDaily.toStringAsFixed(0)} mg/day)',
       interpretationAr:
-          'الجرعة الاسترشادية: ${minDose.toStringAsFixed(0)} إلى ${maxDose.toStringAsFixed(0)} ملغ كل 4–6 ساعات عند اللزوم (بحد أقصى ${maxDaily.toStringAsFixed(0)} ملغ خلال 24 ساعة).',
+          'الجرعة الاسترشادية: ${minDose.toStringAsFixed(0)} إلى ${maxDose.toStringAsFixed(0)} ملغ كل 4–6 ساعات عند اللزوم'
+          '${concentrationMgPer5Ml != null && concentrationMgPer5Ml > 0 ? " (تعادل ${(minDose * 5 / concentrationMgPer5Ml).toStringAsFixed(1)}–${(maxDose * 5 / concentrationMgPer5Ml).toStringAsFixed(1)} مل من شراب ${concentrationMgPer5Ml.toStringAsFixed(0)} mg/5mL)" : ""}'
+          ' (بحد أقصى ${maxDaily.toStringAsFixed(0)} ملغ خلال 24 ساعة).',
       interpretationEn:
           'Reference dose: ${minDose.toStringAsFixed(0)}–${maxDose.toStringAsFixed(0)} mg every 4–6 hours as needed (max ${maxDaily.toStringAsFixed(0)} mg per 24h).',
       safetyWarningsAr: const [
@@ -487,6 +493,7 @@ class MedicalCalculatorEngine {
     double? sodiumMmolL,
     double? chlorideMmolL,
     double? bicarbonateMmolL,
+    double? albuminGDl,
   }) {
     final missing = <String>[];
     if (sodiumMmolL == null) missing.add('الصوديوم Na (mEq/L)');
@@ -498,11 +505,14 @@ class MedicalCalculatorEngine {
         titleAr: 'حاسبة الفجوة الأنيونية (Anion Gap)',
         titleEn: 'Serum Anion Gap',
         unit: 'mEq/L',
-        formula: 'Na - (Cl + HCO3)',
+        formula: 'Na - (Cl + HCO3) [+ 2.5 × (4.0 - Albumin)]',
         missing: missing,
       );
     }
-    final ag = sodiumMmolL! - (chlorideMmolL! + bicarbonateMmolL!);
+    final rawAg = sodiumMmolL! - (chlorideMmolL! + bicarbonateMmolL!);
+    final ag = (albuminGDl != null && albuminGDl > 0 && albuminGDl <= 7.0)
+        ? rawAg + 2.5 * (4.0 - albuminGDl)
+        : rawAg;
     final isElevated = ag > 12.0;
     return MedicalCalculationResult(
       calculatorId: 'anion_gap',
@@ -576,6 +586,8 @@ class MedicalCalculatorEngine {
       interpretationEn:
           'Estimated volume for moderate dehydration: ${volMl.toStringAsFixed(0)} mL of WHO ORS in small sips over 4 hours.',
       safetyWarningsAr: const [
+        'يُحضّر محلول الإماهة الفموية منخفض الأسمولية (WHO Low-Osmolarity ORS) بإذابة كيس واحد في لتر ماء نظيف ومغلي ومبرّد، ويُتخلص من المتبقي بعد 24 ساعة.',
+        'هذا تقدير تثقيفي استرشادي وفق خطة منظمة الصحة العالمية وليس وصفة طبية بديلة عن تقييم الطبيب.',
         'توجه للطوارئ فوراً عند القيء المستمر أو الخمول الشديد أو عدم القدرة على الشرب.',
       ],
       safetyWarningsEn: const [
