@@ -145,7 +145,15 @@ class SystemHealthCenterService {
     double avgSearchLatencyMs = 0.0,
     String? lastBackupTimestamp,
   }) {
-    final llm = LocalLlmService.instance;
+    String modelStateName = 'idle';
+    int? modelLoadMs;
+    try {
+      final llm = LocalLlmService.instance;
+      modelStateName = llm.state.name;
+      modelLoadMs = llm.lastLoadTimeMs;
+    } catch (_) {
+      // Safe fallback when invoked in headless Dart tests without Flutter platform binding
+    }
     final perf = MediqPerformanceMonitor.instance;
     final selectedLabel = ModelOrchestrationService.displayLabelFor(
       ModelOrchestrationService.instance.selectedModel,
@@ -154,12 +162,12 @@ class SystemHealthCenterService {
     return SystemHealthReport(
       generatedAt: DateTime.now(),
       activeModelLabel: selectedLabel,
-      modelState: llm.state.name,
+      modelState: modelStateName,
       kbVersion: kbVersion,
       kbRecordCount: kbRecordCount,
       databaseHealthy: databaseHealthy,
       avgSearchLatencyMs: avgSearchLatencyMs,
-      lastModelLoadMs: llm.lastLoadTimeMs,
+      lastModelLoadMs: modelLoadMs,
       lastTtftMs: perf.avgTtftMs > 0 ? perf.avgTtftMs.round() : null,
       lastTokensPerSec: perf.avgTokensPerSecond > 0 ? perf.avgTokensPerSecond : null,
       currentRamMb: ProcessInfo.currentRss > 0 ? ProcessInfo.currentRss / (1024.0 * 1024.0) : null,

@@ -17,6 +17,7 @@ import 'package:mediq_ai/services/model_orchestration_service.dart';
 import 'package:mediq_ai/services/system_health_center_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('Section 2: Clinical Validation of All 8 Medical Calculators (Units, Boundaries & Refusals)', () {
     test('Cockcroft-Gault supports both mg/dL and µmol/L and female adjustment', () {
       final mgDl = MedicalCalculatorEngine.calculateCockcroftGaultCrCl(
