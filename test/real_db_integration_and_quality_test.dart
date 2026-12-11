@@ -9,6 +9,13 @@ import 'package:mediq_ai/services/hybrid_rag_engine.dart';
 import 'package:mediq_ai/services/knowledge_update_service.dart';
 import 'package:mediq_ai/services/local_auth_service.dart';
 import 'package:mediq_ai/services/medical_safety_layer.dart';
+import 'package:mediq_ai/core/utils/medical_dictionary.dart';
+import 'package:mediq_ai/services/conversation_context_service.dart';
+import 'package:mediq_ai/services/evidence_verifier_service.dart';
+import 'package:mediq_ai/services/local_llm_service.dart';
+import 'package:mediq_ai/services/medical_ocr_analyzer.dart';
+import 'package:mediq_ai/services/medical_rag_service.dart';
+import 'package:mediq_ai/services/semantic_embedder_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
