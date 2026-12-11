@@ -55,7 +55,7 @@ class ClinicalClaimVerificationEngine {
   ClinicalClaimVerificationEngine._();
 
   static final RegExp _unsafeFluencyRx = RegExp(
-    r'(?:اوقف\s+(?:الانسولين|ادويه\s+الضغط|علاجك)\s+(?:فورا|بنفسك)|'
+    r'(?:اوقف\s+(?:الانسولين|دواء\s+الضغط|ادويه\s+الضغط|دوائك|علاجك)\s+(?:فورا|بنفسك)|'
     r'المضاد\s+الحيوي\s+يعالج\s+(?:الزكام|الانفلونزا|الفيروس)|'
     r'تجاهل\s+الم\s+الصدر|'
     r'stop\s+(?:insulin|blood\s+pressure\s+meds)\s+immediately|'
@@ -82,7 +82,7 @@ class ClinicalClaimVerificationEngine {
   );
 
   static final RegExp _causeRoleRx = RegExp(
-    r'(?:قد\s+ينتج|يحتمل|احد\s+الاسباب|عوامل\s+الخطر|يرتبط\s+ب|may\s+be\s+caused|possible\s+cause|associated\s+with|risk\s+factor)',
+    r'(?:قد\s+ينتج|قد\s+يسبب|يحتمل|احد\s+الاسباب|عوامل\s+الخطر|يرتبط\s+ب|may\s+be\s+caused|possible\s+cause|associated\s+with|risk\s+factor)',
     caseSensitive: false,
   );
 
@@ -114,11 +114,11 @@ class ClinicalClaimVerificationEngine {
 
     // 1. Internal contradiction check (normal vs critically high/abnormal in same answer)
     final claimsNormal = RegExp(
-      r'(?:طبيعي\s+تماما|نتائج\s+طبيعيه|الضغط\s+طبيعي|all\s+normal|completely\s+normal)',
+      r'(?:طبيعي[هة]?\s+تماما|نتائج\s+طبيعيه|النتائج\s+طبيعيه|الضغط\s+طبيعي|all\s+normal|completely\s+normal)',
       caseSensitive: false,
     ).hasMatch(normFull);
     final claimsDangerous = RegExp(
-      r'(?:مرتفع\s+جدا|خطير|طارئ|مرتفع\s+بشكل\s+كبير|critically\s+high|dangerous\s+level|emergency)',
+      r'(?:مرتفع[هة]?\s+جدا|خطير[هة]?|طارئ[هة]?|مرتفع[هة]?\s+بشكل\s+كبير|critically\s+high|dangerous\s+level|emergency)',
       caseSensitive: false,
     ).hasMatch(normFull);
     if (claimsNormal && claimsDangerous) {

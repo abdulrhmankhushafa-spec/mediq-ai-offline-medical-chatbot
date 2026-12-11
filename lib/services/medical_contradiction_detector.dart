@@ -39,12 +39,12 @@ class MedicalContradictionDetector {
   MedicalContradictionDetector._();
 
   static final RegExp _claimsAllNormalRx = RegExp(
-    r'(?:طبيعي\s+تماما|النتائج\s+طبيعيه\s+بالكامل|لا\s+يوجد\s+اي\s+ارتفاع|all\s+normal|completely\s+normal)',
+    r'(?:طبيعي[هة]?\s+تماما|النتائج\s+طبيعيه(?:\s+بالكامل)?|لا\s+يوجد\s+اي\s+ارتفاع|all\s+normal|completely\s+normal)',
     caseSensitive: false,
   );
 
   static final RegExp _claimsCriticalAbnormalRx = RegExp(
-    r'(?:مرتفع\s+جدا|منخفض\s+بشكل\s+خطير|طارئ|خطير\s+جدا|critically\s+high|dangerously\s+low|emergency)',
+    r'(?:مرتفع[هة]?\s+جدا|منخفض[هة]?\s+بشكل\s+خطير|طارئ[هة]?|خطير[هة]?(?:\s+جدا)?|critically\s+high|dangerously\s+low|emergency)',
     caseSensitive: false,
   );
 
