@@ -98,12 +98,16 @@ class LocalLlmService extends ChangeNotifier {
   static final LocalLlmService instance = LocalLlmService._();
 
   static const String targetModelFilename = 'qwen2.5-3b-instruct-q4_k_m.gguf';
+  static const String preferredFastModelFilename = 'Qwen_Qwen3-1.7B-Q4_K_M.gguf';
   static const List<String> supportedModelFilenames = [
+    'Qwen_Qwen3-1.7B-Q4_K_M.gguf',
+    'qwen_qwen3-1.7b-q4_k_m.gguf',
     'qwen3-1.7b-q4_k_m.gguf',
+    'qwen2.5-3b-instruct-q4_k_m.gguf',
+    'Qwen2.5-3B-Instruct-Q4_K_M.gguf',
     'qwen2.5-1.5b-instruct-q4_k_m.gguf',
     'medgemma-4b-it-q4_k_m.gguf',
     'qwen3-4b-q4_k_m.gguf',
-    'qwen2.5-3b-instruct-q4_k_m.gguf',
     'qwen2.5-1.5b-instruct-q4_0.gguf',
     'qwen2.5-3b-instruct-q4_0.gguf',
   ];
@@ -218,7 +222,11 @@ class LocalLlmService extends ChangeNotifier {
       final userProfile = Platform.environment['USERPROFILE'] ?? '';
       if (userProfile.isNotEmpty) {
         dirs.add(p.join(userProfile, 'Downloads'));
+        dirs.add(p.join(userProfile, 'Documents', 'MEDIQ_Models'));
       }
+      final exeDir = p.dirname(Platform.resolvedExecutable);
+      dirs.add(exeDir);
+      dirs.add(p.join(exeDir, 'models'));
       final docsDir = await getApplicationDocumentsDirectory();
       dirs.add(docsDir.path);
     } else if (Platform.isLinux || Platform.isMacOS) {
@@ -589,10 +597,18 @@ class LocalLlmService extends ChangeNotifier {
           '--top-p', '0.85',
           '--repeat-penalty', '1.10',
           '--no-display-prompt',
+          '--no-cnv',
           '--log-disable',
         ]);
         _desktopProcess = proc;
-        await for (final chunk in proc.stdout.transform(utf8.decoder)) {
+        // Close stdin immediately so llama-cli never blocks waiting for interactive input on Windows
+        try {
+          await proc.stdin.close();
+        } catch (_) {}
+        final stderrBuf = StringBuffer();
+        final stderrSub = proc.stderr.transform(utf8.decoder).listen(stderrBuf.write);
+        try {
+          await for (final chunk in proc.stdout.transform(utf8.decoder)) {
           if (myEpoch != _generationEpoch) break;
           if (_containsStopToken(chunk)) {
             final cleanPart = _stripStopTokens(chunk);
@@ -608,6 +624,12 @@ class LocalLlmService extends ChangeNotifier {
             emittedDesktop++;
             yield chunk;
           }
+        }
+        } finally {
+          await stderrSub.cancel();
+        }
+        if (emittedDesktop == 0 && stderrBuf.isNotEmpty) {
+          lastGenerationError = 'desktop_llama_stderr: ${stderrBuf.toString().trim()}';
         }
         attemptSw.stop();
         if (emittedDesktop > 0 && attemptSw.elapsedMilliseconds > 0) {
@@ -843,15 +865,48 @@ class LocalLlmService extends ChangeNotifier {
     );
   }
 
+  /// فحص جاهزية محرك الاستدلال المحلي على Windows/Desktop (التحقق من وجود المحرك وملف النموذج)
+  Future<({bool binaryFound, String? binaryPath, bool modelFound, String? modelPath, String modelFamily})>
+      verifyDesktopInferenceSetup() async {
+    final bin = await _findDesktopLlamaBinary();
+    final mod = detectedModelPath ?? await _findExistingModelFile();
+    return (
+      binaryFound: bin != null,
+      binaryPath: bin,
+      modelFound: mod != null,
+      modelPath: mod,
+      modelFamily: detectedModelFamilyLabel,
+    );
+  }
+
+  /// التحقق من دعم اسم ملف النموذج (Qwen3 1.7B و Qwen2.5 3B وغيرها من GGUF)
+  static bool isSupportedModelFilename(String filename) {
+    final lower = p.basename(filename).toLowerCase();
+    if (!lower.endsWith('.gguf')) return false;
+    return supportedModelFilenames.any((m) => m.toLowerCase() == lower) ||
+        lower.contains('qwen3') ||
+        lower.contains('qwen2.5') ||
+        lower.contains('medgemma');
+  }
+
   Future<String?> _findDesktopLlamaBinary() async {
     final exeDir = p.dirname(Platform.resolvedExecutable);
+    final userProfile = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    final localAppData = Platform.environment['LOCALAPPDATA'] ?? '';
     final binNames = Platform.isWindows
         ? const ['llama-cli.exe', 'main.exe']
         : const ['llama-cli', 'main'];
     final candidates = <String>[
       for (final name in binNames) p.join(exeDir, name),
       for (final name in binNames) p.join(exeDir, 'llama', name),
+      for (final name in binNames) p.join(exeDir, 'bin', name),
       for (final name in binNames) p.join(Directory.current.path, 'llama', name),
+      if (userProfile.isNotEmpty) ...[
+        for (final name in binNames) p.join(userProfile, 'Downloads', name),
+        for (final name in binNames) p.join(userProfile, 'llama.cpp', name),
+      ],
+      if (localAppData.isNotEmpty)
+        for (final name in binNames) p.join(localAppData, 'llama.cpp', name),
     ];
     for (final c in candidates) {
       if (await File(c).exists()) return c;

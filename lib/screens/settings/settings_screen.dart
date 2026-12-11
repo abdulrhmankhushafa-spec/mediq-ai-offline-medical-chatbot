@@ -9,6 +9,9 @@ import '../../services/local_backup_service.dart';
 import '../../services/hybrid_rag_engine.dart';
 import '../../services/local_llm_service.dart';
 import '../../services/medical_rag_service.dart';
+import '../../services/medical_knowledge_governance_service.dart';
+import '../../services/medical_quality_evaluation_service.dart';
+import '../../services/personal_health_profile_service.dart';
 import '../../widgets/mediq_common_widgets.dart';
 import '../../widgets/emergency_medical_id_dialog.dart';
 import '../../widgets/health_profile_sheet.dart';
@@ -59,6 +62,28 @@ class SettingsScreen extends StatelessWidget {
                 AppStrings.t('الهوية الطبية للطوارئ', 'Emergency Medical ID'),
                 AppStrings.t('عرض', 'View'),
                 () => showEmergencyMedicalIdDialog(context),
+              ),
+              _switchTile(
+                context,
+                icon: Icons.person_pin_circle_outlined,
+                title: AppStrings.t(
+                  'تفعيل وضع الملف الصحي في المحادثة',
+                  'Use Personal Health Profile Mode in Chat',
+                ),
+                value: appController.operatingMode == MediqOperatingMode.healthProfile,
+                onChanged: (v) => appController.setOperatingMode(
+                  v ? MediqOperatingMode.healthProfile : MediqOperatingMode.educational,
+                ),
+              ),
+              _switchTile(
+                context,
+                icon: Icons.verified_user_outlined,
+                title: AppStrings.t(
+                  'السماح للنموذج باستخدام بيانات الملف الصحي',
+                  'Allow Local Model to Use Health Profile Data',
+                ),
+                value: appController.extendedHealthProfile.allowUseInChat,
+                onChanged: appController.setAllowProfileInChat,
               ),
               const SizedBox(height: 12),
               _sectionHeader(AppStrings.t('إعدادات العرض واللغة', 'Display & Language')),
@@ -113,16 +138,23 @@ class SettingsScreen extends StatelessWidget {
               ),
               _tile(
                 context,
-                Icons.backup_outlined,
-                AppStrings.t('نسخ احتياطي محلي (JSON)', 'Local Backup (JSON)'),
-                AppStrings.t('تصدير', 'Export'),
+                Icons.enhanced_encryption_outlined,
+                AppStrings.t('نسخ احتياطي محلي مشفر (.mediqbak)', 'Encrypted Local Backup (.mediqbak)'),
+                AppStrings.t('تصدير مشفر', 'Export'),
                 () async {
-                  final path = await LocalBackupService.exportBackup();
+                  final pass = await _promptBackupPassphrase(
+                    context,
+                    isExport: true,
+                  );
+                  if (pass == null || !context.mounted) return;
+                  final path = pass.isEmpty
+                      ? await LocalBackupService.exportBackup()
+                      : await LocalBackupService.exportEncryptedBackup(pass);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          AppStrings.t('تم حفظ النسخة الاحتياطية في: $path', 'Backup saved: $path'),
+                          AppStrings.t('تم حفظ النسخة الاحتياطية المشفرة في: $path', 'Encrypted backup saved: $path'),
                         ),
                       ),
                     );
@@ -132,16 +164,23 @@ class SettingsScreen extends StatelessWidget {
               _tile(
                 context,
                 Icons.restore_rounded,
-                AppStrings.t('استعادة نسخة احتياطية محلية', 'Restore Local Backup'),
+                AppStrings.t('استعادة نسخة احتياطية (.mediqbak / JSON)', 'Restore Local Backup (.mediqbak / JSON)'),
                 AppStrings.t('استيراد', 'Import'),
                 () async {
                   final res = await FilePicker.platform.pickFiles(
-                    type: FileType.custom,
-                    allowedExtensions: ['json'],
+                    type: FileType.any,
                   );
                   final path = res?.files.single.path;
-                  if (path == null) return;
-                  final out = await LocalBackupService.importBackupFromFile(path);
+                  if (path == null || !context.mounted) return;
+                  String? pass;
+                  if (path.toLowerCase().endsWith('.mediqbak')) {
+                    pass = await _promptBackupPassphrase(context, isExport: false);
+                    if (pass == null) return;
+                  }
+                  final out = await LocalBackupService.importBackupFromFile(
+                    path,
+                    passphrase: pass,
+                  );
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
@@ -201,7 +240,7 @@ class SettingsScreen extends StatelessWidget {
               ),
 
               const SizedBox(height: 14),
-              _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen2.5 1.5B / 3B)', 'Local AI Model (Qwen2.5 1.5B / 3B)')),
+              _sectionHeader(AppStrings.t('النموذج الذكي المحلي (Qwen3 1.7B / Qwen2.5 3B)', 'Local AI Model (Qwen3 1.7B / Qwen2.5 3B)')),
               MediqCard(
                 margin: const EdgeInsets.only(bottom: 10),
                 borderColor: llm.isReady
@@ -489,6 +528,71 @@ class SettingsScreen extends StatelessWidget {
 
               _tile(
                 context,
+                Icons.analytics_outlined,
+                AppStrings.t('تقرير التغطية المعرفية وجودة الإجابات', 'KB Coverage & Clinical Quality Report'),
+                AppStrings.t('عرض', 'View'),
+                () async {
+                  final rows = await MediqDatabase.instance.getAllKnowledgeWithSources();
+                  final records = rows
+                      .map((r) => (
+                            title: (r['title'] ?? '').toString(),
+                            englishTerm: (r['english_term'] ?? '').toString(),
+                            content: (r['content'] ?? '').toString(),
+                          ))
+                      .toList();
+                  final cov = MedicalKnowledgeGovernanceService.generateSourceCoverageReport(
+                    kbRecords: records,
+                  );
+                  final evalSummary = MedicalQualityEvaluationService.instance.summarizeBySpecialty();
+                  final errorCounts = MedicalQualityEvaluationService.instance.getErrorCountsByCategory();
+                  if (!context.mounted) return;
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                      title: Text(AppStrings.t('حوكمة المعرفة وجودة الإجابات', 'KB Governance & Quality')),
+                      content: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              AppStrings.t(
+                                'السجلات المفحوصة: ${cov.totalRecordsAudited} | المصادر المعتمدة: ${cov.activeVerifiedSourcesCount}',
+                                'Audited Records: ${cov.totalRecordsAudited} | Verified Sources: ${cov.activeVerifiedSourcesCount}',
+                              ),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              AppStrings.t(
+                                'التخصصات الضعيفة التغطية: ${cov.weakTopics.length} | التقييمات المسجلة: ${evalSummary.length} | الأخطاء المصنفة: ${errorCounts.values.fold<int>(0, (a, b) => a + b)}',
+                                'Weak Topics: ${cov.weakTopics.length} | Evaluated Specialties: ${evalSummary.length} | Classified Errors: ${errorCounts.values.fold<int>(0, (a, b) => a + b)}',
+                              ),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            const SizedBox(height: 8),
+                            for (final t in cov.topicBreakdown.take(8))
+                              Text(
+                                '• ${t.labelAr}: ${t.recordCount} ${t.isWeakCoverage ? "⚠️" : "✓"}',
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                          ],
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: Text(AppStrings.t('إغلاق', 'Close')),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
+              _tile(
+                context,
                 Icons.picture_as_pdf_outlined,
                 AppStrings.t('تصدير ملخص زيارة الطبيب (PDF)', 'Export Doctor Visit Brief (PDF)'),
                 AppStrings.t('تصدير', 'Export'),
@@ -726,6 +830,53 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<String?> _promptBackupPassphrase(
+    BuildContext context, {
+    required bool isExport,
+  }) async {
+    final ctrl = TextEditingController();
+    String? err;
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Text(
+            isExport
+                ? AppStrings.t('كلمة مرور تشفير النسخة الاحتياطية', 'Backup Encryption Passphrase')
+                : AppStrings.t('فك تشفير النسخة الاحتياطية', 'Decrypt Backup File'),
+          ),
+          content: TextField(
+            controller: ctrl,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: AppStrings.t('أدخل كلمة المرور (4 أحرف على الأقل)', 'Enter passphrase (min 4 chars)'),
+              errorText: err,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, null),
+              child: Text(AppStrings.t('إلغاء', 'Cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final v = ctrl.text.trim();
+                if (v.length < 4) {
+                  setDlg(() => err = AppStrings.t('يجب أن تكون كلمة المرور 4 أحرف على الأقل', 'Minimum 4 characters required'));
+                  return;
+                }
+                Navigator.pop(ctx, v);
+              },
+              child: Text(AppStrings.t('تأكيد', 'Confirm')),
+            ),
+          ],
+        ),
       ),
     );
   }

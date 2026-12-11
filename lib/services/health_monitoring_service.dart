@@ -44,6 +44,37 @@ class VitalReadingRecord {
     }
     return '${primaryValue.toStringAsFixed(1)} $unit';
   }
+
+  Map<String, dynamic> toJson() => {
+        'type': type.name,
+        'primaryValue': primaryValue,
+        'secondaryValue': secondaryValue,
+        'unit': unit,
+        'recordedAt': recordedAt.toIso8601String(),
+        'note': note,
+      };
+
+  factory VitalReadingRecord.fromJson(Map<String, dynamic> json) {
+    final typeName = (json['type'] ?? '').toString();
+    final matchedType = VitalMetricType.values.firstWhere(
+      (e) => e.name == typeName,
+      orElse: () => VitalMetricType.bloodPressure,
+    );
+    return VitalReadingRecord(
+      type: matchedType,
+      primaryValue: (json['primaryValue'] is num)
+          ? (json['primaryValue'] as num).toDouble()
+          : double.tryParse(json['primaryValue']?.toString() ?? '') ?? 0.0,
+      secondaryValue: (json['secondaryValue'] is num)
+          ? (json['secondaryValue'] as num).toDouble()
+          : double.tryParse(json['secondaryValue']?.toString() ?? ''),
+      unit: (json['unit'] ?? '').toString(),
+      recordedAt:
+          DateTime.tryParse((json['recordedAt'] ?? '').toString()) ??
+              DateTime.now(),
+      note: json['note']?.toString(),
+    );
+  }
 }
 
 class VitalTrendReport {
@@ -68,9 +99,9 @@ class VitalTrendReport {
   });
 }
 
-/// نظام المتابعة الصحية الزمنية للقياسات الحيوية (HealthMonitoringService — MEDIQ AI v2.5.0)
+/// نظام المتابعة الصحية الزمنية للقياسات الحيوية (HealthMonitoringService — MEDIQ AI v2.7.0 / v3.0.0)
 /// يتابع الضغط والسكر والوزن والنبض والحرارة والأكسجين، يكشف الاتجاهات والقيم غير المعتادة
-/// دون إصدار تشخيص طبي تلقائي، ويولّد ملخصاً منظماً لزيارة الطبيب.
+/// دون إصدار تشخيص طبي تلقائي، ويولّد ملخصاً منظماً لزيارة الطبيب مع حفظ محلي كامل.
 class HealthMonitoringService {
   HealthMonitoringService._();
   static final HealthMonitoringService instance = HealthMonitoringService._();
@@ -83,6 +114,19 @@ class HealthMonitoringService {
 
   void recordReading(VitalReadingRecord reading) {
     _readings.add(reading);
+    _readings.sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+  }
+
+  List<Map<String, dynamic>> exportToJsonList() =>
+      _readings.map((r) => r.toJson()).toList();
+
+  void importFromJsonList(List<dynamic> rawList) {
+    _readings.clear();
+    for (final item in rawList) {
+      if (item is Map) {
+        _readings.add(VitalReadingRecord.fromJson(Map<String, dynamic>.from(item)));
+      }
+    }
     _readings.sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
   }
 

@@ -64,6 +64,28 @@ class EvidenceAssessment {
     required this.updatedAt,
     required this.hasLowEvidenceWarning,
   });
+
+  String get sufficiencyLabelAr {
+    switch (sufficiency) {
+      case EvidenceSufficiency.strong:
+        return 'قوية';
+      case EvidenceSufficiency.moderate:
+        return 'متوسطة';
+      case EvidenceSufficiency.insufficient:
+        return 'غير كافية';
+    }
+  }
+
+  String get sufficiencyLabelEn {
+    switch (sufficiency) {
+      case EvidenceSufficiency.strong:
+        return 'Strong';
+      case EvidenceSufficiency.moderate:
+        return 'Moderate';
+      case EvidenceSufficiency.insufficient:
+        return 'Insufficient';
+    }
+  }
 }
 
 class VerificationResult {
@@ -208,8 +230,8 @@ class EvidenceVerifierService {
         : '';
 
     return inEnglish
-        ? '📚 **Evidence Basis:** ${assessment.primarySource} | **Updated:** ${assessment.updatedAt} | **Relevance:** ${assessment.relevancePercent}%$warnLine'
-        : '📚 **توثيق الدليل الطبي:** ${assessment.primarySource} | **التحديث:** ${assessment.updatedAt} | **درجة الارتباط:** ${assessment.relevancePercent}%$warnLine';
+        ? '📚 **Evidence Basis:** ${assessment.primarySource} | **Sufficiency:** ${assessment.sufficiencyLabelEn} | **Updated:** ${assessment.updatedAt} | **Relevance:** ${assessment.relevancePercent}%$warnLine'
+        : '📚 **توثيق الدليل الطبي:** ${assessment.primarySource} | **كفاية الأدلة:** ${assessment.sufficiencyLabelAr} | **التحديث:** ${assessment.updatedAt} | **درجة الارتباط:** ${assessment.relevancePercent}%$warnLine';
   }
 
   static final RegExp _absolutistClaimRx = RegExp(
@@ -368,4 +390,37 @@ class EvidenceVerifierService {
         : 'أقرب سجل محلي حقق تطابقاً دلالياً منخفضاً ($topSim%) دون تطابق سريري كافٍ.';
   }
 
+
+  /// التمييز بين المعلومات المؤكدة المدعومة بالمصادر والاحتمالات السريرية غير المؤكدة (v2.6.0)
+  static ({List<String> confirmedFacts, List<String> possibilities, List<String> unsupportedClaims})
+      distinguishConfirmedVsPossible({
+    required String draftAnswer,
+    required List<RetrievedMedicalChunk> evidenceChunks,
+  }) {
+    final audit = decomposeAndVerifyClaims(
+      draftAnswer: draftAnswer,
+      evidenceChunks: evidenceChunks,
+    );
+    final possibilityRx = RegExp(
+      r'(?:قد\s+|ربما|يحتمل|احتمال|ممكن|might|may|possible|possibly|could\s+be)',
+      caseSensitive: false,
+    );
+    final confirmed = <String>[];
+    final possible = <String>[];
+    final unsupported = <String>[];
+    for (final c in audit.claims) {
+      if (c.status == ClaimStatus.unsupported || c.status == ClaimStatus.contradicted) {
+        unsupported.add(c.claim);
+      } else if (possibilityRx.hasMatch(c.claim) || c.status == ClaimStatus.needsSource) {
+        possible.add(c.claim);
+      } else {
+        confirmed.add(c.claim);
+      }
+    }
+    return (
+      confirmedFacts: confirmed,
+      possibilities: possible,
+      unsupportedClaims: unsupported,
+    );
+  }
 }

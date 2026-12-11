@@ -5,6 +5,10 @@ import '../data/database/mediq_database.dart';
 import '../services/drug_interaction_service.dart';
 import '../data/initial_medical_data.dart';
 import '../services/health_profile_service.dart';
+import '../services/health_monitoring_service.dart';
+import '../services/medical_quality_evaluation_service.dart';
+import '../services/medication_management_service.dart';
+import '../services/personal_health_profile_service.dart';
 import '../services/hybrid_rag_engine.dart';
 import '../services/knowledge_update_service.dart';
 import '../services/lab_trend_service.dart';
@@ -120,6 +124,51 @@ class AppController extends ChangeNotifier {
         } catch (_) {}
       }
 
+      // Load v3.0.0 operating mode, extended profile, monitoring readings & managed medications
+      final savedOpMode = settings['operating_mode'];
+      if (savedOpMode == MediqOperatingMode.healthProfile.name) {
+        PersonalHealthProfileService.instance.setOperatingMode(MediqOperatingMode.healthProfile);
+      } else {
+        PersonalHealthProfileService.instance.setOperatingMode(MediqOperatingMode.educational);
+      }
+      final savedExtProfile = settings['extended_health_profile_json'];
+      if (savedExtProfile != null && savedExtProfile.trim().isNotEmpty) {
+        try {
+          final parsed = ExtendedPersonalHealthProfile.fromJson(
+            Map<String, dynamic>.from(jsonDecode(savedExtProfile) as Map),
+          );
+          PersonalHealthProfileService.instance.updateProfile(
+            parsed.copyWith(baseProfile: healthProfile),
+          );
+        } catch (_) {
+          PersonalHealthProfileService.instance.updateProfile(
+            ExtendedPersonalHealthProfile(baseProfile: healthProfile),
+          );
+        }
+      } else {
+        PersonalHealthProfileService.instance.updateProfile(
+          ExtendedPersonalHealthProfile(baseProfile: healthProfile),
+        );
+      }
+      final savedReadings = settings['health_monitoring_readings_json'];
+      if (savedReadings != null && savedReadings.trim().isNotEmpty) {
+        try {
+          HealthMonitoringService.instance.importFromJsonList(jsonDecode(savedReadings) as List);
+        } catch (_) {}
+      }
+      final savedManagedMeds = settings['managed_medications_json'];
+      final savedDoseLogs = settings['medication_dose_logs_json'];
+      if (savedManagedMeds != null && savedManagedMeds.trim().isNotEmpty) {
+        try {
+          MedicationManagementService.instance.importFromJson(
+            medications: jsonDecode(savedManagedMeds) as List,
+            doseLogs: (savedDoseLogs != null && savedDoseLogs.trim().isNotEmpty)
+                ? (jsonDecode(savedDoseLogs) as List)
+                : const [],
+          );
+        } catch (_) {}
+      }
+
       final savedChats = await MediqDatabase.instance.loadSavedConversations();
       chats.clear();
       if (savedChats.isNotEmpty) {
@@ -183,6 +232,19 @@ class AppController extends ChangeNotifier {
       topic: topic,
       helpful: isPositive,
     );
+    MedicalQualityEvaluationService.instance.recordUserFeedback(
+      queryId: messageId,
+      query: query,
+      isCorrect: isPositive,
+      reason: note.isEmpty ? null : note,
+    );
+    if (!isPositive) {
+      await MediqDatabase.instance.logClinicalError(
+        category: 'userReportedError',
+        specialty: topic,
+        reason: note.isEmpty ? 'user_marked_unhelpful' : note,
+      );
+    }
   }
 
   /// فحص التداخلات الدوائية بين جميع أدوية المستخدم المسجّلة في قائمته
@@ -233,9 +295,69 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  MediqOperatingMode get operatingMode => PersonalHealthProfileService.instance.operatingMode;
+  ExtendedPersonalHealthProfile get extendedHealthProfile => PersonalHealthProfileService.instance.profile;
+
+  Future<void> setOperatingMode(MediqOperatingMode mode) async {
+    PersonalHealthProfileService.instance.setOperatingMode(mode);
+    await MediqDatabase.instance.setSetting('operating_mode', mode.name);
+    MedicalRagService.clearAnswerCache();
+    notifyListeners();
+  }
+
+  Future<void> setAllowProfileInChat(bool allow) async {
+    final updated = PersonalHealthProfileService.instance.profile.copyWith(allowUseInChat: allow);
+    await saveExtendedHealthProfile(updated);
+  }
+
+  Future<void> saveExtendedHealthProfile(ExtendedPersonalHealthProfile updated) async {
+    PersonalHealthProfileService.instance.updateProfile(updated);
+    await MediqDatabase.instance.setSetting(
+      'extended_health_profile_json',
+      jsonEncode(updated.toJson()),
+    );
+    MedicalRagService.clearAnswerCache();
+    notifyListeners();
+  }
+
+  Future<void> persistHealthMonitoring() async {
+    await MediqDatabase.instance.setSetting(
+      'health_monitoring_readings_json',
+      jsonEncode(HealthMonitoringService.instance.exportToJsonList()),
+    );
+    notifyListeners();
+  }
+
+  Future<void> persistManagedMedications() async {
+    await MediqDatabase.instance.setSetting(
+      'managed_medications_json',
+      jsonEncode(MedicationManagementService.instance.exportMedicationsJson()),
+    );
+    await MediqDatabase.instance.setSetting(
+      'medication_dose_logs_json',
+      jsonEncode(MedicationManagementService.instance.exportDoseLogsJson()),
+    );
+    notifyListeners();
+  }
+
+  MedicationSafetyCheckResult auditMedicationSafety() {
+    return MedicationManagementService.instance.auditMedicationSafety(
+      profile: healthProfile,
+      inEnglish: !isArabic,
+    );
+  }
+
   Future<void> saveHealthProfile(SmartHealthProfile profile) async {
     await HealthProfileService.instance.save(profile);
     healthProfile = profile;
+    final updatedExt = PersonalHealthProfileService.instance.profile.copyWith(
+      baseProfile: profile,
+    );
+    PersonalHealthProfileService.instance.updateProfile(updatedExt);
+    await MediqDatabase.instance.setSetting(
+      'extended_health_profile_json',
+      jsonEncode(updatedExt.toJson()),
+    );
     MedicalRagService.clearAnswerCache();
     notifyListeners();
   }

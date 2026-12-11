@@ -3,6 +3,9 @@ import '../../controllers/app_controller.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../widgets/mediq_common_widgets.dart';
 import '../../widgets/mediq_logo.dart';
+import '../../services/pdf_export_service.dart';
+import '../../services/personal_health_profile_service.dart';
+import '../../widgets/health_profile_sheet.dart';
 
 class HomeScreen extends StatelessWidget {
   final Function(Map<String, dynamic>) onOpenChat;
@@ -69,6 +72,8 @@ class HomeScreen extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   children: [
                     const OfflineStatusBanner(),
+                    const SizedBox(height: 12),
+                    _buildHealthOverviewCard(context, isDark),
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
@@ -305,6 +310,155 @@ class HomeScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildHealthOverviewCard(BuildContext context, bool isDark) {
+    final isHealthMode = appController.operatingMode == MediqOperatingMode.healthProfile;
+    final latestVital = appController.vitalsLog.isNotEmpty ? appController.vitalsLog.first : null;
+    final medsCount = appController.medsList.length;
+    final interactions = appController.checkMedsListInteractions();
+
+    return MediqCard(
+      padding: const EdgeInsets.all(14),
+      borderColor: isHealthMode
+          ? const Color(0xFF059669).withOpacity(0.45)
+          : const Color(0xFF0284C7).withOpacity(0.25),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isHealthMode ? Icons.health_and_safety_rounded : Icons.menu_book_rounded,
+                size: 18,
+                color: isHealthMode ? const Color(0xFF059669) : const Color(0xFF0284C7),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  AppStrings.t('لوحة الحالة الصحية ووضع التشغيل', 'Health Status & Operating Mode'),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  label: Text(
+                    AppStrings.t('تثقيفي عام', 'Educational'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  selected: !isHealthMode,
+                  onSelected: (_) => appController.setOperatingMode(MediqOperatingMode.educational),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  label: Text(
+                    AppStrings.t('ملف صحي شخصي', 'Health Profile'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  selected: isHealthMode,
+                  selectedColor: const Color(0xFF059669).withOpacity(0.2),
+                  onSelected: (_) => appController.setOperatingMode(MediqOperatingMode.healthProfile),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (latestVital != null)
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.monitor_heart_outlined, size: 15, color: Color(0xFF0284C7)),
+                  label: Text(
+                    '${latestVital['type']}: ${latestVital['val']}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
+              Chip(
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  interactions.isNotEmpty ? Icons.warning_amber_rounded : Icons.medication_outlined,
+                  size: 15,
+                  color: interactions.isNotEmpty ? const Color(0xFFDC2626) : const Color(0xFF059669),
+                ),
+                label: Text(
+                  AppStrings.t(
+                    'الأدوية: $medsCount${interactions.isNotEmpty ? " (تنبيه تداخل)" : ""}',
+                    'Meds: $medsCount${interactions.isNotEmpty ? " (Alert)" : ""}',
+                  ),
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => showSmartHealthProfileSheet(context),
+                  icon: const Icon(Icons.person_outline_rounded, size: 16),
+                  label: Text(
+                    AppStrings.t('الملف الصحي', 'Health Profile'),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final path = await PdfExportService.exportDoctorVisitHealthSummaryPdf(
+                        isArabic: appController.isArabic,
+                        vitalsLog: appController.vitalsLog,
+                        medsList: appController.medsList,
+                      );
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              AppStrings.t('تم حفظ ملخص زيارة الطبيب PDF ✓', 'Doctor Visit PDF saved ✓'),
+                            ),
+                            action: SnackBarAction(
+                              label: AppStrings.t('مشاركة', 'Share'),
+                              onPressed: () => PdfExportService.sharePdfFile(
+                                path,
+                                isArabic: appController.isArabic,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('PDF error: $e')),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                  label: Text(
+                    AppStrings.t('ملخص للطبيب', 'Doctor PDF'),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

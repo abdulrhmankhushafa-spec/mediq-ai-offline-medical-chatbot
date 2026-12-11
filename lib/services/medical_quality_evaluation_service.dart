@@ -4,6 +4,33 @@ import 'medical_answer_validator.dart';
 import 'medical_intent_classifier.dart';
 import 'medical_query_relevance_guard.dart';
 
+
+/// تصنيف أسباب الأخطاء السريرية المحفوظة محلياً (MEDIQ AI v2.6.0 / v3.0.0)
+enum ClinicalErrorCategory {
+  insufficientEvidence,
+  topicMismatch,
+  foreignTopicIntrusion,
+  unsupportedDosage,
+  diagnosticOverclaim,
+  labContradiction,
+  userReportedError,
+  other,
+}
+
+class ClassifiedClinicalError {
+  final ClinicalErrorCategory category;
+  final MedicalTopicDomain specialty;
+  final String reason;
+  final DateTime recordedAt;
+
+  const ClassifiedClinicalError({
+    required this.category,
+    required this.specialty,
+    required this.reason,
+    required this.recordedAt,
+  });
+}
+
 class AnswerQualityScorecard {
   final String query;
   final MedicalTopicDomain specialty;
@@ -83,14 +110,50 @@ class MedicalQualityEvaluationService {
 
   final List<AnswerQualityScorecard> _history = [];
   final List<UserAnswerFeedbackRecord> _feedbackLogs = [];
+  final List<ClassifiedClinicalError> _classifiedErrors = [];
 
   List<AnswerQualityScorecard> get history => List.unmodifiable(_history);
   List<UserAnswerFeedbackRecord> get feedbackLogs =>
       List.unmodifiable(_feedbackLogs);
+  List<ClassifiedClinicalError> get classifiedErrors =>
+      List.unmodifiable(_classifiedErrors);
 
   void reset() {
     _history.clear();
     _feedbackLogs.clear();
+    _classifiedErrors.clear();
+  }
+
+  ClinicalErrorCategory _classifyFinding(String finding) {
+    if (finding.contains('foreign_topic_intrusion')) {
+      return ClinicalErrorCategory.foreignTopicIntrusion;
+    }
+    if (finding.contains('answer_missing_query_topic') ||
+        finding.contains('intent_not_addressed')) {
+      return ClinicalErrorCategory.topicMismatch;
+    }
+    if (finding.contains('insufficient_evidence') ||
+        finding.contains('all_claims_unsupported')) {
+      return ClinicalErrorCategory.insufficientEvidence;
+    }
+    if (finding.contains('causal_or_diagnostic_overclaim')) {
+      return ClinicalErrorCategory.diagnosticOverclaim;
+    }
+    if (finding.contains('contradicts_user_lab_findings')) {
+      return ClinicalErrorCategory.labContradiction;
+    }
+    if (finding.contains('dosage')) {
+      return ClinicalErrorCategory.unsupportedDosage;
+    }
+    return ClinicalErrorCategory.other;
+  }
+
+  Map<ClinicalErrorCategory, int> getErrorCountsByCategory() {
+    final counts = <ClinicalErrorCategory, int>{};
+    for (final e in _classifiedErrors) {
+      counts[e.category] = (counts[e.category] ?? 0) + 1;
+    }
+    return counts;
   }
 
   /// تقييم إجابة طبية عبر المحاور السبعة الأساسية
@@ -187,6 +250,16 @@ class MedicalQualityEvaluationService {
       findings: findings,
     );
     _history.add(card);
+    if (!card.passed) {
+      for (final f in findings) {
+        _classifiedErrors.add(ClassifiedClinicalError(
+          category: _classifyFinding(f),
+          specialty: classification.topicDomain,
+          reason: f,
+          recordedAt: DateTime.now(),
+        ));
+      }
+    }
     return card;
   }
 
@@ -229,6 +302,14 @@ class MedicalQualityEvaluationService {
       recordedAt: DateTime.now(),
     );
     _feedbackLogs.add(rec);
+    if (!isCorrect) {
+      _classifiedErrors.add(ClassifiedClinicalError(
+        category: ClinicalErrorCategory.userReportedError,
+        specialty: cls.topicDomain,
+        reason: reason ?? 'user_reported_incorrect',
+        recordedAt: rec.recordedAt,
+      ));
+    }
     return rec;
   }
 

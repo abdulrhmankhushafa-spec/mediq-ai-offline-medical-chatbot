@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart' as crypto_hash;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 import '../../services/knowledge_update_service.dart';
+import '../../services/local_auth_service.dart';
 import '../../services/semantic_embedder_service.dart';
 
 /// مدير قاعدة البيانات المحلية (SQLite 3 + FTS5 + 384d Embeddings)
@@ -17,7 +19,7 @@ class MediqDatabase {
   Database? _db;
   Future<Database>? _initFuture;
   static const String _dbFileName = 'mediq_knowledge.db';
-  static const String _bundledKbSyncVersion = '2.0.0';
+  static const String _bundledKbSyncVersion = '2026.3';
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -78,30 +80,52 @@ class MediqDatabase {
           created_at TEXT NOT NULL
         )
       ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS clinical_error_logs (
+          id TEXT PRIMARY KEY,
+          category TEXT NOT NULL,
+          specialty TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at)');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC)');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_mk_category ON medical_knowledge(category)');
     } catch (_) {}
 
-    // Auto-sync newly bundled KB records on APK upgrade without losing user chats!
+    // Auto-sync newly bundled KB records using real version + SHA-256 fingerprint without losing user chats!
     if (existed) {
       try {
-        final rows = await db.query(
+        final data = await rootBundle.load('assets/knowledge/$_dbFileName');
+        final bundledBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+        final bundledSha = crypto_hash.sha256.convert(bundledBytes).toString();
+
+        final verRows = await db.query(
           'settings',
           where: 'key = ?',
           whereArgs: ['bundled_kb_sync_version'],
           limit: 1,
         );
-        final lastSynced = rows.isNotEmpty ? rows.first['value']?.toString() : null;
-        if (lastSynced != _bundledKbSyncVersion) {
-          await _syncNewBundledRecords(db, dir.path);
+        final shaRows = await db.query(
+          'settings',
+          where: 'key = ?',
+          whereArgs: ['bundled_kb_sha256'],
+          limit: 1,
+        );
+        final lastSynced = verRows.isNotEmpty ? verRows.first['value']?.toString() : null;
+        final lastSha = shaRows.isNotEmpty ? shaRows.first['value']?.toString() : null;
+        if (lastSynced != _bundledKbSyncVersion || lastSha != bundledSha) {
+          await _syncNewBundledRecords(db, dir.path, bundledBytes: bundledBytes);
+          final now = DateTime.now().toUtc().toIso8601String();
           await db.insert(
             'settings',
-            {
-              'key': 'bundled_kb_sync_version',
-              'value': _bundledKbSyncVersion,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            },
+            {'key': 'bundled_kb_sync_version', 'value': _bundledKbSyncVersion, 'updated_at': now},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          await db.insert(
+            'settings',
+            {'key': 'bundled_kb_sha256', 'value': bundledSha, 'updated_at': now},
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         }
@@ -111,12 +135,21 @@ class MediqDatabase {
     return db;
   }
 
-  Future<void> _syncNewBundledRecords(Database liveDb, String dirPath) async {
+  Future<void> _syncNewBundledRecords(
+    Database liveDb,
+    String dirPath, {
+    Uint8List? bundledBytes,
+  }) async {
     final tmpPath = p.join(dirPath, 'mediq_bundled_sync_tmp.db');
     Database? srcDb;
     try {
-      final data = await rootBundle.load('assets/knowledge/$_dbFileName');
-      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final Uint8List bytes;
+      if (bundledBytes != null) {
+        bytes = bundledBytes;
+      } else {
+        final data = await rootBundle.load('assets/knowledge/$_dbFileName');
+        bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      }
       await File(tmpPath).writeAsBytes(bytes, flush: true);
       srcDb = await openDatabase(tmpPath, readOnly: true);
 
@@ -814,5 +847,37 @@ class MediqDatabase {
     if (diff.inMinutes < 60) return 'منذ ${diff.inMinutes} دقيقة';
     if (diff.inHours < 24) return 'منذ ${diff.inHours} ساعة';
     return 'منذ ${diff.inDays} يوم';
+  }
+
+  /// تسجيل خطأ سريري مصنّف محلياً مع تنقية أي بيانات صحية خاصة قبل الحفظ (v3.0.0)
+  Future<void> logClinicalError({
+    required String category,
+    required String specialty,
+    required String reason,
+  }) async {
+    try {
+      final db = await database;
+      final redacted = LocalAuthService.redactMedicalContentForLogs(reason);
+      await db.insert(
+        'clinical_error_logs',
+        {
+          'id': 'err_${DateTime.now().microsecondsSinceEpoch}',
+          'category': category,
+          'specialty': specialty,
+          'reason': redacted,
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> getClinicalErrorLogs({int limit = 50}) async {
+    try {
+      final db = await database;
+      return db.query('clinical_error_logs', orderBy: 'created_at DESC', limit: limit);
+    } catch (_) {
+      return const [];
+    }
   }
 }

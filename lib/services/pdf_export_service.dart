@@ -5,7 +5,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'health_monitoring_service.dart';
 import 'health_profile_service.dart';
+import 'medication_management_service.dart';
+import 'personal_health_profile_service.dart';
 import 'lab_trend_service.dart';
 
 /// خدمة تصدير المحادثات وتقارير الفحوصات وملخص زيارة الطبيب إلى PDF يدعم العربية والإنجليزية محلياً
@@ -282,5 +285,121 @@ class PdfExportService {
           ? 'ملخص التقرير الطبي — MEDIQ AI'
           : 'Medical Summary Report — MEDIQ AI',
     );
+  }
+
+  /// تصدير ملخص صحي شامل لزيارة الطبيب (الملف الصحي + القياسات الحيوية + الأدوية + أحدث التحاليل)
+  static Future<String> exportDoctorVisitHealthSummaryPdf({
+    required bool isArabic,
+    List<Map<String, dynamic>> vitalsLog = const [],
+    List<Map<String, dynamic>> medsList = const [],
+  }) async {
+    final regularData = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
+    final boldData = await rootBundle.load('assets/fonts/NotoSansArabic-Bold.ttf');
+    final fallbackData = await rootBundle.load('assets/fonts/DejaVuSans.ttf');
+    final fontReg = pw.Font.ttf(regularData);
+    final fontBold = pw.Font.ttf(boldData);
+    final fontFallback = pw.Font.ttf(fallbackData);
+
+    final profile = await HealthProfileService.instance.load();
+    final extProfile = PersonalHealthProfileService.instance.profile;
+    await LabTrendService.instance.load();
+    final monitoringSummary = HealthMonitoringService.instance.generateDoctorVisitSummary(
+      inEnglish: !isArabic,
+    );
+    final managedMeds = MedicationManagementService.instance.medications;
+
+    final doc = pw.Document(
+      theme: pw.ThemeData.withFont(
+        base: fontReg,
+        bold: fontBold,
+        fontFallback: [fontFallback],
+      ),
+    );
+
+    final now = DateTime.now();
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        textDirection: isArabic ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+        margin: const pw.EdgeInsets.all(28),
+        build: (context) => [
+          pw.Text(
+            _sanitizeForPdf(
+              isArabic
+                  ? 'MEDIQ AI v3.0.0 — ملخص الملف الصحي لزيارة الطبيب'
+                  : 'MEDIQ AI v3.0.0 — Personal Health Summary for Doctor Visit',
+            ),
+            style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 6),
+          pw.Text(
+            _sanitizeForPdf(
+              isArabic
+                  ? 'تاريخ التقرير: $dateStr | سجل متابعة شخصي محلي — لا يُعد تشخيصاً طبياً'
+                  : 'Report Date: $dateStr | Offline Personal Log — Not a Medical Diagnosis',
+            ),
+            style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
+          ),
+          pw.Divider(),
+          pw.SizedBox(height: 8),
+          pw.Text(
+            _sanitizeForPdf(isArabic ? '1. الملخص الصحي الشخصي' : '1. Personal Health Profile'),
+            style: pw.TextStyle(fontSize: 12.5, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(
+            _sanitizeForPdf(
+              profile.compactPromptNote(inEnglish: !isArabic).isNotEmpty
+                  ? profile.compactPromptNote(inEnglish: !isArabic)
+                  : (isArabic ? 'لم يتم إدخال بيانات ملف صحي بعد.' : 'No health profile entered yet.'),
+            ),
+            style: const pw.TextStyle(fontSize: 10.5),
+          ),
+          if (extProfile.pastSurgeries.isNotEmpty)
+            pw.Text(
+              _sanitizeForPdf(
+                isArabic
+                    ? 'عمليات سابقة: ${extProfile.pastSurgeries.join("، ")}'
+                    : 'Past surgeries: ${extProfile.pastSurgeries.join(", ")}',
+              ),
+              style: const pw.TextStyle(fontSize: 10.5),
+            ),
+          pw.SizedBox(height: 10),
+          pw.Text(
+            _sanitizeForPdf(isArabic ? '2. القياسات الحيوية والاتجاهات' : '2. Vital Signs & Trends'),
+            style: pw.TextStyle(fontSize: 12.5, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(_sanitizeForPdf(monitoringSummary), style: const pw.TextStyle(fontSize: 10)),
+          for (final v in vitalsLog.take(8))
+            pw.Text(
+              _sanitizeForPdf('- ${v['type'] ?? ''}: ${v['val'] ?? ''} (${v['date'] ?? ''})'),
+              style: const pw.TextStyle(fontSize: 10),
+            ),
+          pw.SizedBox(height: 10),
+          pw.Text(
+            _sanitizeForPdf(isArabic ? '3. الأدوية والجرعات الموصوفة' : '3. Prescribed Medications'),
+            style: pw.TextStyle(fontSize: 12.5, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          for (final m in managedMeds)
+            pw.Text(
+              _sanitizeForPdf('- ${m.tradeName} (${m.activeIngredient}): ${m.prescribedDose}'),
+              style: const pw.TextStyle(fontSize: 10),
+            ),
+          for (final m in medsList.take(10))
+            pw.Text(
+              _sanitizeForPdf('- ${m['name'] ?? ''} | ${m['time'] ?? ''}'),
+              style: const pw.TextStyle(fontSize: 10),
+            ),
+        ],
+      ),
+    );
+
+    final bytes = await doc.save();
+    return _savePdfBytes(bytes, 'MEDIQ_Health_Visit_Summary');
   }
 }

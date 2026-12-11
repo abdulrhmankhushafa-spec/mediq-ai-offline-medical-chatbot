@@ -242,16 +242,20 @@ class ConversationContextService {
     final parts = <String>[message];
     if (isolated.effectiveTopic != null && isolated.effectiveTopic!.isNotEmpty) {
       parts.add(isolated.effectiveTopic!);
-    } else if (ctx.knownConditions.isNotEmpty) {
-      parts.add(ctx.knownConditions.first);
     }
     if (isContextDependentFollowUp(sessionId, message)) {
-      if (ctx.currentSymptoms.isNotEmpty) {
+      if (ctx.knownConditions.isNotEmpty && !parts.contains(ctx.knownConditions.first)) {
+        parts.add(ctx.knownConditions.first);
+      }
+      if (ctx.currentSymptoms.isNotEmpty && !parts.contains(ctx.currentSymptoms.first)) {
         parts.add(ctx.currentSymptoms.first);
       }
-      if (ctx.mentionedMedications.isNotEmpty) {
+      if (ctx.mentionedMedications.isNotEmpty && !parts.contains(ctx.mentionedMedications.first)) {
         parts.add(ctx.mentionedMedications.first);
       }
+    } else if ((isolated.effectiveTopic == null || isolated.effectiveTopic!.isEmpty) &&
+        ctx.knownConditions.isNotEmpty) {
+      parts.add(ctx.knownConditions.first);
     }
     return parts.join(' ');
   }

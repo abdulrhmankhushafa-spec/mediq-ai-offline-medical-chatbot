@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
 import '../core/constants/security_keys.dart';
 import '../data/database/mediq_database.dart';
+import 'medical_knowledge_governance_service.dart';
 
 class KnowledgeUpdateResult {
   final bool success;
@@ -177,6 +178,13 @@ class KnowledgeUpdateService {
         signatureHex: sigHex,
         sources: sources,
         records: records,
+      );
+
+      MedicalKnowledgeGovernanceService.instance.recordKnowledgeUpdate(
+        packageVersion: version,
+        signatureVerified: true,
+        recordsCount: added,
+        note: notes,
       );
 
       return KnowledgeUpdateResult(
