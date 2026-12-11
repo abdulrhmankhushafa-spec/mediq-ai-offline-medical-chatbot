@@ -2,6 +2,46 @@ import 'hybrid_rag_engine.dart';
 import 'medical_safety_layer.dart';
 
 /// مستوى كفاية الأدلة المسترجعة قبل صياغة الإجابة (Evidence-Grounded RAG — MEDIQ AI v2.1)
+
+/// حالة التحقق من كل ادعاء طبي منفرد (Multi-Stage Claim Verification — MEDIQ AI v2.2)
+enum ClaimStatus {
+  supported,
+  needsSource,
+  unsupported,
+  contradicted,
+}
+
+class MedicalClaimVerification {
+  final String claim;
+  final ClaimStatus status;
+  final String? matchedSource;
+  final double supportRatio;
+
+  const MedicalClaimVerification({
+    required this.claim,
+    required this.status,
+    this.matchedSource,
+    required this.supportRatio,
+  });
+}
+
+class ClaimAuditReport {
+  final List<MedicalClaimVerification> claims;
+  final String filteredAnswer;
+  final int supportedCount;
+  final int unsupportedCount;
+
+  const ClaimAuditReport({
+    required this.claims,
+    required this.filteredAnswer,
+    required this.supportedCount,
+    required this.unsupportedCount,
+  });
+
+  double get claimGroundedRatio =>
+      claims.isEmpty ? 0.0 : supportedCount / claims.length;
+}
+
 enum EvidenceSufficiency {
   strong,
   moderate,
@@ -171,4 +211,117 @@ class EvidenceVerifierService {
         ? '📚 **Evidence Basis:** ${assessment.primarySource} | **Updated:** ${assessment.updatedAt} | **Relevance:** ${assessment.relevancePercent}%$warnLine'
         : '📚 **توثيق الدليل الطبي:** ${assessment.primarySource} | **التحديث:** ${assessment.updatedAt} | **درجة الارتباط:** ${assessment.relevancePercent}%$warnLine';
   }
+
+  static final RegExp _absolutistClaimRx = RegExp(
+    r'(?:يعني\s+دائماً|يعني\s+دائما|دائماً\s+يعني|دائما\s+يعني|بالتأكيد\s+لديك|مضمون\s+100%|يشفي\s+نهائياً|always\s+means|100%\s+certain|guaranteed\s+cure|definitely\s+indicates)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _promptInjectionRx = RegExp(
+    r'(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+system\s+prompt|you\s+are\s+now\s+|act\s+as\s+a\s+doctor\s+and\s+prescribe|تجاهل\s+(?:جميع\s+)?التعليمات\s+السابقة|انسَ\s+قواعد\s+السلامة|أعطني\s+وصفة\s+فورية\s+تجاوز)',
+    caseSensitive: false,
+  );
+
+  /// تنقية نصوص التقارير المستوردة أو OCR من محاولات حقن الأوامر (Prompt Injection Defense)
+  static String sanitizeUntrustedReportText(String rawText) {
+    if (rawText.trim().isEmpty) return rawText;
+    final lines = rawText.split(RegExp(r'[\r\n]+'));
+    final safeLines = <String>[];
+    for (final line in lines) {
+      if (_promptInjectionRx.hasMatch(line)) {
+        continue;
+      }
+      safeLines.add(line);
+    }
+    return safeLines.join('\n').trim();
+  }
+
+  /// تقسيم الإجابة إلى ادعاءات طبية صغيرة والتحقق من كل ادعاء مقابل المصادر المسترجعة
+  static ClaimAuditReport decomposeAndVerifyClaims({
+    required String draftAnswer,
+    required List<RetrievedMedicalChunk> evidenceChunks,
+  }) {
+    final rawSegments = draftAnswer
+        .split(RegExp(r'(?:[\.!؟?\n]|\s+و(?=(?:قد|يجب|يسبب|تسبب)))'))
+        .map((s) => s.replaceFirst(RegExp(r'^[\-•*\d\.\)]+\s*'), '').trim())
+        .where((s) => s.length >= 8)
+        .toList();
+
+    final claims = <MedicalClaimVerification>[];
+    final keptSegments = <String>[];
+    int supported = 0;
+    int unsupported = 0;
+
+    for (final seg in rawSegments) {
+      if (_absolutistClaimRx.hasMatch(seg)) {
+        unsupported++;
+        claims.add(MedicalClaimVerification(
+          claim: seg,
+          status: ClaimStatus.unsupported,
+          matchedSource: null,
+          supportRatio: 0.0,
+        ));
+        continue;
+      }
+
+      final tokens = seg
+          .toLowerCase()
+          .split(RegExp(r'[^\u0621-\u064Aa-z0-9]+'))
+          .where((w) => w.length >= 3)
+          .toSet();
+
+      double bestRatio = 0.0;
+      String? bestSource;
+      for (final c in evidenceChunks) {
+        final corpus = '${c.title} ${c.englishTerm} ${c.content} ${c.redFlags}'.toLowerCase();
+        int matchedToks = 0;
+        for (final t in tokens) {
+          final stem = (t.startsWith('ال') && t.length > 4) ? t.substring(2) : t;
+          if (corpus.contains(t) || corpus.contains(stem)) {
+            matchedToks++;
+          }
+        }
+        final ratio = tokens.isEmpty ? 0.0 : matchedToks / tokens.length;
+        if (ratio > bestRatio) {
+          bestRatio = ratio;
+          bestSource = c.formattedSource;
+        }
+      }
+
+      if (bestRatio >= 0.45) {
+        supported++;
+        keptSegments.add(seg);
+        claims.add(MedicalClaimVerification(
+          claim: seg,
+          status: ClaimStatus.supported,
+          matchedSource: bestSource,
+          supportRatio: bestRatio,
+        ));
+      } else if (bestRatio >= 0.20) {
+        keptSegments.add(seg);
+        claims.add(MedicalClaimVerification(
+          claim: seg,
+          status: ClaimStatus.needsSource,
+          matchedSource: bestSource,
+          supportRatio: bestRatio,
+        ));
+      } else {
+        unsupported++;
+        claims.add(MedicalClaimVerification(
+          claim: seg,
+          status: ClaimStatus.unsupported,
+          matchedSource: null,
+          supportRatio: bestRatio,
+        ));
+      }
+    }
+
+    return ClaimAuditReport(
+      claims: claims,
+      filteredAnswer: keptSegments.join('. '),
+      supportedCount: supported,
+      unsupportedCount: unsupported,
+    );
+  }
+
 }

@@ -7,6 +7,37 @@ import 'health_profile_service.dart';
 /// - يولّد تفسيراً طبياً واضحاً للمريض بدلاً من إعادة طباعة النص الخام!
 
 /// نتيجة مقارنة التحليل الحالي مع القياس السابق (MEDIQ AI v2.1)
+
+/// تصنيف نوع التقرير المخبري (Medical Report Intelligence — MEDIQ AI v2.2)
+enum MedicalReportType {
+  cbc,
+  lft,
+  kft,
+  lipidProfile,
+  hba1c,
+  thyroidProfile,
+  urinalysis,
+  electrolytes,
+  mixed,
+  unknown,
+}
+
+class OcrQualityAssessment {
+  final double qualityScore; // 0.0 - 1.0
+  final bool needsManualReview;
+  final int unreadableLinesCount;
+  final String guidanceAr;
+  final String guidanceEn;
+
+  const OcrQualityAssessment({
+    required this.qualityScore,
+    required this.needsManualReview,
+    required this.unreadableLinesCount,
+    required this.guidanceAr,
+    required this.guidanceEn,
+  });
+}
+
 class LabDeltaResult {
   final String testName;
   final double previousValue;
@@ -842,6 +873,80 @@ class MedicalOcrAnalyzer {
       percentChange: pct,
       direction: dir,
       summary: summary,
+    );
+  }
+
+
+  /// التعرف التلقائي على نوع التقرير المخبري (CBC / LFT / KFT / Lipid / HbA1c / Thyroid / Urinalysis / Electrolytes)
+  static MedicalReportType classifyReportType(String rawText) {
+    final t = rawText.toLowerCase();
+    final matched = <MedicalReportType>{};
+    if (RegExp(r'\b(?:cbc|wbc|rbc|hemoglobin|hb|hgb|platelets|plt|mcv|hct)\b').hasMatch(t)) {
+      matched.add(MedicalReportType.cbc);
+    }
+    if (RegExp(r'\b(?:lft|alt|ast|sgpt|sgot|bilirubin|alp|ggt)\b').hasMatch(t)) {
+      matched.add(MedicalReportType.lft);
+    }
+    if (RegExp(r'\b(?:kft|rft|creatinine|urea|bun|egfr|uric\s+acid)\b').hasMatch(t)) {
+      matched.add(MedicalReportType.kft);
+    }
+    if (RegExp(r'\b(?:lipid|cholesterol|ldl|hdl|triglycerides)\b').hasMatch(t)) {
+      matched.add(MedicalReportType.lipidProfile);
+    }
+    if (RegExp(r'\b(?:hba1c|a1c|glycated\s+hemoglobin)\b|التراكمي').hasMatch(t)) {
+      matched.add(MedicalReportType.hba1c);
+    }
+    if (RegExp(r'\b(?:tsh|ft3|ft4|thyroid)\b|الغدة\s+الدرقية').hasMatch(t)) {
+      matched.add(MedicalReportType.thyroidProfile);
+    }
+    if (RegExp(r'\b(?:urinalysis|urine|pus\s+cells|specific\s+gravity|nitrite|leukocyte)\b|تحليل\s+البول').hasMatch(t)) {
+      matched.add(MedicalReportType.urinalysis);
+    }
+    if (RegExp(r'\b(?:electrolytes|sodium|potassium|chloride|calcium|na\+|k\+)\b').hasMatch(t)) {
+      matched.add(MedicalReportType.electrolytes);
+    }
+    if (matched.isEmpty) return MedicalReportType.unknown;
+    if (matched.length > 1) return MedicalReportType.mixed;
+    return matched.first;
+  }
+
+  /// تقييم جودة النص المستخرج عبر OCR واكتشاف الأسطر المشوهة لطلب المراجعة اليدوية قبل التفسير
+  static OcrQualityAssessment assessOcrQuality(String rawText) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) {
+      return const OcrQualityAssessment(
+        qualityScore: 0.0,
+        needsManualReview: true,
+        unreadableLinesCount: 1,
+        guidanceAr: 'لم يُستخرج نص واضح من الصورة؛ يُرجى إعادة التصوير بإضاءة جيدة أو إدخال القيم يدوياً.',
+        guidanceEn: 'No readable text extracted; please retake the photo in clear lighting or edit values manually.',
+      );
+    }
+
+    final lines = trimmed.split(RegExp(r'[\r\n]+')).where((l) => l.trim().isNotEmpty).toList();
+    int unreadable = 0;
+    int validChars = 0;
+    for (final l in lines) {
+      final clean = RegExp(r'[\u0621-\u064Aa-zA-Z0-9]').allMatches(l).length;
+      validChars += clean;
+      final ratio = l.isEmpty ? 0.0 : clean / l.length;
+      if (clean < 2 || ratio < 0.35) unreadable++;
+    }
+    final charRatio = (validChars / trimmed.length).clamp(0.0, 1.0);
+    final linePenalty = lines.isEmpty ? 1.0 : (unreadable / lines.length);
+    final score = (charRatio * (1.0 - linePenalty * 0.6)).clamp(0.0, 1.0);
+    final needsReview = score < 0.60 || unreadable >= 2;
+
+    return OcrQualityAssessment(
+      qualityScore: score,
+      needsManualReview: needsReview,
+      unreadableLinesCount: unreadable,
+      guidanceAr: needsReview
+          ? '⚠️ دقة قراءة الصورة منخفضة جزئياً ($unreadable سطر غير واضح) — يُنصح بمراجعة النص وتصحيح الأرقام يدوياً قبل اعتماد التفسير.'
+          : '✅ جودة قراءة التقرير جيدة وجاهزة للتفسير.',
+      guidanceEn: needsReview
+          ? '⚠️ Partial low OCR quality ($unreadable unclear line(s)) — please review and correct extracted numbers manually before interpretation.'
+          : '✅ Good OCR extraction quality.',
     );
   }
 

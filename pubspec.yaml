@@ -1,7 +1,7 @@
 name: mediq_ai
 description: "MEDIQ AI - Offline Intelligent Medical Chatbot with Verified & Independently Updatable Knowledge Base (Al-Saeeda University Graduation Project 2026-2027)."
 publish_to: 'none'
-version: 2.1.0+21
+version: 2.2.0+22
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

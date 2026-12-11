@@ -4,6 +4,7 @@ import '../core/utils/arabic_normalizer.dart';
 import '../core/utils/medical_dictionary.dart';
 import '../data/database/mediq_database.dart';
 import 'health_profile_service.dart';
+import 'mediq_performance_monitor.dart';
 import 'semantic_embedder_service.dart';
 
 class RetrievedMedicalChunk {
@@ -1454,4 +1455,76 @@ class HybridRagEngine {
       );
     }).toList();
   }
+
+  /// توليد استعلامات متعددة المسارات (Multi-Query Retrieval — MEDIQ AI v2.2)
+  /// يوسّع البحث بالمصطلح الأصلي + المرادفات + الاختصار + المصطلح الإنجليزي دون تغيير معنى السؤال.
+  static List<String> generateMultiQueries(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    final variants = <String>[trimmed];
+    final seen = <String>{ArabicNormalizer.normalizeForSearch(trimmed)};
+
+    void addVariant(String candidate) {
+      final norm = ArabicNormalizer.normalizeForSearch(candidate);
+      if (norm.isNotEmpty && seen.add(norm)) {
+        variants.add(candidate.trim());
+      }
+    }
+
+    final expandedAcronyms = ArabicNormalizer.expandMedicalAcronyms(trimmed);
+    addVariant(expandedAcronyms);
+
+    final dictEntries = MedicalDictionary.matchEntries(trimmed);
+    for (final e in dictEntries.take(2)) {
+      addVariant(e.canonicalAr);
+      addVariant(e.canonicalEn);
+      if (trimmed.contains('أسباب') || trimmed.contains('اسباب') || trimmed.toLowerCase().contains('cause')) {
+        addVariant('أسباب ${e.canonicalAr}');
+      }
+    }
+    return variants;
+  }
+
+  /// بحث متعدد الاستعلامات مع دمج النتائج وإزالة التكرار وإعادة الترتيب السريري
+  Future<HybridSearchResult> searchMultiQuery(
+    String query, {
+    int topK = 5,
+    String? conversationTopic,
+  }) async {
+    final sw = Stopwatch()..start();
+    final queries = generateMultiQueries(query);
+    if (queries.length <= 1) {
+      return search(query, topK: topK, conversationTopic: conversationTopic);
+    }
+
+    final byId = <String, RetrievedMedicalChunk>{};
+    for (final q in queries.take(4)) {
+      final res = await search(q, topK: topK, conversationTopic: conversationTopic);
+      for (final c in res.chunks) {
+        final existing = byId[c.id];
+        if (existing == null || c.rrfScore > existing.rrfScore) {
+          byId[c.id] = c;
+        }
+      }
+    }
+
+    var merged = byId.values.toList()
+      ..sort((a, b) => b.rrfScore.compareTo(a.rrfScore));
+    if (enableReranker && merged.length > 1) {
+      merged = rerankChunks(query, merged);
+    }
+    final top = merged.take(topK).toList();
+    sw.stop();
+    MediqPerformanceMonitor.instance.recordRetrieval(
+      retrievalMs: sw.elapsedMilliseconds,
+      rerankMs: lastRerankLatencyMs,
+      cacheHit: false,
+    );
+    return HybridSearchResult(
+      chunks: top,
+      retrievalLatencyMs: sw.elapsedMilliseconds,
+      isHighConfidence: top.isNotEmpty,
+    );
+  }
+
 }

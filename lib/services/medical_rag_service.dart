@@ -8,6 +8,7 @@ import 'drug_interaction_service.dart';
 import 'health_profile_service.dart';
 import 'conversation_context_service.dart';
 import 'evidence_verifier_service.dart';
+import 'medical_conflict_resolver_service.dart';
 import 'hybrid_rag_engine.dart';
 import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
@@ -1313,7 +1314,11 @@ class MedicalRagService {
             evidenceChunks: searchRes.chunks,
             inEnglish: isEn,
           );
-          llmAnswer = verified.verifiedAnswer;
+          final conflict = MedicalConflictResolverService.detectChunkConflicts(searchRes.chunks);
+          final conflictNote = conflict.hasConflict
+              ? '\n\n${isEn ? conflict.disclosureEn : conflict.disclosureAr}'
+              : '';
+          llmAnswer = '${verified.verifiedAnswer}$conflictNote';
           engineMode = 'local_llm_active';
           if (ocrAnalysis == null && isSafeForStaticEducationalCache(query)) {
             final llmCacheKey = 'llm_${LocalLlmService.instance.detectedModelName}_${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${_normAr(query)}';

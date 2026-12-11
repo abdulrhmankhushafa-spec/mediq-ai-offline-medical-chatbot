@@ -1,4 +1,4 @@
-# MEDIQ AI v2.1.0 — المساعد الطبي الذكي المحلي دون إنترنت
+# MEDIQ AI v2.2.0 — المساعد الطبي الذكي المحلي دون إنترنت
 
 **تصميم وتطوير نظام محادثة طبي ذكي يعمل دون اتصال بالإنترنت مع قاعدة معرفة موثقة وقابلة للتحديث المستقل**  
 *Design and Development of an Offline Intelligent Medical Chatbot with a Verified and Independently Updatable Knowledge Base*
@@ -6,7 +6,7 @@
 بحث تخرج مقدم إلى قسم تقنية المعلومات — كلية الهندسة وتقنية المعلومات — **جامعة السعيدة** (2026–2027)  
 إشراف: **د. صالح العمدي**
 
-## المعمارية والمكونات الفعلية (الإصدار `2.1.0+21` — قاعدة المعرفة `2026.3`)
+## المعمارية والمكونات الفعلية (الإصدار `2.2.0+22` — قاعدة المعرفة `2026.3`)
 
 | المكون | التنفيذ البرمجي في المستودع |
 |---|---|
@@ -18,6 +18,7 @@
 | **طبقة السلامة وتقييم الخطورة (4 مستويات)** | `lib/services/medical_safety_layer.dart` و `lib/services/drug_interaction_service.dart`: تقييم خطورة من 4 مستويات (تثقيفي ← غير طارئ ← عاجل ← طوارئ فورية)، احترام النفي، وتنبيهات التداخلات الدوائية |
 | **قراءة التقارير والتحاليل (OCR عربي + إنجليزي)** | `lib/services/ocr_service.dart` و `lib/services/medical_ocr_analyzer.dart`: ML Kit + مسار عربي احتياطي على Android، وTesseract (`ara+eng`) على Windows، مع استخراج المجال المرجعي للمختبر وحساب التغير عن القياس السابق |
 | **تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519 + SHA-256)** | `lib/services/knowledge_update_service.dart` (مع حظر التراجع لإصدارات أقدم) + أدوات البناء في `tools/knowledge_packager/` |
+| **الذكاء السريري والموثوقية (v2.2.0)** | `lib/services/medical_conflict_resolver_service.dart`, `lib/services/clinical_case_reasoning_service.dart`, `lib/services/medical_clarification_service.dart`, `lib/services/mediq_performance_monitor.dart`: تحقق متعدد المراحل على مستوى الادعاءات، حماية حقن الأوامر في التقارير، سجل المصادر الموثوقة (WHO/NICE/DailyMed/MedlinePlus/CDC)، كشف وحل تعارض المصادر، تحليل الحالات المركبة مع تتبع مصدر كل معلومة، الأسئلة التوضيحية الذكية، البحث متعدد الاستعلامات، تصنيف التقارير وجودة OCR، ومراقبة الأداء المستمرة |
 | **المصادقة المحلية المشفرة** | `lib/services/local_auth_service.dart`: تجزئة **PBKDF2-HMAC-SHA256** (`v3`) مع مقارنة زمنية ثابتة، ترحيل تلقائي للرموز القديمة، وقفل تصاعدي (`30s → 300s`) |
 
 ## التشغيل على Android وWindows
