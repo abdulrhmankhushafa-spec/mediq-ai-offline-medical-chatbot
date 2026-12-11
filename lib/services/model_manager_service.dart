@@ -191,9 +191,9 @@ class ModelManagerService {
       } else if (!enoughRam) {
         compat = ModelCompatibilityStatus.incompatible;
         sumAr =
-            'الذاكرة المتاحة (${availRam!.toStringAsFixed(2)} GB) أقل من المطلوب لتشغيل هذا النموذج (${reqRam.toStringAsFixed(2)} GB).';
+            'الذاكرة المتاحة (${availRam.toStringAsFixed(2)} GB) أقل من المطلوب لتشغيل هذا النموذج (${reqRam.toStringAsFixed(2)} GB).';
         sumEn =
-            'Available RAM (${availRam!.toStringAsFixed(2)} GB) is below required (${reqRam.toStringAsFixed(2)} GB).';
+            'Available RAM (${availRam.toStringAsFixed(2)} GB) is below required (${reqRam.toStringAsFixed(2)} GB).';
       } else if (arch == 'qwen3' && isAndroidTarget) {
         compat = ModelCompatibilityStatus.experimentalOnAndroid;
         sumAr =

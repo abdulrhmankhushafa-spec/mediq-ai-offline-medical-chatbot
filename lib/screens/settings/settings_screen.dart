@@ -4,6 +4,7 @@ import '../../controllers/app_controller.dart';
 import '../../data/database/mediq_database.dart';
 import '../../services/pdf_export_service.dart';
 import '../../core/l10n/app_strings.dart';
+import 'system_health_screen.dart';
 import '../../services/local_auth_service.dart';
 import '../../services/local_backup_service.dart';
 import '../../services/hybrid_rag_engine.dart';
