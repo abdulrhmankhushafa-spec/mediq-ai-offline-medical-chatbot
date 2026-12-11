@@ -42,6 +42,8 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _pendingImagePath;
   final ValueNotifier<String> _streamingPreviewNotifier = ValueNotifier<String>('');
   String? _activeTopic;
+  final List<String> _sessionNegatedTerms = [];
+  final Map<String, int> _feedbackByMsgId = {};
   String? _conversationId;
 
   // Attached photo staged BEFORE sending (editable OCR text + custom question)
@@ -160,7 +162,8 @@ class _ChatScreenState extends State<ChatScreen> {
     return t;
   }
 
-  Future<void> _send([String? preset, bool bypassCache = false]) async {
+  Future<void> _send([String? preset, bool bypassCache = false, String? responseModeOverride]) async {
+    if (_loading) return;
     final typed = (preset ?? _ctrl.text).trim();
     final hasStagedImage = preset == null && _stagedImagePath != null;
 
@@ -204,6 +207,8 @@ class _ChatScreenState extends State<ChatScreen> {
         imagePath: imgPath,
         bypassCache: bypassCache,
         recentLabCards: _collectRecentLabCards(),
+        sessionNegatedTerms: List<String>.from(_sessionNegatedTerms),
+        responseModeOverride: responseModeOverride,
         onStreamUpdate: (partial) {
           if (!mounted) return;
           _streamingPreviewNotifier.value = partial;
@@ -219,6 +224,12 @@ class _ChatScreenState extends State<ChatScreen> {
           _exchanges.add(reply);
           final newTopic = reply['topic']?.toString().trim() ?? '';
           if (newTopic.isNotEmpty) _activeTopic = newTopic;
+          final newNeg = (reply['negatedTerms'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+          for (final n in newNeg) {
+            if (n.isNotEmpty && !_sessionNegatedTerms.contains(n)) {
+              _sessionNegatedTerms.add(n);
+            }
+          }
         });
         _scrollToBottom();
       }
@@ -734,6 +745,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       _exchanges.clear();
                       _conversationId = null;
                       _activeTopic = null;
+                      _sessionNegatedTerms.clear();
                       _stagedImagePath = null;
                       _stagedOcrText = null;
                     });
@@ -795,7 +807,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ? _buildWelcomeView(isDark)
                     : ListView(
                         controller: _scrollCtrl,
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                         children: [
                           ..._exchanges.asMap().entries.map((entry) {
                             final idx = entry.key;
@@ -1138,6 +1150,37 @@ class _ChatScreenState extends State<ChatScreen> {
                 ...labCards.map((c) => _VisualLabCard(card: c, isDark: isDark)),
                 const SizedBox(height: 8),
               ],
+              if ((data['triageLabel']?.toString() ?? '').isNotEmpty && !isEmergency) ...[
+                Builder(builder: (_) {
+                  final level = data['triageLevel']?.toString() ?? 'self_care';
+                  final color = level == 'urgent'
+                      ? const Color(0xFFDC2626)
+                      : (level == 'consult' ? const Color(0xFFD97706) : const Color(0xFF059669));
+                  final icon = level == 'urgent'
+                      ? Icons.emergency_rounded
+                      : (level == 'consult' ? Icons.medical_information_rounded : Icons.check_circle_outline_rounded);
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 7),
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: color.withOpacity(isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: color.withOpacity(0.35)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 13, color: color),
+                        const SizedBox(width: 5),
+                        Text(
+                          data['triageLabel'].toString(),
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
               Container(
                 padding: isEmergency ? const EdgeInsets.all(14) : EdgeInsets.zero,
                 decoration: isEmergency
@@ -1207,6 +1250,59 @@ class _ChatScreenState extends State<ChatScreen> {
                     label: AppStrings.regenerate,
                     isDark: isDark,
                     onTap: () => _send(data['question'].toString(), true),
+                  ),
+                  if ((data['engineMode']?.toString() ?? '') != 'qwen2.5_3b_local' &&
+                      LocalLlmService.instance.isReady &&
+                      !isEmergency)
+                    _miniAction(
+                      icon: Icons.psychology_rounded,
+                      label: AppStrings.t('تفصيل أكثر', 'Deeper AI'),
+                      isDark: isDark,
+                      onTap: () => _send(data['question'].toString(), true, 'detailed'),
+                    ),
+                  if (data['latencyMs'] != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white.withOpacity(0.05) : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        '${(data['engineMode']?.toString() == 'qwen2.5_3b_local') ? '🧠' : '⚡'} ${(((data['latencyMs'] as num?) ?? 0) / 1000.0).toStringAsFixed(2)}s',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white54 : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  InkWell(
+                    onTap: () => setState(() => _feedbackByMsgId[data['id'].toString()] = 1),
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.thumb_up_alt_outlined,
+                        size: 14,
+                        color: _feedbackByMsgId[data['id'].toString()] == 1
+                            ? const Color(0xFF059669)
+                            : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => setState(() => _feedbackByMsgId[data['id'].toString()] = -1),
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.thumb_down_alt_outlined,
+                        size: 14,
+                        color: _feedbackByMsgId[data['id'].toString()] == -1
+                            ? const Color(0xFFDC2626)
+                            : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -1811,7 +1907,7 @@ class _RichMedicalText extends StatelessWidget {
       text: TextSpan(
         style: TextStyle(
           fontSize: isHeading ? 15.5 : 14.5,
-          height: 1.65,
+          height: 1.48,
           fontWeight: isHeading ? FontWeight.w800 : FontWeight.w400,
           color: baseColor,
         ),

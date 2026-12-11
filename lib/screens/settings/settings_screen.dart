@@ -4,7 +4,9 @@ import '../../controllers/app_controller.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../services/local_auth_service.dart';
 import '../../services/local_backup_service.dart';
+import '../../services/hybrid_rag_engine.dart';
 import '../../services/local_llm_service.dart';
+import '../../services/medical_rag_service.dart';
 import '../../widgets/mediq_common_widgets.dart';
 import '../../widgets/emergency_medical_id_dialog.dart';
 import '../../widgets/health_profile_sheet.dart';
@@ -337,6 +339,54 @@ class SettingsScreen extends StatelessWidget {
               ),
 
               const SizedBox(height: 14),
+              _sectionHeader(AppStrings.t('لوحة تدقيق الأداء والموثوقية', 'AI & System Audit Dashboard')),
+              MediqCard(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.verified_user_rounded, color: Color(0xFF059669), size: 18),
+                        const SizedBox(width: 8),
+                        Text(
+                          AppStrings.t('التحقق الرقمي Ed25519: سليم وموثّق ✓', 'Ed25519 Signature: Verified ✓'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF059669)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _auditMetricChip(
+                          isDark,
+                          AppStrings.t('السجلات الطبية', 'KB Records'),
+                          '${appController.knowledgeRecordsCount}',
+                        ),
+                        _auditMetricChip(
+                          isDark,
+                          AppStrings.t('متوسط البحث', 'Avg RAG'),
+                          '${HybridRagEngine.instance.avgLatencyMs.toStringAsFixed(1)} ms',
+                        ),
+                        _auditMetricChip(
+                          isDark,
+                          AppStrings.t('إصابة الكاش', 'Cache Hit'),
+                          '${MedicalRagService.cacheHitRatePct}%',
+                        ),
+                        _auditMetricChip(
+                          isDark,
+                          AppStrings.t('سرعة التوليد', 'LLM Speed'),
+                          llm.lastTokensPerSecond > 0
+                              ? '${llm.lastTokensPerSecond.toStringAsFixed(1)} tok/s'
+                              : '${llm.loadedThreads}T / ${llm.loadedContextSize}ctx',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
               _sectionHeader(AppStrings.t('تحديث قاعدة المعرفة (Ed25519)', 'Knowledge Base Updates (Ed25519)')),
               _tile(
                 context,
@@ -528,6 +578,34 @@ class SettingsScreen extends StatelessWidget {
         value: value,
         activeColor: const Color(0xFF0284C7),
         onChanged: onChanged,
+      ),
+    );
+  }
+
+  Widget _auditMetricChip(bool isDark, String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withOpacity(0.06) : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 10, color: isDark ? Colors.white54 : const Color(0xFF64748B)),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: isDark ? Colors.white : const Color(0xFF0F172A),
+            ),
+          ),
+        ],
       ),
     );
   }

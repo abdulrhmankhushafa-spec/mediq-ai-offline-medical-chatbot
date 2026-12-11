@@ -65,8 +65,41 @@ class ArabicNormalizer {
         .replaceAll('فولترين', 'فولتارين')
         .replaceAll('دكلوفيناك', 'ديكلوفيناك')
         .replaceAll('متفورمين', 'ميتفورمين')
-        .replaceAll('اميبرازول', 'اوميبرازول');
+        .replaceAll('اميبرازول', 'اوميبرازول')
+        // Common mobile keyboard typos in Arabic medical queries
+        .replaceAll('ظغط', 'ضغط')
+        .replaceAll('مغض', 'مغص')
+        .replaceAll('سكرى', 'سكري')
+        .replaceAll('حراراه', 'حراره')
+        .replaceAll(RegExp(r'(?:^|\s)صدع(?=$|\s)'), ' صداع ');
     t = t.replaceAll(_nonWord, ' ');
     return t.replaceAll(_multiSpace, ' ').trim();
+  }
+
+  /// توحيد الأرقام الهندية/العربية والفاصلة العشرية (مثل ١٢٠/٨٠ أو ٣٩٫٥ أو 39,5 -> 39.5)
+  static String normalizeNumbers(String input) {
+    const arabicIndic = '٠١٢٣٤٥٦٧٨٩';
+    const easternIndic = '۰۱۲۳۴۵۶۷۸۹';
+    final buf = StringBuffer();
+    for (int i = 0; i < input.length; i++) {
+      final ch = input[i];
+      final aIdx = arabicIndic.indexOf(ch);
+      if (aIdx != -1) {
+        buf.write(aIdx);
+      } else {
+        final eIdx = easternIndic.indexOf(ch);
+        if (eIdx != -1) {
+          buf.write(eIdx);
+        } else if (ch == '٫') {
+          buf.write('.');
+        } else {
+          buf.write(ch);
+        }
+      }
+    }
+    return buf.toString().replaceAllMapped(
+      RegExp(r'(\d),(\d)'),
+      (m) => '${m.group(1)}.${m.group(2)}',
+    );
   }
 }

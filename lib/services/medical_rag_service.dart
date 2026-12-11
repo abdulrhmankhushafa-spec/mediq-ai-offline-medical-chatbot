@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../core/l10n/app_strings.dart';
+import '../core/utils/arabic_normalizer.dart';
 import 'drug_interaction_service.dart';
 import 'health_profile_service.dart';
 import 'hybrid_rag_engine.dart';
@@ -16,6 +17,9 @@ import 'medical_safety_layer.dart';
 class MedicalRagService {
   static final LinkedHashMap<String, Map<String, dynamic>> _answerCache =
       LinkedHashMap<String, Map<String, dynamic>>();
+  static int totalQueries = 0;
+  static int cacheHits = 0;
+  static int get cacheHitRatePct => totalQueries == 0 ? 0 : ((cacheHits * 100) / totalQueries).round();
   static const int _maxCacheSize = 30;
 
   static void clearAnswerCache() {
@@ -459,7 +463,30 @@ class MedicalRagService {
 
   /// تفسير فوري للقيم الحيوية المدخلة مباشرة في الدردشة (مثل: 160/100، ضغطي 180/110، حرارتي 39.5، سكري 320)
   static String? _interpretStandaloneVitalQuery(String query, bool isEn) {
-    final q = _normAr(query);
+    final q = _normAr(ArabicNormalizer.normalizeNumbers(query));
+
+    // Physiological Plausibility Guard for common mobile typing mistakes
+    final bpTypo = RegExp(r'(?:^|\s)(\d{1,2})\s*/\s*(\d{1,2})(?:$|\s)').firstMatch(q);
+    if (bpTypo != null && RegExp(r'(ضغط|bp|pressure)').hasMatch(q)) {
+      final s = int.tryParse(bpTypo.group(1)!) ?? 0;
+      final d = int.tryParse(bpTypo.group(2)!) ?? 0;
+      if (s >= 8 && s <= 24 && d >= 4 && d <= 15) {
+        return isEn
+            ? 'ℹ️ **Did you mean ${s * 10}/${d * 10} mmHg?** Blood pressure is usually entered in mmHg (e.g., **120/80**). Please re-enter the full reading for an exact assessment.'
+            : 'ℹ️ **هل تقصد ضغط الدم ${s * 10}/${d * 10} ملم زئبق؟** يُكتب قياس الضغط عادةً بالصيغة الكاملة (مثل **120/80**). أعد إدخال القراءة الكاملة لتفسير دقيق.';
+      }
+    }
+    if (RegExp(r'(?:حراره|حرارتي|حرارته|سخونه|temp|fever)').hasMatch(q)) {
+      final tempTypo = RegExp(r'(?:^|\s)(3[5-9]\d|4[0-2]\d)(?:$|\s)').firstMatch(q);
+      if (tempTypo != null) {
+        final raw3 = tempTypo.group(1)!;
+        final suggested = '${raw3.substring(0, 2)}.${raw3.substring(2)}';
+        return isEn
+            ? 'ℹ️ **Possible Typo ($raw3):** Did you mean **$suggested°C**? Please confirm your temperature reading.'
+            : 'ℹ️ **يبدو أن هناك خطأً مطبعياً في الرقم ($raw3):** هل تقصد درجة حرارة **$suggested°م**؟ يرجى تأكيد القراءة.';
+      }
+    }
+
     // Blood Pressure pattern: e.g. "160/100" or "ضغطي 180/110"
     final bpMatch = RegExp(r'(?:^|\s)(\d{2,3})\s*/\s*(\d{2,3})(?:$|\s)').firstMatch(q);
     if (bpMatch != null && (q.contains('ضغط') || q.contains('bp') || q.contains('pressure') || q.split(' ').length <= 3)) {
@@ -577,8 +604,10 @@ class MedicalRagService {
     String responseMode = 'fast', // 'instant' | 'fast' | 'detailed'
     bool bypassCache = false,
     List<Map<String, dynamic>> recentLabCards = const [],
+    List<String> sessionNegatedTerms = const [],
     void Function(String partialText)? onStreamUpdate,
   }) async {
+    totalQueries++;
     final totalSw = Stopwatch()..start();
     // Sanitize and cap overly long queries to protect context window & FTS5
     final rawTrimmed = query.trim();
@@ -831,8 +860,14 @@ class MedicalRagService {
 
     // 0.5 Smart LRU Answer Cache lookup (< 5ms for repeated questions without image)
     final profileFp = HealthProfileService.instance.current.cacheFingerprint;
-    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${intents.join("+")}_${_normAr(query)}';
+    final currentNegated = <String>{
+      ...HybridRagEngine.extractNegatedTerms(query),
+      ...sessionNegatedTerms,
+    }.toList();
+    final negKey = currentNegated.join(',');
+    final cacheKey = '${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${intents.join("+")}_${_normAr(query)}';
     if (!bypassCache && ocrRawText == null && _answerCache.containsKey(cacheKey)) {
+      cacheHits++;
       final cached = Map<String, dynamic>.from(_answerCache[cacheKey]!);
       cached['id'] = 'chat_${DateTime.now().millisecondsSinceEpoch}';
       cached['time'] = isEn ? 'Now' : 'الآن';
@@ -907,12 +942,23 @@ class MedicalRagService {
     final searchRes = await HybridRagEngine.instance.searchMultiSymptom(
       searchQuery,
       conversationTopic: conversationTopic,
+      sessionNegatedTerms: currentNegated,
     );
 
     final hasGroundedMatch = searchRes.isHighConfidence && searchRes.chunks.isNotEmpty;
     final primary = hasGroundedMatch ? searchRes.chunks.first : null;
-    final normalizedQuery = HybridRagEngine.normalizeDialect(query);
+    final positiveForSyndrome = HybridRagEngine.stripNegatedClauses(query);
+    final normalizedQuery = HybridRagEngine.normalizeDialect(positiveForSyndrome);
     final syndromeIntro = ocrAnalysis == null ? _synthesizeSyndromeIntro(normalizedQuery, isEn) : null;
+    final inlineVitalNote = ocrAnalysis == null ? _interpretStandaloneVitalQuery(query, isEn) : null;
+    final duplicateDrugWarnings = DrugInteractionService.findDuplicateActiveIngredients(
+      ocrRawText != null ? '$query\n$ocrRawText' : query,
+      inEnglish: isEn,
+    );
+    final specialPopWarnings = DrugInteractionService.checkSpecialPopulationWarnings(
+      query,
+      inEnglish: isEn,
+    );
 
     // 5. القرار الذكي للسرعة والجودة (الحل النهائي!):
     // - في وضعي «فوري» و«سريع»: إذا لدينا إجابة سريرية موثّقة (قاعدة المعرفة / أعراض متعددة / تحليل فحص مخبري)
@@ -925,15 +971,16 @@ class MedicalRagService {
         syndromeIntro != null ||
         hasGroundedMatch;
 
+    final isClinicalRefinement = HybridRagEngine.isClinicalRefinementQuery(query);
     final isFreeFormFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
-        HybridRagEngine.isFollowUpQuery(query) &&
+        (HybridRagEngine.isFollowUpQuery(query) || isClinicalRefinement) &&
         intent == 'general';
 
     final shouldInvokeLocalLlm = !isInstantOnly &&
         Platform.isAndroid &&
         LocalLlmService.instance.isReady &&
-        (isDetailed || !hasInstantVerifiedAnswer || isFreeFormFollowUp || bypassCache);
+        (isDetailed || !hasInstantVerifiedAnswer || isFreeFormFollowUp || isClinicalRefinement || bypassCache);
 
     final isFollowUpTurn = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
@@ -947,6 +994,22 @@ class MedicalRagService {
             ? '🚨 **Emergency Notice:** If you or someone with you is experiencing these symptoms **right now**, seek emergency care immediately.'
             : '🚨 **تنبيه طوارئ:** إذا كنت أنت أو شخص أمامك يعاني من هذه الأعراض **الآن**، توجّه لأقرب طوارئ أو اتصل بالإسعاف فوراً.',
       );
+      instantBuf.writeln();
+    }
+    if (inlineVitalNote != null) {
+      instantBuf.writeln(inlineVitalNote);
+      instantBuf.writeln();
+    }
+    if (duplicateDrugWarnings.isNotEmpty) {
+      for (final dw in duplicateDrugWarnings) {
+        instantBuf.writeln(dw);
+      }
+      instantBuf.writeln();
+    }
+    if (specialPopWarnings.isNotEmpty) {
+      for (final sw in specialPopWarnings) {
+        instantBuf.writeln(sw);
+      }
       instantBuf.writeln();
     }
     if (personalWarnings.isNotEmpty) {
@@ -1022,7 +1085,7 @@ class MedicalRagService {
 
     String? llmAnswer;
     String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 280 : 140;
+    final targetMaxTokens = isDetailed ? 220 : 110;
 
     if (shouldInvokeLocalLlm) {
       // Immediately display verified KB answer while local AI streams its tailored note underneath
@@ -1062,8 +1125,11 @@ class MedicalRagService {
       } else {
         if (primary != null) {
           final cleanContent = primary.content.replaceAll(RegExp(r'\s+'), ' ').trim();
-          final hint = cleanContent.length > 240 ? '${cleanContent.substring(0, 240)}...' : cleanContent;
-          userBuf.writeln('${isEn ? "Verified Medical Context" : "معلومة طبية موثقة"} (${primary.title}): $hint');
+          final hint = cleanContent.length > 180 ? '${cleanContent.substring(0, 180)}...' : cleanContent;
+          userBuf.writeln('${isEn ? "Verified Context" : "سجل طبي موثق"} (${primary.title}): $hint');
+        }
+        if (currentNegated.isNotEmpty) {
+          userBuf.writeln('${isEn ? "Patient explicitly DENIED" : "أعراض نفاها المريض (لا تقترحها)"}: ${currentNegated.join(", ")}');
         }
         if (isFollowUpTurn) {
           userBuf.writeln('${isEn ? "Topic" : "الموضوع"}: $conversationTopic — $query');
@@ -1079,8 +1145,8 @@ class MedicalRagService {
         await for (final token in LocalLlmService.instance.generateChatStream(
           systemPrompt: systemPrompt,
           userPrompt: userBuf.toString().trim(),
-          // Skip chat history on standalone new-topic queries to cut prefill latency nearly in half
-          history: (ocrAnalysis != null || !isFollowUpTurn)
+          // Sliding Window: pass last 2 exchanges on follow-up / clinical refinement turns only
+          history: (ocrAnalysis != null || !(isFollowUpTurn || isClinicalRefinement))
               ? const []
               : (history.length > 4 ? history.sublist(history.length - 4) : history),
           maxTokens: targetMaxTokens,
@@ -1109,7 +1175,10 @@ class MedicalRagService {
             }
           }
         }
-        final sanitized = MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString());
+        final sanitized = LocalLlmService.cleanPostGenerationOutput(
+          MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString()),
+          isEn: isEn,
+        );
         if (sanitized.length >= 16) {
           llmAnswer = sanitized;
           engineMode = 'qwen2.5_3b_local';
@@ -1215,6 +1284,29 @@ class MedicalRagService {
                 ? conversationTopic
                 : (hasAnyValidAnswer && !isFollowUpQueryNow ? query : '')));
 
+    final triageInfo = classifyTriageLevel(
+      query: query,
+      answerText: finalAnswerText,
+      isEmergency: safety.showEducationalEmergencyBanner || (inlineVitalNote?.contains('🚨') ?? false),
+      hasWarnings: duplicateDrugWarnings.isNotEmpty || specialPopWarnings.isNotEmpty || personalWarnings.isNotEmpty,
+      isEn: isEn,
+    );
+
+    final groundingLabel = hasGroundedMatch
+        ? (llmAnswer != null
+            ? (isEn ? 'Verified KB + Local AI' : 'قاعدة المعرفة الموثقة + الذكاء المحلي')
+            : (isEn ? 'Verified Medical KB' : 'قاعدة المعرفة الطبية الموثقة'))
+        : (llmAnswer != null
+            ? (isEn ? 'General Local AI Analysis' : 'تحليل عام من النموذج المحلي')
+            : (isEn ? 'Clinical Guidance' : 'إرشاد طبي عام'));
+
+    final effectiveFollowUps = _buildNarrowingFollowUpsIfNeeded(
+      query: query,
+      negated: currentNegated,
+      defaultFollowUps: followUps,
+      isEn: isEn,
+    );
+
     final result = {
       'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
       'category': category,
@@ -1230,7 +1322,7 @@ class MedicalRagService {
       'question': query,
       'imagePath': imagePath ?? '',
       'labCards': ocrAnalysis?.labCardMaps ?? const <Map<String, dynamic>>[],
-      'suggestedFollowUps': followUps,
+      'suggestedFollowUps': effectiveFollowUps,
       'answerText': finalAnswerText,
       'answerIntro': finalAnswerText,
       'bullets': <String>[],
@@ -1238,6 +1330,10 @@ class MedicalRagService {
       'footer': '',
       'engineMode': engineMode,
       'latencyMs': totalSw.elapsedMilliseconds,
+      'triageLevel': triageInfo['level']!,
+      'triageLabel': triageInfo['label']!,
+      'groundingLabel': groundingLabel,
+      'negatedTerms': currentNegated,
     };
 
     if (ocrRawText == null && finalAnswerText.isNotEmpty) {
@@ -2184,5 +2280,61 @@ class MedicalRagService {
       default:
         return 0xFF0284C7;
     }
+  }
+
+  /// تصنيف مستوى الفرز السريري التلقائي (أخضر: متابعة منزلية / أصفر: استشارة قريبة / أحمر: تقييم طارئ)
+  static Map<String, String> classifyTriageLevel({
+    required String query,
+    required String answerText,
+    required bool isEmergency,
+    required bool hasWarnings,
+    required bool isEn,
+  }) {
+    final q = _normAr(query);
+    if (isEmergency || answerText.contains('🚨')) {
+      return {
+        'level': 'urgent',
+        'label': isEn ? 'Urgent Evaluation Recommended' : 'يستدعي تقييماً طبياً عاجلاً',
+      };
+    }
+    final isConsult = hasWarnings ||
+        answerText.contains('⚠️') ||
+        RegExp(r'(شديد|حاد|مستمر|يومين|اسبوع|دم|حمى|حراره|تورم|حرقه\s*(?:في\s*)?(?:ال)?بول|severe|persistent|blood|fever)').hasMatch(q);
+    if (isConsult) {
+      return {
+        'level': 'consult',
+        'label': isEn ? 'Medical Consultation Advised' : 'يُنصح بمراجعة طبيب قريباً',
+      };
+    }
+    return {
+      'level': 'self_care',
+      'label': isEn ? 'Self-Care & Monitoring' : 'تثقيف ومتابعة منزلية',
+    };
+  }
+
+  /// أزرار تضييق تشخيصي تفاعلية للأعراض العامة (مثل مغص البطن أو الصداع)
+  static List<String> _buildNarrowingFollowUpsIfNeeded({
+    required String query,
+    required List<String> negated,
+    required List<String> defaultFollowUps,
+    required bool isEn,
+  }) {
+    final q = _normAr(query);
+    final negJoined = negated.join(' ');
+    if (RegExp(r'(مغص|الم\s*(?:في\s*)?(?:ال)?معد|الم\s*(?:في\s*)?(?:ال)?بطن|اسفل\s*(?:ال)?معد)').hasMatch(q)) {
+      final chips = <String>[];
+      if (!negJoined.contains('حموض')) {
+        chips.add(isEn ? 'No heartburn, pain is in lower abdomen' : 'لا يوجد حموضة والألم أسفل البطن');
+      }
+      chips.add(isEn ? 'Accompanied by nausea or fever' : 'يصاحبه غثيان أو حرارة');
+      chips.add(isEn ? 'When should I see a doctor?' : 'متى أراجع الطبيب؟');
+      return chips.take(3).toList();
+    }
+    if (RegExp(r'(صداع|الم\s*(?:في\s*)?(?:ال)?راس|headache)').hasMatch(q)) {
+      return isEn
+          ? ['Pain is on one side with light sensitivity', 'No fever, started with stress', 'When should I see a doctor?']
+          : ['الصداع في جانب واحد مع حساسية للضوء', 'بدون حرارة وبدأ مع الإجهاد', 'متى أراجع الطبيب؟'];
+    }
+    return defaultFollowUps;
   }
 }

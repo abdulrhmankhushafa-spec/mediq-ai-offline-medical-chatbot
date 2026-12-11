@@ -41,6 +41,10 @@ class LocalLlmService extends ChangeNotifier {
   String? lastGenerationError;
   double? modelSizeGb;
   bool _isGenerating = false;
+  double lastTokensPerSecond = 0.0;
+  int lastGenerationTokens = 0;
+  int loadedThreads = 4;
+  int loadedContextSize = 768;
   bool _hasLoadedOnce = false;
 
   bool get isReady => state == LlmLoadState.ready;
@@ -240,6 +244,8 @@ class LocalLlmService extends ChangeNotifier {
           threads: preferredThreads,
           contextSize: preferredCtx,
         );
+        loadedThreads = preferredThreads;
+        loadedContextSize = preferredCtx;
       } catch (_) {
         // Automatic low-RAM retry with smaller 512 context
         // Avoid calling dispose() on an unloaded native controller to prevent JNI crashes
@@ -249,6 +255,8 @@ class LocalLlmService extends ChangeNotifier {
           threads: 4,
           contextSize: 512,
         );
+        loadedThreads = 4;
+        loadedContextSize = 512;
       }
 
       _hasLoadedOnce = true;
@@ -310,7 +318,7 @@ class LocalLlmService extends ChangeNotifier {
     required String userPrompt,
     List<Map<String, String>> history = const [],
     int maxTokens = 200,
-    double temperature = 0.25,
+    double temperature = 0.20,
   }) async* {
     if (!Platform.isAndroid || state != LlmLoadState.ready) {
       return;
@@ -447,15 +455,48 @@ class LocalLlmService extends ChangeNotifier {
       }
     }
 
+    attemptSw.stop();
+    if (emittedCount > 0 && attemptSw.elapsedMilliseconds > 0) {
+      lastGenerationTokens = emittedCount;
+      lastTokensPerSecond = emittedCount / (attemptSw.elapsedMilliseconds / 1000.0);
+    }
     _isGenerating = false;
     notifyListeners();
+  }
+
+  /// حارس ما بعد التوليد (Post-LLM Clinical Guard): يقص حلقات التكرار ويزيل الرموز الشاذة
+  static String cleanPostGenerationOutput(String raw, {required bool isEn}) {
+    var out = raw
+        .replaceAll(RegExp(r'[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]+'), '')
+        .replaceAll(RegExp(r'<\|[^|]+\|>'), '')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+    if (out.isEmpty) return '';
+
+    final lines = out.split('\n');
+    final deduped = <String>[];
+    String? prevNorm;
+    for (final line in lines) {
+      final t = line.trim();
+      if (t.isEmpty) {
+        if (deduped.isNotEmpty && deduped.last.isNotEmpty) deduped.add('');
+        continue;
+      }
+      final normLine = t.replaceAll(RegExp(r'[\s\*\-•:]+'), '').toLowerCase();
+      if (normLine.length >= 12 && normLine == prevNorm) {
+        continue;
+      }
+      deduped.add(line);
+      prevNorm = normLine;
+    }
+    return deduped.join('\n').trim();
   }
 
   Stream<String> generateGroundedResponse({
     required String systemPrompt,
     required String userPrompt,
     int maxTokens = 200,
-    double temperature = 0.25,
+    double temperature = 0.20,
   }) {
     return generateChatStream(
       systemPrompt: systemPrompt,

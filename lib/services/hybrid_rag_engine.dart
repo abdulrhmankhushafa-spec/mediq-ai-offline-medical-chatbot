@@ -182,7 +182,34 @@ class HybridRagEngine {
     'فيتامين d3': 'فيتامين د',
     'فيتامين د3': 'فيتامين د',
     'd3': 'فيتامين د',
+    'بطني يمغصني': 'مغص آلام البطن',
+    'لوية بطن': 'مغص آلام البطن',
+    'لويه بطن': 'مغص آلام البطن',
+    'طراش': 'قيء غثيان',
+    'حمو': 'حموضة الارتجاع المريئي',
+    'حرقان فم المعدة': 'حموضة الارتجاع المريئي التهاب المعدة',
+    'حرقان فم المعده': 'حموضة الارتجاع المريئي التهاب المعدة',
+    'تقطيع بول': 'التهاب المسالك البولية',
+    'تقطيع في البول': 'التهاب المسالك البولية',
+    'سخونة ورعشة': 'حمى ارتفاع الحرارة',
+    'سخونه ورعشه': 'حمى ارتفاع الحرارة',
+    'هبوط ودوخة': 'دوخة هبوط الضغط',
+    'هبوط ودوخه': 'دوخة هبوط الضغط',
   };
+
+  // Telemetry for Settings Audit Dashboard
+  int totalSearches = 0;
+  int totalLatencyMs = 0;
+  int lastLatencyMs = 0;
+  double get avgLatencyMs => totalSearches == 0 ? 0.0 : totalLatencyMs / totalSearches;
+
+  /// تسخين مبكر للـ Embeddings عند تشغيل التطبيق ليكون أول سؤال فورياً
+  Future<void> prewarm() async {
+    try {
+      await SemanticEmbedderService.instance.initialize();
+      await _getEmbeddingsCache();
+    } catch (_) {}
+  }
 
   void invalidateCache() {
     _cachedEmbeddings = null;
@@ -562,8 +589,44 @@ class HybridRagEngine {
     'symptoms', 'causes', 'treatment', 'benefits', 'prevention', 'side', 'effects', 'dosage', 'deficiency',
   };
 
+  static final RegExp _negationClauseRx = RegExp(
+    r'(?:^|[\s،,.])(?:لا\s*يوجد|لا\s*توجد|لا\s*اعاني\s+من|لا\s*أعاني\s+من|بدون|بلا|دون|ما\s*عندي|مافي|ما\s*في|ليس\s*لدي|ليس\s*عندي|ليست\s*عندي|مو\s+عندي|عدم\s+وجود|no\s+|without\s+|not\s+having\s+)([^،,.؟?!\nو]{2,32})',
+    caseSensitive: false,
+  );
+
+  /// استخراج الكلمات/الأعراض المنفية في السؤال (مثل "لا يوجد حموضة" -> ["حموضه"])
+  static List<String> extractNegatedTerms(String rawQuery) {
+    final norm = SemanticEmbedderService.normalizeText(rawQuery);
+    final negated = <String>[];
+    for (final m in _negationClauseRx.allMatches(norm)) {
+      final phrase = (m.group(1) ?? '').trim();
+      if (phrase.isNotEmpty) {
+        negated.add(phrase);
+      }
+    }
+    return negated;
+  }
+
+  /// إزالة العبارات المنفية قبل البحث حتى لا ترفع أمراضاً غير موجودة (مثل الارتجاع عند نفي الحموضة)
+  static String stripNegatedClauses(String rawQuery) {
+    final norm = SemanticEmbedderService.normalizeText(rawQuery);
+    final stripped = norm.replaceAll(_negationClauseRx, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return stripped.isEmpty ? rawQuery : stripped;
+  }
+
+  /// هل الجملة عبارة عن توضيح أو تعديل أعراض ضمن محادثة جارية؟ (مثل "لا يوجد حموضة والألم أسفل المعدة")
+  static bool isClinicalRefinementQuery(String rawQuery) {
+    final norm = SemanticEmbedderService.normalizeText(rawQuery);
+    if (extractNegatedTerms(norm).isNotEmpty) return true;
+    return RegExp(
+      r'^(?:لكن|بس|ايضا|كمان|و?الالم\s+(?:في|اسفل|اعلى|يمين|يسار)|منذ\s+|صار\s*له|معه\s+|يصاحبه|بدات|بدا\s+منذ|actually|but\s+|the\s+pain\s+is|since\s+)',
+      caseSensitive: false,
+    ).hasMatch(norm);
+  }
+
   static List<String> extractSymptomClauses(String rawQuery) {
-    final norm = normalizeDialect(rawQuery);
+    final positiveOnly = stripNegatedClauses(rawQuery);
+    final norm = normalizeDialect(positiveOnly);
     final rawParts = norm.split(RegExp(r'(?:\s+مع\s+|\s+و(?=[\u0600-\u06FF])|[،,؛;]|\s+and\s+|\s+with\s+)', caseSensitive: false));
     final clauses = <String>[];
     for (var part in rawParts) {
@@ -584,68 +647,81 @@ class HybridRagEngine {
   Future<HybridSearchResult> searchMultiSymptom(
     String query, {
     String? conversationTopic,
+    List<String> sessionNegatedTerms = const [],
   }) async {
     final sw = Stopwatch()..start();
+    final allNegated = <String>{
+      ...extractNegatedTerms(query),
+      ...sessionNegatedTerms,
+    }.toList();
+    final positiveQuery = stripNegatedClauses(query);
+
     final isFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
-        isFollowUpQuery(query);
+        isFollowUpQuery(query) &&
+        !isClinicalRefinementQuery(query);
 
     if (isFollowUp) {
-      // Single-Topic Lock: follow-up questions stay strictly locked to the 1 active topic
-      return search(query, topK: 1, conversationTopic: conversationTopic);
+      return search(
+        positiveQuery,
+        topK: 1,
+        conversationTopic: conversationTopic,
+        negatedTerms: allNegated,
+      );
     }
 
-    final clauses = extractSymptomClauses(query);
+    final clauses = extractSymptomClauses(positiveQuery);
     if (clauses.length <= 1) {
-      final res = await search(query, topK: 3, conversationTopic: conversationTopic);
-      // Strict Single-Entity Precision: if user asked about 1 specific topic/drug/disease
-      // and top result is a strong direct match, return ONLY that 1 record (no unrelated 2nd record!)
+      final res = await search(
+        positiveQuery,
+        topK: 2,
+        conversationTopic: conversationTopic,
+        negatedTerms: allNegated,
+      );
       if (res.chunks.isNotEmpty) {
         final top = res.chunks.first;
-        final second = res.chunks.length > 1 ? res.chunks[1] : null;
-        final strongSingleHit = top.rrfScore >= 0.028 ||
-            top.vectorSimilarity >= 0.38 ||
-            (second != null && (top.rrfScore - second.rrfScore) >= 0.008);
-        if (strongSingleHit) {
-          return HybridSearchResult(
-            chunks: [top],
-            retrievalLatencyMs: res.retrievalLatencyMs,
-            isHighConfidence: res.isHighConfidence,
-          );
-        }
+        return HybridSearchResult(
+          chunks: [top],
+          retrievalLatencyMs: res.retrievalLatencyMs,
+          isHighConfidence: res.isHighConfidence,
+        );
       }
       return res;
     }
 
+    // Parallel clause retrieval for 2x+ faster multi-symptom lookup
+    final activeClauses = clauses.take(3).toList();
+    final clauseResults = await Future.wait(
+      activeClauses.map((c) => search(c, topK: 1, negatedTerms: allNegated)),
+    );
+
     final seenIds = <String>{};
     final combined = <RetrievedMedicalChunk>[];
-
-    for (final clause in clauses.take(4)) {
-      final res = await search(clause, topK: 1);
+    for (final res in clauseResults) {
       if (res.chunks.isNotEmpty) {
         final top = res.chunks.first;
-        if ((top.vectorSimilarity >= 0.22 || top.rrfScore >= 0.018) &&
+        if ((top.vectorSimilarity >= 0.25 || top.rrfScore >= 0.020) &&
             seenIds.add(top.id)) {
           combined.add(top);
         }
       }
     }
 
-    if (combined.length < 2) {
-      final fullRes = await search(query, topK: 3);
-      for (final c in fullRes.chunks) {
-        if (seenIds.add(c.id)) {
-          combined.add(c);
-        }
-      }
+    // Fallback ONLY if clauses yielded nothing — never force-fill unrelated 2nd/3rd diseases!
+    if (combined.isEmpty) {
+      final fullRes = await search(positiveQuery, topK: 1, negatedTerms: allNegated);
+      combined.addAll(fullRes.chunks);
     }
 
     sw.stop();
-    final top3 = combined.take(3).toList();
+    lastLatencyMs = sw.elapsedMilliseconds;
+    totalSearches++;
+    totalLatencyMs += lastLatencyMs;
+    final top2 = combined.take(2).toList();
     return HybridSearchResult(
-      chunks: top3,
+      chunks: top2,
       retrievalLatencyMs: sw.elapsedMilliseconds,
-      isHighConfidence: top3.isNotEmpty,
+      isHighConfidence: top2.isNotEmpty,
     );
   }
 
@@ -653,6 +729,7 @@ class HybridRagEngine {
     String query, {
     int topK = 3,
     String? conversationTopic,
+    List<String> negatedTerms = const [],
   }) async {
     final sw = Stopwatch()..start();
     await SemanticEmbedderService.instance.initialize();
@@ -667,15 +744,23 @@ class HybridRagEngine {
         : normalizeDialect(query.trim());
 
     // Pass 1: Search with the user's exact query FIRST (no speculative fuzzy mutation!)
+    final effectiveNegated = <String>{
+      ...extractNegatedTerms(query),
+      ...negatedTerms,
+    }.toList();
     final pass1 = await _executeSearchPass(
       rawEffective,
       cached: cached,
       topK: topK,
       isFollowUp: isFollowUp,
+      negatedTerms: effectiveNegated,
     );
 
     if (pass1.isHighConfidence) {
       sw.stop();
+      lastLatencyMs = sw.elapsedMilliseconds;
+      totalSearches++;
+      totalLatencyMs += lastLatencyMs;
       return HybridSearchResult(
         chunks: pass1.chunks,
         retrievalLatencyMs: sw.elapsedMilliseconds,
@@ -691,6 +776,7 @@ class HybridRagEngine {
         cached: cached,
         topK: topK,
         isFollowUp: isFollowUp,
+        negatedTerms: effectiveNegated,
       );
       if (pass2.isHighConfidence) {
         sw.stop();
@@ -787,6 +873,7 @@ class HybridRagEngine {
     required List<_CachedEmbedding> cached,
     required int topK,
     required bool isFollowUp,
+    List<String> negatedTerms = const [],
   }) async {
     final normalized = ArabicNormalizer.normalizeForSearch(effectiveQuery);
     if (normalized.isEmpty) {
@@ -914,6 +1001,31 @@ class HybridRagEngine {
         }
       }
 
+      // Specialty Guard: never surface UTI or Kidney Stones unless user explicitly mentions urinary/renal cues!
+      final qNormAll = SemanticEmbedderService.normalizeText(effectiveQuery);
+      final hasUrinaryCue = RegExp(r'(بول|تبول|مثان|كلى|كلي|كلو|خاصر|جنب|حرقان\s*بول|حرقه\s*(?:في\s*)?(?:ال)?بول|تقطيع|uti|urin|bladder|kidney|flank)').hasMatch(qNormAll);
+      if (!isFollowUp && (id == 'dis_uti' || id == 'dis_kidney_stones') && !hasUrinaryCue) {
+        continue;
+      }
+
+      // General Negation Exclusion: exclude records whose core symptom was explicitly negated by the user
+      if (!isFollowUp && negatedTerms.isNotEmpty) {
+        final negJoined = negatedTerms.join(' ');
+        final negAcid = RegExp(r'(حموض|ارتجاع|حرقان|reflux|acid|heartburn)').hasMatch(negJoined);
+        final negUrine = RegExp(r'(بول|تبول|حرقه\s*بول|urin)').hasMatch(negJoined);
+        if (negAcid && id == 'dis_gastritis_gerd') {
+          continue;
+        }
+        if (negUrine && id == 'dis_uti') {
+          continue;
+        }
+        final titleNorm = SemanticEmbedderService.normalizeText('${m['title'] ?? ''}');
+        final directTitleNegated = negatedTerms.any((nt) => nt.length >= 4 && titleNorm.contains(nt));
+        if (directTitleNegated) {
+          continue;
+        }
+      }
+
       // Zero-Wrong-Topic Gate: reject records that don't match ANY core token in title/keywords
       // unless semantic vector similarity is very strong (>= 0.52)
       if (!isFollowUp && queryStemTokens.isNotEmpty && !effectiveTitleHit && vSim < 0.52) {
@@ -942,6 +1054,15 @@ class HybridRagEngine {
         }
       }
       final pureTitleCov = queryStemTokens.isEmpty ? 0.0 : pureTitleHits / queryStemTokens.length;
+
+      // Smart Clinical Routing: general stomach/abdominal cramps or lower stomach pain WITHOUT acidity -> prefer Abdominal Pain / IBS over GERD
+      final hasAcidityMention = RegExp(r'(حموض|ارتجاع|حرقان|طعم\s*حامض|reflux|gerd|heartburn)').hasMatch(qLower);
+      final isGeneralBellyCramp = RegExp(r'(مغص|اسفل\s*(?:ال)?معد|اسفل\s*(?:ال)?بطن|الم\s*(?:في\s*)?(?:ال)?بطن|بطني|abdominal|cramp)').hasMatch(qLower);
+      if (!isFollowUp && isGeneralBellyCramp && !hasAcidityMention) {
+        if (id == 'sym_abdominal_pain') score += 0.028;
+        if (id == 'dis_ibs') score += 0.014;
+        if (id == 'dis_gastritis_gerd') score -= 0.018;
+      }
 
       // Strong Title & Keyword Precision Boost
       if (titleHit) score += 0.022 + (0.026 * coverage);

@@ -380,4 +380,110 @@ class DrugInteractionService {
     }
     return matches;
   }
+
+  /// كاشف ازدواجية المادة الفعالة عبر الأسماء التجارية المختلفة (مثل بنادول + فيفادول + أدول)
+  static List<String> findDuplicateActiveIngredients(String text, {required bool inEnglish}) {
+    final lower = _norm(text);
+    const ingredientFamilies = <String, Map<String, dynamic>>{
+      'Paracetamol / باراسيتامول': {
+        'brands': ['بنادول', 'بانادول', 'فيفادول', 'ادول', 'باراسيتامول', 'براسيتامول', 'سيتامول', 'سيتال', 'panadol', 'fevadol', 'adol', 'paracetamol', 'acetaminophen', 'tylenol'],
+        'riskAr': 'يحتويان على نفس المادة الفعالة (**باراسيتامول**)؛ الجمع بينهما يرفع خطر تسمم الكبد بالجرعة المزدوجة (الحد الأقصى للبالغ 4 غرام/يوم).',
+        'riskEn': 'Both contain the same active ingredient (**Paracetamol/Acetaminophen**); combining them risks liver toxicity (max 4g/day for healthy adults).',
+      },
+      'Diclofenac / ديكلوفيناك': {
+        'brands': ['كاتافلام', 'كتافلام', 'فولتارين', 'فولترين', 'اولفين', 'ديكلوفيناك', 'دكلوفيناك', 'روفيناك', 'cataflam', 'voltaren', 'olfen', 'diclofenac', 'rofenac'],
+        'riskAr': 'يحتويان على نفس المادة الفعالة (**ديكلوفيناك - NSAID**)؛ تناولهما معاً يضاعف خطر قرحة ونزيف المعدة وإجهاد الكلى.',
+        'riskEn': 'Both contain **Diclofenac (NSAID)**; taking them together sharply increases GI bleeding and kidney injury risk.',
+      },
+      'Ibuprofen / إيبوبروفين': {
+        'brands': ['بروفين', 'ايبوبروفين', 'سابوفين', 'ادفيل', 'ماركوفين', 'brufen', 'ibuprofen', 'sapofen', 'advil', 'nurofen'],
+        'riskAr': 'يحتويان على نفس المادة الفعالة (**إيبوبروفين**)؛ لا يُجمع بينهما لتجنب تهيج المعدة وإجهاد الكلى.',
+        'riskEn': 'Both contain **Ibuprofen**; do not combine to avoid stomach bleeding and kidney strain.',
+      },
+      'Omeprazole / أوميبرازول': {
+        'brands': ['اوميبرازول', 'اميبرازول', 'رايسك', 'جاسيك', 'لوسيك', 'omeprazole', 'risek', 'gasec', 'losec'],
+        'riskAr': 'يحتويان على نفس مثبط الحموضة (**أوميبرازول**)؛ يكفي صنف واحد فقط حسب وصفة الطبيب.',
+        'riskEn': 'Both contain the same PPI (**Omeprazole**); only one product should be used as prescribed.',
+      },
+      'Amoxicillin / أموكسيسيلين': {
+        'brands': ['اوجمنتين', 'كلافوكس', 'اموكلان', 'اموكسيسيلين', 'موكسيل', 'augmentin', 'clavox', 'amoclan', 'amoxicillin'],
+        'riskAr': 'يحتويان على نفس المضاد الحيوي (**أموكسيسيلين**)؛ يُمنع الجمع بينهما لتجنب الجرعة الزائدة.',
+        'riskEn': 'Both contain the same antibiotic (**Amoxicillin**); do not combine.',
+      },
+    };
+
+    final warnings = <String>[];
+    for (final entry in ingredientFamilies.entries) {
+      final brands = (entry.value['brands'] as List).cast<String>();
+      final matched = <String>{};
+      for (final b in brands) {
+        if (_containsWholeTerm(lower, b)) {
+          // Collapse Arabic spelling variants of the same brand
+          final canonical = b
+              .replaceAll('بانادول', 'بنادول')
+              .replaceAll('كتافلام', 'كاتافلام')
+              .replaceAll('فولترين', 'فولتارين')
+              .replaceAll('براسيتامول', 'باراسيتامول')
+              .replaceAll('دكلوفيناك', 'ديكلوفيناك')
+              .replaceAll('اميبرازول', 'اوميبرازول');
+          matched.add(canonical);
+        }
+      }
+      if (matched.length >= 2) {
+        final pairLabel = matched.take(3).join(' + ');
+        warnings.add(
+          inEnglish
+              ? '⚠️ **Duplicate Active Ingredient ($pairLabel):** ${entry.value['riskEn']}'
+              : '⚠️ **تنبيه ازدواجية المادة الفعالة ($pairLabel):** ${entry.value['riskAr']}',
+        );
+      }
+    }
+    return warnings;
+  }
+
+  /// حارس أمان الأدوية للفئات الحساسة (الحمل، الأطفال، أمراض الكلى/القرحة) من صيغة السؤال مباشرة
+  static List<String> checkSpecialPopulationWarnings(String text, {required bool inEnglish}) {
+    final q = _norm(text);
+    final warnings = <String>[];
+
+    final isChild = RegExp(r'(طفل|طفلي|اطفال|رضيع|ولدي|ابني|بنتي|عمره\s*\d|child|infant|baby|pediatric|toddler)').hasMatch(q);
+    final isPregnant = RegExp(r'(حامل|الحامل|حمل|الحمل|pregnant|pregnancy)').hasMatch(q);
+    final isKidneyOrUlcer = RegExp(r'(مريض\s*كلى|فشل\s*كلوي|قصور\s*كلوي|قرحه\s*معده|قرحة|kidney\s*disease|renal|stomach\s*ulcer)').hasMatch(q);
+
+    final hasAspirin = RegExp(r'(اسبرين|aspirin|جوسبرين)').hasMatch(q);
+    final hasNsaid = RegExp(r'(بروفين|ايبوبروفين|كاتافلام|كتافلام|فولتارين|فولترين|ديكلوفيناك|نابروكسين|مسكنات|ibuprofen|diclofenac|naproxen|nsaid|voltaren|cataflam)').hasMatch(q);
+    final hasParacetamol = RegExp(r'(بنادول|بانادول|باراسيتامول|فيفادول|ادول|paracetamol|panadol|acetaminophen)').hasMatch(q);
+
+    if (isChild && hasAspirin) {
+      warnings.add(
+        inEnglish
+            ? '🚨 **Pediatric Safety Alert:** **Aspirin is strictly avoided in children/teenagers** with viral fevers due to the risk of **Reye syndrome**.'
+            : '🚨 **تنبيه أمان للأطفال:** يُمنع إعطاء **الأسبرين للأطفال والمراهقين** تماماً لتجنب خطر **متلازمة راي (Reye Syndrome)** الخطيرة.',
+      );
+    } else if (isChild && hasParacetamol) {
+      warnings.add(
+        inEnglish
+            ? '👶 **Pediatric Dosing Note:** Paracetamol dose for children is calculated strictly by **body weight (10–15 mg/kg per dose every 4–6 hours)** — never adult tablets.'
+            : '👶 **تنبيه جرعة الأطفال:** تُحسب جرعة الباراسيتامول للأطفال حسب **الوزن بدقة (10–15 ملغ لكل كغ كل 4–6 ساعات)** وليس بالعمر وحده.',
+      );
+    }
+
+    if (isPregnant && hasNsaid) {
+      warnings.add(
+        inEnglish
+            ? '🤰 **Pregnancy Safety Alert:** NSAIDs (Ibuprofen, Diclofenac, Aspirin) should be **avoided during pregnancy**, especially after week 20; consult your OB/GYN (Paracetamol is typically preferred if needed).'
+            : '🤰 **تنبيه أمان للحامل:** يُنصح بتجنب مسكنات **NSAIDs** (مثل الإيبوبروفين والديكلوفيناك والكتافلام) أثناء الحمل خصوصاً بعد الأسبوع الـ20، واستشارة الطبيب (الباراسيتامول غالباً الخيار الأكثر أماناً عند اللزوم).',
+      );
+    }
+
+    if (isKidneyOrUlcer && hasNsaid) {
+      warnings.add(
+        inEnglish
+            ? '⚠️ **Organ Safety Alert:** NSAIDs can worsen **kidney function or stomach ulcers/bleeding** — avoid unless specifically cleared by your doctor.'
+            : '⚠️ **تنبيه طبي مهم:** مسكنات **NSAIDs** (كالبروفين والكتافلام والفولتارين) قد تضر **الكلى أو تُفاقم قرحة ونزيف المعدة**؛ تجنبها دون موافقة الطبيب.',
+      );
+    }
+
+    return warnings;
+  }
 }
