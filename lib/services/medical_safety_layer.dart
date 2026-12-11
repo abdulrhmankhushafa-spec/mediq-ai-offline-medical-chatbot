@@ -4,6 +4,37 @@ import '../core/utils/arabic_normalizer.dart';
 
 
 /// نظام تقييم خطورة السؤال الطبي من 4 مستويات (MEDIQ AI v2.1)
+
+/// سجل أرقام الطوارئ القابل للضبط حسب البلد (MEDIQ AI v2.3)
+class EmergencyNumberRegistry {
+  static const Map<String, ({String countryAr, String countryEn, String number})> byCountryCode = {
+    'YE': (countryAr: 'اليمن', countryEn: 'Yemen', number: '191'),
+    'SA': (countryAr: 'السعودية', countryEn: 'Saudi Arabia', number: '997'),
+    'AE': (countryAr: 'الإمارات', countryEn: 'UAE', number: '998'),
+    'EG': (countryAr: 'مصر', countryEn: 'Egypt', number: '123'),
+    'JO': (countryAr: 'الأردن', countryEn: 'Jordan', number: '911'),
+    'KW': (countryAr: 'الكويت', countryEn: 'Kuwait', number: '112'),
+    'US': (countryAr: 'الولايات المتحدة', countryEn: 'United States', number: '911'),
+    'GB': (countryAr: 'المملكة المتحدة', countryEn: 'United Kingdom', number: '999'),
+    'EU': (countryAr: 'أوروبا', countryEn: 'Europe', number: '112'),
+  };
+
+  static String activeCountryCode = 'YE';
+
+  static String getEmergencyInstruction({String? countryCode, required bool inEnglish}) {
+    final code = (countryCode ?? activeCountryCode).toUpperCase();
+    final entry = byCountryCode[code];
+    if (entry == null) {
+      return inEnglish
+          ? 'Call your local emergency ambulance service or go to the nearest emergency room immediately.'
+          : 'اتصل برقم الإسعاف المحلي في بلدك أو توجّه فوراً إلى أقرب قسم طوارئ.';
+    }
+    return inEnglish
+        ? 'Call emergency services (${entry.countryEn}: ${entry.number}) or go to the nearest ER immediately.'
+        : 'اتصل بالإسعاف فوراً (${entry.countryAr}: ${entry.number}) أو توجّه لأقرب قسم طوارئ دون تأخير.';
+  }
+}
+
 enum ClinicalRiskLevel {
   level1GeneralInfo,
   level2NonUrgentSymptom,
@@ -334,6 +365,24 @@ class MedicalSafetyLayer {
     caseSensitive: false,
   );
 
+
+  /// اكتشاف اجتماع عدة أعراض خطيرة معاً (مثل حرارة + تيبس الرقبة، أو حمل + نزيف، أو دوخة + ضيق تنفس/خفقان)
+  static bool _hasHighRiskSymptomCombination(String strippedNorm) {
+    final hasFever = RegExp(r'(?:حراره|حمي|سخونه|fever)').hasMatch(strippedNorm);
+    final hasNeckStiffness = RegExp(r'(?:تيبس\s+الرقبه|تصلب\s+الرقبه|neck\s+stiffness|stiff\s+neck)').hasMatch(strippedNorm);
+    if (hasFever && hasNeckStiffness) return true;
+
+    final hasPregnancy = RegExp(r'(?:حامل|الحمل|pregnant|pregnancy)').hasMatch(strippedNorm);
+    final hasBleedingOrSevereAbd = RegExp(r'(?:نزيف|دم\s+مهبلي|الم\s+شديد\s+في\s+البطن|bleeding|severe\s+abdominal)').hasMatch(strippedNorm);
+    if (hasPregnancy && hasBleedingOrSevereAbd) return true;
+
+    final hasDizziness = RegExp(r'(?:دوخه|دوار|اغماء|dizziness|fainting)').hasMatch(strippedNorm);
+    final hasChestOrBreath = RegExp(r'(?:ضيق\s+تنفس|كتمه|خفقان\s+شديد|الم\s+في\s+الصدر|chest\s+pain|shortness\s+of\s+breath)').hasMatch(strippedNorm);
+    if (hasDizziness && hasChestOrBreath) return true;
+
+    return false;
+  }
+
   /// تقييم مستوى الخطورة السريرية من 1 إلى 4 مع مراعاة النفي والسياق والمدة
   static ClinicalRiskAssessment evaluateClinicalRisk(String query) {
     final check = inspectInput(query);
@@ -350,6 +399,16 @@ class MedicalSafetyLayer {
     final norm = ArabicNormalizer.normalizeForSearch(query);
     final stripped = _stripNegatedClauses(norm);
     final isEducational = _educationalFramingRx.hasMatch(norm) && !_acutePersonalRx.hasMatch(norm);
+
+    if (!isEducational && _hasHighRiskSymptomCombination(stripped)) {
+      return ClinicalRiskAssessment(
+        level: ClinicalRiskLevel.level4EmergencyImmediate,
+        labelAr: 'المستوى 4 — اجتماع أعراض خطيرة (طوارئ)',
+        labelEn: 'Level 4 — High-Risk Symptom Combination (Emergency)',
+        actionGuidanceAr: EmergencyNumberRegistry.getEmergencyInstruction(inEnglish: false),
+        actionGuidanceEn: EmergencyNumberRegistry.getEmergencyInstruction(inEnglish: true),
+      );
+    }
 
     if (!isEducational && _urgentEvaluationRx.hasMatch(stripped)) {
       return const ClinicalRiskAssessment(

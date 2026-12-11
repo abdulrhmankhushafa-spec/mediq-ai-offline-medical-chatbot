@@ -7,7 +7,10 @@ class MediqPerformanceMonitor {
   MediqPerformanceMonitor._();
   static final MediqPerformanceMonitor instance = MediqPerformanceMonitor._();
 
+  int appStartupTimeMs = 0;
   int lastModelLoadTimeMs = 0;
+  double storageFootprintMb = 0.0;
+  final List<int> _ocrSamplesMs = [];
   int sessionTurnCount = 0;
   int cacheHits = 0;
   int cacheMisses = 0;
@@ -31,6 +34,9 @@ class MediqPerformanceMonitor {
     _tokPerSecSamples.clear();
     _retrievalSamplesMs.clear();
     _rerankSamplesMs.clear();
+    _ocrSamplesMs.clear();
+    appStartupTimeMs = 0;
+    storageFootprintMb = 0.0;
   }
 
   void _pushBounded<T>(List<T> list, T val) {
@@ -59,6 +65,19 @@ class MediqPerformanceMonitor {
     if (ttftMs > 0) _pushBounded(_ttftSamplesMs, ttftMs);
     if (tokensPerSecond > 0) _pushBounded(_tokPerSecSamples, tokensPerSecond);
     _sampleCurrentRss();
+  }
+
+  void recordAppStartup(int ms) {
+    appStartupTimeMs = ms;
+  }
+
+  void recordOcrLatency(int ms) {
+    if (ms >= 0) _pushBounded(_ocrSamplesMs, ms);
+  }
+
+  double get avgOcrMs {
+    if (_ocrSamplesMs.isEmpty) return 0.0;
+    return _ocrSamplesMs.reduce((a, b) => a + b) / _ocrSamplesMs.length;
   }
 
   void recordError() {
@@ -101,7 +120,10 @@ class MediqPerformanceMonitor {
   }
 
   Map<String, dynamic> snapshot() => {
+        'appStartupTimeMs': appStartupTimeMs,
         'modelLoadTimeMs': lastModelLoadTimeMs,
+        'avgOcrMs': double.parse(avgOcrMs.toStringAsFixed(1)),
+        'storageFootprintMb': double.parse(storageFootprintMb.toStringAsFixed(1)),
         'sessionTurnCount': sessionTurnCount,
         'avgRetrievalMs': double.parse(avgRetrievalMs.toStringAsFixed(2)),
         'avgRerankMs': double.parse(avgRerankMs.toStringAsFixed(2)),

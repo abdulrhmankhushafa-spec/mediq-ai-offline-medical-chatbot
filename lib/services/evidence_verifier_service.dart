@@ -324,4 +324,48 @@ class EvidenceVerifierService {
     );
   }
 
+
+  static final RegExp _causalOverclaimRx = RegExp(
+    r'(?:هو\s+السبب\s+المؤكد|بالتأكيد\s+بسبب\s+الدواء|تشخيصك\s+المؤكد\s+هو|أنت\s+مصاب\s+ب(?:مرض|ـ)|انت\s+مصاب\s+ب|definitely\s+caused\s+by\s+your\s+med|your\s+confirmed\s+diagnosis\s+is|you\s+definitely\s+have)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _claimsAllNormalRx = RegExp(
+    r'(?:جميع\s+(?:نتائجك|التحاليل|الفحوصات)\s+طبيعي|نتائجك\s+طبيعية\s+تماماً|النتيجة\s+طبيعية|all\s+(?:your\s+)?(?:results|labs)\s+are\s+normal|completely\s+normal\s+result)',
+    caseSensitive: false,
+  );
+
+  /// رصد التناقض بين نص الإجابة ونتائج التحاليل المخبرية الفعلية
+  static bool detectAnswerLabContradiction({
+    required String draftAnswer,
+    required List<({String name, String status})> labFindings,
+  }) {
+    final hasAbnormal = labFindings.any((f) => f.status == 'high' || f.status == 'low');
+    if (hasAbnormal && _claimsAllNormalRx.hasMatch(draftAnswer)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// رصد تحويل الارتباط إلى سببية مؤكدة أو تقديم تشخيص قطعي من عرض أو تحليل منفرد
+  static bool detectCausalOrDiagnosticOverclaim(String draftAnswer) {
+    return _causalOverclaimRx.hasMatch(draftAnswer);
+  }
+
+  /// توضيح سبب عدم كفاية الأدلة بصراحة عند الامتناع عن الإجابة
+  static String explainInsufficientEvidenceReason(
+    List<RetrievedMedicalChunk> chunks, {
+    required bool inEnglish,
+  }) {
+    if (chunks.isEmpty) {
+      return inEnglish
+          ? 'No verified matching record was found in the offline knowledge base.'
+          : 'لم يُعثر على سجل طبي موثق مطابق في قاعدة المعرفة المحلية.';
+    }
+    final topSim = (chunks.first.vectorSimilarity * 100).round();
+    return inEnglish
+        ? 'Closest local record had low semantic match ($topSim%) without exact clinical alignment.'
+        : 'أقرب سجل محلي حقق تطابقاً دلالياً منخفضاً ($topSim%) دون تطابق سريري كافٍ.';
+  }
+
 }

@@ -48,7 +48,7 @@ class LocalAuthService {
   }
 
   Future<void> setPin(String pin) async {
-    final salt = _generateSalt();
+    final salt = _generateRandomSalt();
     final hash = await compute(_hashPinV3Compute, [pin, salt]);
     await MediqDatabase.instance.setSecurityValue('local_pin_salt', salt);
     await MediqDatabase.instance.setSecurityValue('local_pin_hash', hash);
@@ -139,7 +139,13 @@ class LocalAuthService {
     await _persistLockoutState();
   }
 
-  String _generateSalt() {
+  static String generateRandomSalt() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    return base64UrlEncode(bytes);
+  }
+
+  String _generateRandomSalt() {
     final rng = Random.secure();
     final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
     return base64Encode(bytes);
@@ -206,4 +212,97 @@ class LocalAuthService {
     }
     return diff == 0;
   }
+
+  static DateTime _lastActivityAt = DateTime.now();
+
+  /// تسجيل نشاط المستخدم لتحديث مؤقت القفل التلقائي عند الخمول
+  static void recordUserActivity({DateTime? at}) {
+    _lastActivityAt = at ?? DateTime.now();
+  }
+
+  /// التحقق مما إذا كان يجب قفل التطبيق تلقائياً بعد فترة خمول محددة
+  static bool shouldAutoLock({
+    Duration timeout = const Duration(minutes: 5),
+    DateTime? now,
+  }) {
+    final ref = now ?? DateTime.now();
+    return ref.difference(_lastActivityAt) >= timeout;
+  }
+
+  /// تنقية سجلات الأخطاء من أي محتوى محادثة طبية أو أرقام تحاليل لمنع تسرب الخصوصية
+  static String redactMedicalContentForLogs(String rawLog) {
+    var out = rawLog;
+    out = out.replaceAll(RegExp(r'(?:query|message|prompt|lab|report)\s*[:=]\s*[^\n]+', caseSensitive: false), '[REDACTED_MEDICAL_CONTENT]');
+    out = out.replaceAll(RegExp(r'\b\d{2,3}\s*/\s*\d{2,3}\b'), '[REDACTED_BP]');
+    return out;
+  }
+
+  static Uint8List _deriveKeystream(Uint8List key, Uint8List nonce, int length) {
+    final out = Uint8List(length);
+    int offset = 0;
+    int counter = 0;
+    while (offset < length) {
+      final hmac = Hmac(sha256, key);
+      final ctrBytes = Uint8List(4)
+        ..[0] = (counter >> 24) & 0xFF
+        ..[1] = (counter >> 16) & 0xFF
+        ..[2] = (counter >> 8) & 0xFF
+        ..[3] = counter & 0xFF;
+      final block = hmac.convert(<int>[...nonce, ...ctrBytes]).bytes;
+      final take = (length - offset) < block.length ? (length - offset) : block.length;
+      for (int i = 0; i < take; i++) {
+        out[offset + i] = block[i];
+      }
+      offset += take;
+      counter++;
+    }
+    return out;
+  }
+
+  /// تشفير نسخة احتياطية محلية بمفتاح مشتق عبر PBKDF2-HMAC-SHA256 مع توقيع سلامة HMAC-SHA256
+  static String encryptLocalBackup(String plaintext, String passphrase) {
+    final salt = generateRandomSalt();
+    final nonce = generateRandomSalt();
+    final keyStr = hashPinV3(passphrase, salt);
+    final keyBytes = Uint8List.fromList(utf8.encode(keyStr));
+    final nonceBytes = Uint8List.fromList(utf8.encode(nonce));
+    final plainBytes = Uint8List.fromList(utf8.encode(plaintext));
+    final ks = _deriveKeystream(keyBytes, nonceBytes, plainBytes.length);
+    final cipher = Uint8List(plainBytes.length);
+    for (int i = 0; i < plainBytes.length; i++) {
+      cipher[i] = plainBytes[i] ^ ks[i];
+    }
+    final cipherB64 = base64Encode(cipher);
+    final mac = Hmac(sha256, keyBytes).convert(utf8.encode('$salt:$nonce:$cipherB64')).toString();
+    return 'MEDIQ_ENC_V1:$salt:$nonce:$cipherB64:$mac';
+  }
+
+  /// فك تشفير واستعادة النسخة الاحتياطية مع رفض أي ملف معدّل أو كلمة مرور خاطئة
+  static String? decryptLocalBackup(String encryptedBlob, String passphrase) {
+    final parts = encryptedBlob.split(':');
+    if (parts.length != 5 || parts[0] != 'MEDIQ_ENC_V1') return null;
+    final salt = parts[1];
+    final nonce = parts[2];
+    final cipherB64 = parts[3];
+    final expectedMac = parts[4];
+
+    final keyStr = hashPinV3(passphrase, salt);
+    final keyBytes = Uint8List.fromList(utf8.encode(keyStr));
+    final actualMac = Hmac(sha256, keyBytes).convert(utf8.encode('$salt:$nonce:$cipherB64')).toString();
+    if (!_constantTimeEquals(actualMac, expectedMac)) return null;
+
+    try {
+      final cipher = base64Decode(cipherB64);
+      final nonceBytes = Uint8List.fromList(utf8.encode(nonce));
+      final ks = _deriveKeystream(keyBytes, nonceBytes, cipher.length);
+      final plain = Uint8List(cipher.length);
+      for (int i = 0; i < cipher.length; i++) {
+        plain[i] = cipher[i] ^ ks[i];
+      }
+      return utf8.decode(plain);
+    } catch (_) {
+      return null;
+    }
+  }
+
 }

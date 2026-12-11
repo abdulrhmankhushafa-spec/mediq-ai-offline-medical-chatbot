@@ -115,6 +115,38 @@ class MedicalSourceRegistry {
 
   static int authorityRankFor(String sourceName) =>
       lookupByName(sourceName)?.authorityRank ?? 5;
+
+  /// ترتيب موثوقية ديناميكي حسب الموضوع الطبي (بدلاً من ترتيب ثابت مطلق)
+  static int contextualAuthorityScore(
+    String sourceName, {
+    required String topicCategory,
+  }) {
+    final s = lookupByName(sourceName);
+    if (s == null) return 5;
+    int score = s.authorityRank;
+    final cat = topicCategory.toLowerCase();
+    if (cat.contains('drug') && s.id == 'dailymed') score += 3;
+    if ((cat.contains('guideline') || cat.contains('management')) && s.id == 'nice') score += 3;
+    if ((cat.contains('infect') || cat.contains('vaccine') || cat.contains('public')) &&
+        (s.id == 'who' || s.id == 'cdc')) {
+      score += 2;
+    }
+    if (cat.contains('lab') && s.id == 'medlineplus') score += 2;
+    return score;
+  }
+
+  /// التحقق مما إذا كان المصدر قد تجاوز تاريخ انتهاء المراجعة (أكثر من 18 شهراً)
+  static bool isReviewExpired(TrustedMedicalSource source, {DateTime? now}) {
+    final parts = source.lastReviewed.split('-');
+    if (parts.length < 2) return false;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (y == null || m == null) return false;
+    final reviewed = DateTime(y, m, 1);
+    final ref = now ?? DateTime.now();
+    return ref.difference(reviewed).inDays > 548;
+  }
+
 }
 
 enum ConflictType {
