@@ -135,7 +135,7 @@ class ClaimLevelEvidenceEngine {
   );
 
   static final RegExp _numericDoseRx = RegExp(
-    r'\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml|ملغ|ملغم|مجم|مغ)\b',
+    r'\d+(?:\.\d+)?\s*(?:mg|mcg|ml|ملغ|ملغم|مجم|مغ)(?=\s|$|[،,\.؛;\)\]])',
     caseSensitive: false,
   );
 

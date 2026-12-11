@@ -359,7 +359,9 @@ class MedicalCalculatorEngine {
           '${concentrationMgPer5Ml != null && concentrationMgPer5Ml > 0 ? " (تعادل ${(minDose * 5 / concentrationMgPer5Ml).toStringAsFixed(1)}–${(maxDose * 5 / concentrationMgPer5Ml).toStringAsFixed(1)} مل من شراب ${concentrationMgPer5Ml.toStringAsFixed(0)} mg/5mL)" : ""}'
           ' (بحد أقصى ${maxDaily.toStringAsFixed(0)} ملغ خلال 24 ساعة).',
       interpretationEn:
-          'Reference dose: ${minDose.toStringAsFixed(0)}–${maxDose.toStringAsFixed(0)} mg every 4–6 hours as needed (max ${maxDaily.toStringAsFixed(0)} mg per 24h).',
+          'Reference dose: ${minDose.toStringAsFixed(0)}–${maxDose.toStringAsFixed(0)} mg every 4–6 hours as needed'
+          '${concentrationMgPer5Ml != null && concentrationMgPer5Ml > 0 ? " (${(minDose * 5 / concentrationMgPer5Ml).toStringAsFixed(1)}–${(maxDose * 5 / concentrationMgPer5Ml).toStringAsFixed(1)} mL of ${concentrationMgPer5Ml.toStringAsFixed(0)} mg/5mL suspension)" : ""}'
+          ' (max ${maxDaily.toStringAsFixed(0)} mg per 24h).',
       safetyWarningsAr: const [
         'لا تجمع بين أكثر من دواء يحتوي على باراسيتامول لتجنب سمية الكبد.',
         'تحقق دائماً من تركيز الشراب مع الطبيب أو الصيدلي قبل الإعطاء.',
