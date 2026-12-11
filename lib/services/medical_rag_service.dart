@@ -1296,7 +1296,7 @@ class MedicalRagService {
       }
       final allowPersonalContext =
           PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile &&
-              PersonalHealthProfileService.instance.current.allowUseInChat;
+              PersonalHealthProfileService.instance.profile.allowUseInChat;
       final timelineNote = LongitudinalHealthRecordService.instance.buildAuthorizedChatContext(
         userConsented: allowPersonalContext,
         inEnglish: isEn,
@@ -1601,7 +1601,7 @@ class MedicalRagService {
     // Stage 1 & 5: Unified Clinical Response Guard + 3-Layer Memory + Age-Aware Caution
     final allowPersonalNow =
         PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile &&
-            PersonalHealthProfileService.instance.current.allowUseInChat;
+            PersonalHealthProfileService.instance.profile.allowUseInChat;
     if (preservedTopic.isNotEmpty) {
       MedicalMemoryManager.instance.putSessionFact('active_topic', preservedTopic);
     }
@@ -1610,7 +1610,7 @@ class MedicalRagService {
       draftAnswer: finalAnswerText,
       retrievedChunks: searchRes.chunks,
       inEnglish: isEn,
-      recentVitals: HealthMonitoringService.instance.readings,
+      recentVitals: HealthMonitoringService.instance.allReadings,
       profile: allowPersonalNow ? profile : null,
       userLabFindings: (ocrAnalysis?.labFindings ?? const [])
           .map((e) => (name: e.nameEn, status: e.status))
