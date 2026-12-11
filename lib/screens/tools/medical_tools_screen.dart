@@ -1452,9 +1452,7 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
             controller: _smartLabCtrl,
             maxLines: 3,
             decoration: InputDecoration(
-              hintText: 'HbA1c 7.4 %
-Hemoglobin 10.8 g/dL
-Glucose 165 mg/dL',
+              hintText: 'HbA1c 7.4 %\nHemoglobin 10.8 g/dL\nGlucose 165 mg/dL',
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
