@@ -264,13 +264,16 @@ class LocalAuthService {
       password: passphrase,
       nonce: salt,
     );
+    final saltB64 = base64Encode(salt);
+    final aad = utf8.encode('$aesGcmBackupPrefix$iterations:$saltB64');
     final algorithm = crypto_aead.AesGcm.with256bits();
     final secretBox = await algorithm.encrypt(
       utf8.encode(plaintext),
       secretKey: secretKey,
       nonce: nonce,
+      aad: aad,
     );
-    return '$aesGcmBackupPrefix$iterations:${base64Encode(salt)}:${base64Encode(secretBox.nonce)}:${base64Encode(secretBox.cipherText)}:${base64Encode(secretBox.mac.bytes)}';
+    return '$aesGcmBackupPrefix$iterations:$saltB64:${base64Encode(secretBox.nonce)}:${base64Encode(secretBox.cipherText)}:${base64Encode(secretBox.mac.bytes)}';
   }
 
   /// فك تشفير النسخة الاحتياطية AES-256-GCM مع التحقق الصارم من Tag المصادقة (يرفض العبث وكلمة المرور الخاطئة)
@@ -308,7 +311,12 @@ class LocalAuthService {
         nonce: nonce,
         mac: crypto_aead.Mac(macBytes),
       );
-      final plainBytes = await algorithm.decrypt(secretBox, secretKey: secretKey);
+      final aad = utf8.encode('$aesGcmBackupPrefix$iterations:${parts[1]}');
+      final plainBytes = await algorithm.decrypt(
+        secretBox,
+        secretKey: secretKey,
+        aad: aad,
+      );
       return utf8.decode(plainBytes);
     } catch (_) {
       return null;
@@ -327,6 +335,19 @@ class LocalAuthService {
     return null;
   }
 
+  /// ترحيل نسخة احتياطية قديمة (MEDIQ_ENC_V1) إلى الصيغة المعتمدة (MEDIQ_ENC_V2_AESGCM) دون فقدان البيانات
+  static Future<String?> migrateLegacyBackupToAesGcm(
+    String legacyV1Blob,
+    String passphrase, {
+    int iterations = _backupPbkdf2Iterations,
+  }) async {
+    final trimmed = legacyV1Blob.trim();
+    if (!trimmed.startsWith(legacyXorBackupPrefix)) return null;
+    final plain = decryptLocalBackup(trimmed, passphrase);
+    if (plain == null) return null;
+    return encryptLocalBackupAesGcm(plain, passphrase, iterations: iterations);
+  }
+
   /// تشفير سجلات SQLite الحساسة (المحادثات والملف الصحي) بـ AES-256-GCM باستخدام مفتاح الخزينة 256-bit
   static Future<String> encryptWithRawKeyAesGcm(String plaintext, List<int> key32) async {
     if (key32.length != 32) {
@@ -338,6 +359,7 @@ class LocalAuthService {
       utf8.encode(plaintext),
       secretKey: crypto_aead.SecretKey(key32),
       nonce: nonce,
+      aad: utf8.encode(dbAesGcmPrefix),
     );
     return '$dbAesGcmPrefix${base64Encode(secretBox.nonce)}:${base64Encode(secretBox.cipherText)}:${base64Encode(secretBox.mac.bytes)}';
   }
@@ -361,6 +383,7 @@ class LocalAuthService {
       final plainBytes = await algorithm.decrypt(
         box,
         secretKey: crypto_aead.SecretKey(key32),
+        aad: utf8.encode(dbAesGcmPrefix),
       );
       return utf8.decode(plainBytes);
     } catch (_) {

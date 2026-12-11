@@ -31,11 +31,37 @@ jobs:
           python3 - << 'EOF'
           import sqlite3
           conn = sqlite3.connect("assets/knowledge/mediq_knowledge.db")
+          integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+          assert integrity.lower() == "ok", f"SQLite integrity failed: {integrity}"
           kb_cnt = conn.execute("SELECT COUNT(*) FROM medical_knowledge").fetchone()[0]
           emb_cnt = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
           fts_cnt = conn.execute("SELECT COUNT(*) FROM medical_knowledge_fts").fetchone()[0]
-          assert kb_cnt >= 100 and kb_cnt == emb_cnt == fts_cnt, f"Mismatch: {kb_cnt}, {emb_cnt}, {fts_cnt}"
-          print(f"[CI OK] Verified {kb_cnt} medical records, {emb_cnt} 384d embeddings, {fts_cnt} FTS5 entries.")
+          assert kb_cnt == 659 and emb_cnt == 659 and fts_cnt == 659, f"Expected 659/659/659, got {kb_cnt}/{emb_cnt}/{fts_cnt}"
+          print(f"[CI OK] SQLite PRAGMA integrity_check=ok | {kb_cnt} medical records, {emb_cnt} 384d embeddings, {fts_cnt} FTS5 entries.")
+          EOF
+
+      - name: Security Audit — Scan for Exposed Secrets or Private Keys
+        run: |
+          python3 - << 'EOF'
+          import os, re, sys
+          secret_rx = re.compile(r'(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z\-_]{30,}|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY)')
+          hits = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in {'.git', 'build', '.dart_tool'}]
+              for fn in files:
+                  if fn.endswith(('.db', '.gguf', '.png', '.jpg', '.jpeg', '.ttf', '.zip', '.mediqpkg')):
+                      continue
+                  fp = os.path.join(root, fn)
+                  try:
+                      txt = open(fp, 'r', encoding='utf-8', errors='ignore').read()
+                      if secret_rx.search(txt):
+                          hits.append(fp)
+                  except Exception:
+                      pass
+          if hits:
+              print("ERROR: Potential exposed secrets found in:", hits)
+              sys.exit(1)
+          print("[CI OK] Zero exposed secrets or private keys detected.")
           EOF
 
       - name: Set up Java 21
@@ -56,6 +82,8 @@ jobs:
           rm -f test/widget_test.dart
           cp android_config/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android_config/proguard-rules.pro android/app/proguard-rules.pro
+          mkdir -p android/app/src/main/kotlin/com/alsaeeda/mediq/mediq_ai
+          cp android_config/MainActivity.kt android/app/src/main/kotlin/com/alsaeeda/mediq/mediq_ai/MainActivity.kt
           cp -r android_config/res/mipmap-* android/app/src/main/res/
 
       - name: Configure Android Gradle (minSdk 26 & compileSdk 36 for all plugins)
@@ -134,8 +162,21 @@ jobs:
       - name: Static Analysis
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Run Unit Tests
-        run: flutter test
+      - name: Dependency Tree Audit
+        run: flutter pub deps --style=compact
+
+      - name: Run Unit Tests & Save Report
+        run: |
+          set -o pipefail
+          flutter test --reporter expanded | tee test-report-android.txt
+
+      - name: Upload Test Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEDIQ-AI-Test-Report-Android
+          path: test-report-android.txt
+          retention-days: 90
 
       - name: Extract App Version
         id: version
@@ -190,6 +231,8 @@ jobs:
           flutter create --platforms=windows --org com.alsaeeda.mediq --project-name mediq_ai .
           Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
           flutter pub get
+          flutter test --reporter expanded | Tee-Object -FilePath test-report-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release
 
       - name: Package Windows Release

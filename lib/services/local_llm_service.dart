@@ -129,7 +129,8 @@ class LocalLlmService extends ChangeNotifier {
   Process? _desktopProcess;
   Process? _desktopServerProcess;
   String? _desktopServerLoadedModelPath;
-  static const int _desktopServerPort = 18085;
+  int _desktopServerPort = 18085;
+  Future<bool>? _desktopServerStartFuture;
   int _generationEpoch = 0;
   int lastGenerationTokens = 0;
   int loadedThreads = 4;
@@ -1107,46 +1108,107 @@ class LocalLlmService extends ChangeNotifier {
     return null;
   }
 
+  /// بناء وسائط تشغيل خادم llama-server.exe المحلي (ملزم حصراً بـ 127.0.0.1 دون أي تعرض شبكي)
+  static List<String> buildDesktopServerArgs({
+    required String modelPath,
+    required int port,
+    required int threads,
+    required int contextSize,
+  }) {
+    return [
+      '-m', modelPath,
+      '--host', '127.0.0.1',
+      '--port', '$port',
+      '-t', '$threads',
+      '-c', '$contextSize',
+    ];
+  }
+
+  /// اختيار منفذ محلي شاغر على 127.0.0.1 لمنع تعارض المنافذ على Windows
+  Future<int> _pickAvailableLoopbackPort() async {
+    try {
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final freePort = socket.port;
+      await socket.close();
+      return freePort;
+    } catch (_) {
+      return 18085;
+    }
+  }
+
+  Future<bool> _checkDesktopServerHealth(int port) async {
+    final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 400);
+    try {
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:$port/health'));
+      final resp = await req.close();
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<bool> _ensurePersistentDesktopServerStarted({
     required String serverBin,
     required String modelPath,
   }) async {
-    if (_desktopServerProcess != null && _desktopServerLoadedModelPath == modelPath) {
-      return true;
+    // Prevent duplicate concurrent server spawns for the same model
+    if (_desktopServerStartFuture != null && _desktopServerLoadedModelPath == modelPath) {
+      return _desktopServerStartFuture!;
     }
-    await _stopPersistentDesktopServer();
-    try {
-      final loadSw = Stopwatch()..start();
-      _desktopServerProcess = await Process.start(serverBin, [
-        '-m', modelPath,
-        '--host', '127.0.0.1',
-        '--port', '$_desktopServerPort',
-        '-t', loadedThreads.toString(),
-        '-c', loadedContextSize.toString(),
-      ]);
-      _desktopServerLoadedModelPath = modelPath;
-      // Poll local health endpoint briefly until warm (strictly 127.0.0.1 offline)
-      final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 400);
-      try {
-        for (int i = 0; i < 20; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 250));
-          try {
-            final req = await client.getUrl(Uri.parse('http://127.0.0.1:$_desktopServerPort/health'));
-            final resp = await req.close();
-            if (resp.statusCode == 200) {
-              loadSw.stop();
-              lastLoadTimeMs = loadSw.elapsedMilliseconds;
-              return true;
-            }
-          } catch (_) {}
-        }
-      } finally {
-        client.close(force: true);
+    if (_desktopServerProcess != null && _desktopServerLoadedModelPath == modelPath) {
+      if (await _checkDesktopServerHealth(_desktopServerPort)) {
+        return true;
       }
-    } catch (_) {
+      // Server crashed or became unresponsive — clean restart
       await _stopPersistentDesktopServer();
     }
-    return false;
+
+    final future = () async {
+      await _stopPersistentDesktopServer();
+      try {
+        final loadSw = Stopwatch()..start();
+        _desktopServerPort = await _pickAvailableLoopbackPort();
+        final proc = await Process.start(
+          serverBin,
+          buildDesktopServerArgs(
+            modelPath: modelPath,
+            port: _desktopServerPort,
+            threads: loadedThreads,
+            contextSize: loadedContextSize,
+          ),
+        );
+        _desktopServerProcess = proc;
+        _desktopServerLoadedModelPath = modelPath;
+        proc.exitCode.then((_) {
+          if (_desktopServerProcess == proc) {
+            _desktopServerProcess = null;
+            _desktopServerLoadedModelPath = null;
+          }
+        });
+        for (int i = 0; i < 24; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          if (_desktopServerProcess != proc) return false;
+          if (await _checkDesktopServerHealth(_desktopServerPort)) {
+            loadSw.stop();
+            lastLoadTimeMs = loadSw.elapsedMilliseconds;
+            return true;
+          }
+        }
+      } catch (_) {}
+      await _stopPersistentDesktopServer();
+      return false;
+    }();
+
+    _desktopServerStartFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (_desktopServerStartFuture == future) {
+        _desktopServerStartFuture = null;
+      }
+    }
   }
 
   /// استجابة فورية لضغط الذاكرة العشوائية (RAM) لمنع الإغلاق القسري OOM
