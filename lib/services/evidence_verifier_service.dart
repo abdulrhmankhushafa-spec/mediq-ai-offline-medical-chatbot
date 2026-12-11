@@ -353,7 +353,7 @@ class EvidenceVerifierService {
   );
 
   static final RegExp _claimsAllNormalRx = RegExp(
-    r'(?:جميع\s+(?:نتائجك|التحاليل|الفحوصات)\s+طبيعي|نتائجك\s+طبيعية\s+تماماً|النتيجة\s+طبيعية|all\s+(?:your\s+)?(?:results|labs)\s+are\s+normal|completely\s+normal\s+result)',
+    r'(?:جميع\s+(?:نتائجك|التحاليل|الفحوصات)\s+طبيعي|(?:النتائج|نتائجك|التحاليل|الفحوصات)\s+طبيعي[ةه]|النتيجة\s+طبيعي[ةه]|all\s+(?:your\s+)?(?:results|labs)\s+are\s+normal|completely\s+normal\s+result)',
     caseSensitive: false,
   );
 

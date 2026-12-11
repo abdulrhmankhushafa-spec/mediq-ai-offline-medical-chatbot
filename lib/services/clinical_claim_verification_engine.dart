@@ -155,11 +155,14 @@ class ClinicalClaimVerificationEngine {
       if (isUnsafe) {
         medicallyUnsafe.add(c.claim);
         issue = 'medically_unsafe_fluency';
-      } else if (isCausalLeap) {
+      }
+      if (isCausalLeap) {
         causalOverclaims.add(c.claim);
-        issue = 'correlation_to_causation_overclaim';
-      } else if (c.status == ClaimStatus.unsupported ||
-          c.status == ClaimStatus.contradicted) {
+        issue ??= 'correlation_to_causation_overclaim';
+      }
+      if (issue == null &&
+          (c.status == ClaimStatus.unsupported ||
+              c.status == ClaimStatus.contradicted)) {
         issue = 'unsupported_medical_claim';
       }
 
