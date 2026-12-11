@@ -467,10 +467,10 @@ class SettingsScreen extends StatelessWidget {
                     if (llm.lastGenerationError != null) ...[
                       const SizedBox(height: 4),
                       Text(
-                        'Debug: ${llm.lastGenerationError}',
-                        maxLines: 2,
+                        llm.lastGenerationError!,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10.5, color: Color(0xFFDC2626)),
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626), height: 1.35),
                       ),
                     ],
                     const SizedBox(height: 10),

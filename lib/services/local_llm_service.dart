@@ -372,16 +372,98 @@ class LocalLlmService extends ChangeNotifier {
     return null;
   }
 
-  Future<bool> loadModelFromPath(String modelPath) async {
+  /// التحقق من سلامة ملف GGUF وقابليته للقراءة قبل تمريره للمحرك الأصلي
+  /// يتحقق من وجود الملف، الحد الأدنى للحجم، صلاحية القراءة (Android Scoped Storage)، وترويسة GGUF السحرية (0x47 0x47 0x55 0x46)
+  static Future<({bool isValid, String? errorCode, String? userMessageAr})> validateGgufFile(
+    String modelPath, {
+    bool allowSmallForTest = false,
+  }) async {
     try {
       final f = File(modelPath);
       if (!await f.exists()) {
-        state = LlmLoadState.notFound;
-        statusMessage = 'الملف المحدد غير موجود';
+        return (
+          isValid: false,
+          errorCode: 'file_not_found',
+          userMessageAr: 'الملف المحدد غير موجود في المسار المختار.',
+        );
+      }
+      final sizeBytes = await f.length();
+      if (!allowSmallForTest && sizeBytes < 50 * 1024 * 1024) {
+        return (
+          isValid: false,
+          errorCode: 'file_too_small',
+          userMessageAr: 'حجم ملف النموذج أصغر من المتوقع (قد يكون التنزيل غير مكتمل).',
+        );
+      }
+      final raf = await f.open(mode: FileMode.read);
+      try {
+        final header = await raf.read(4);
+        if (header.length < 4 ||
+            header[0] != 0x47 ||
+            header[1] != 0x47 ||
+            header[2] != 0x55 ||
+            header[3] != 0x46) {
+          return (
+            isValid: false,
+            errorCode: 'invalid_gguf_magic',
+            userMessageAr: 'الملف المختار ليس ملف GGUF صالحاً أو أنه تالف. يرجى التأكد من اكتمال التنزيل.',
+          );
+        }
+      } finally {
+        await raf.close();
+      }
+      return (isValid: true, errorCode: null, userMessageAr: null);
+    } on FileSystemException catch (_) {
+      return (
+        isValid: false,
+        errorCode: 'scoped_storage_denied',
+        userMessageAr:
+            'قيود تخزين Android تمنع فتح الملف مباشرة من مجلد Download. اضغط زر «اختيار يدوي» لاختيار ملف النموذج ومنح التطبيق إذن القراءة.',
+      );
+    } catch (_) {
+      return (
+        isValid: false,
+        errorCode: 'read_error',
+        userMessageAr: 'تعذر قراءة ملف النموذج. جرّب اختياره عبر زر «اختيار يدوي».',
+      );
+    }
+  }
+
+  /// تحويل خطأ المحرك الأصلي إلى رسالة عربية واضحة بدون إظهار Stacktrace خام للمستخدم
+  static String formatFriendlyLoadError(Object error, String modelPath) {
+    final lowerPath = modelPath.toLowerCase();
+    final lowerErr = error.toString().toLowerCase();
+    final isQwen3 = lowerPath.contains('qwen3') || lowerPath.contains('1.7b');
+    final isInDownload = lowerPath.contains('/download/');
+
+    if (lowerErr.contains('permission') || lowerErr.contains('eacces')) {
+      return 'قيود تخزين Android منعت قراءة الملف من التنزيلات — اضغط «اختيار يدوي» لاختيار الملف مباشرة.';
+    }
+    if (isQwen3) {
+      return 'محرك llama_flutter_android المدمج يدعم معمارية Qwen 2.5 3B الافتراضية بشكل كامل، بينما قد لا يدعم بعض ملفات Qwen3 1.7B على Android. جرّب التبديل إلى Qwen 2.5 3B أو استخدام «اختيار يدوي».';
+    }
+    if (isInDownload) {
+      return 'تعذر فتح النموذج مباشرة من مجلد Download بسبب قيود Android — اضغط «اختيار يدوي» لاختيار الملف.';
+    }
+    return 'تعذر تحميل النموذج المحلي (تأكد من توفر ذاكرة RAM كافية وأن ملف GGUF مكتمل التنزيل).';
+  }
+
+  Future<bool> loadModelFromPath(String modelPath) async {
+    try {
+      final validation = await validateGgufFile(modelPath);
+      if (!validation.isValid) {
+        state = validation.errorCode == 'file_not_found'
+            ? LlmLoadState.notFound
+            : (validation.errorCode == 'scoped_storage_denied'
+                ? LlmLoadState.permissionNeeded
+                : LlmLoadState.error);
+        statusMessage = validation.userMessageAr ?? 'تعذر التحقق من ملف النموذج';
+        lastGenerationError = validation.userMessageAr;
         notifyListeners();
         return false;
       }
 
+      final f = File(modelPath);
       detectedModelPath = modelPath;
       final bytes = await f.length();
       modelSizeGb = bytes / (1024 * 1024 * 1024);
@@ -455,9 +537,11 @@ class LocalLlmService extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
+      debugPrint('LocalLlmService.loadModelFromPath failed: $e');
+      final friendly = formatFriendlyLoadError(e, modelPath);
       state = LlmLoadState.error;
-      statusMessage = 'تعذر تحميل النموذج المحلي (تأكد من توفر ذاكرة RAM كافية وأغلق التطبيقات الثقيلة)';
-      lastGenerationError = e.toString();
+      statusMessage = friendly;
+      lastGenerationError = friendly;
       notifyListeners();
       return false;
     }

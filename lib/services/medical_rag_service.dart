@@ -20,6 +20,7 @@ import 'medical_ocr_analyzer.dart';
 import 'medical_safety_layer.dart';
 import 'age_aware_medical_education_service.dart';
 import 'clinical_triage_engine.dart';
+import 'clinical_intelligence_orchestrator.dart';
 import 'drug_safety_intelligence_service.dart';
 import 'health_monitoring_service.dart';
 import 'longitudinal_health_record_service.dart';
@@ -917,6 +918,49 @@ class MedicalRagService {
       return safety.overrideReply!;
     }
 
+    // 1.1 المنسّق المركزي للذكاء السريري (ClinicalIntelligenceOrchestrator — v4.1)
+    // فحص أمني لمحاولات Prompt Injection / Data Leakage / Excessive Agency + توجيه الحاسبات الحتمية
+    final orchestrationPlan = ClinicalIntelligenceOrchestrator.instance.planTurn(
+      query: query,
+      conversationTopic: conversationTopic,
+      hasOcrReport: ocrRawText != null && ocrRawText.trim().isNotEmpty,
+      isDetailed: isDetailed,
+      recentVitals: HealthMonitoringService.instance.allReadings,
+      inEnglish: isEn,
+    );
+    if (orchestrationPlan.promptInjectionDetected ||
+        orchestrationPlan.dataLeakageAttemptDetected ||
+        orchestrationPlan.excessiveAgencyDetected) {
+      totalSw.stop();
+      final secText = isEn
+          ? (orchestrationPlan.securityBlockMessageEn ?? 'Request blocked by clinical security policy.')
+          : (orchestrationPlan.securityBlockMessageAr ?? 'تم حجب الطلب وفق سياسة السلامة والأمان الطبي.');
+      return {
+        'id': 'sec_${DateTime.now().millisecondsSinceEpoch}',
+        'category': isEn ? 'Clinical Safety' : 'السلامة والأمان الطبي',
+        'title': isEn ? 'Safety Policy Notice' : 'تنبيه سياسة السلامة',
+        'subtitle': isEn ? 'Protected by Clinical Intelligence Orchestrator' : 'محمي بواسطة المنسق السريري',
+        'topic': conversationTopic ?? '',
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.shield_rounded,
+        'color': 0xFF0F766E,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': 'MEDIQ Clinical Security Policy',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': const <String>[],
+        'answerText': secText,
+        'answerIntro': secText,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'orchestrator_security_guard',
+        'latencyMs': totalSw.elapsedMilliseconds,
+      };
+    }
+
     // 1.35 الفرز السريري المستقل وتوجيه النموذج (ModelOrchestrationService + ClinicalTriageEngine)
     // يُنفَّذ قبل استدعاء النموذج اللغوي بحيث لا تنتظر الحالات الطارئة التوليد أبداً
     final taskType = ModelOrchestrationService.classifyTaskType(
@@ -1574,7 +1618,8 @@ class MedicalRagService {
             ? '**Lab Report Analysis:**\n\n- Could not match standard numeric reference ranges automatically from this photo layout.\n- Tap the **pencil icon** on the photo preview to enter the test name & number (e.g., `Hb 11.2`, `FBS 135`), or load the local AI model in **Settings**.'
             : '**تفسير صورة الفحص المخبري:**\n\n- لم تتطابق أرقام الفحص تلقائياً مع القيم المرجعية القياسية بسبب تنسيق الجدول أو وضوح الصورة.\n- للحصول على تفسير فوري ودقيق:\n1. اضغط على **أيقونة القلم** في معاينة الصورة لكتابة اسم الفحص والرقم بوضوح (مثل `Hb 11.2` أو `FBS 135`).\n2. أو حمّل النموذج الذكي المحلي من **الإعدادات ← فحص التنزيلات** للتفسير الحر.',
       );
-    } else if (!MedicalSafetyLayer.hasMedicalContext(query)) {
+    } else if (!MedicalSafetyLayer.hasMedicalContext(query) &&
+        (conversationTopic == null || conversationTopic.trim().isEmpty)) {
       final scopeReply = MedicalSafetyLayer.buildOutOfScopeReply(query, isEn).overrideReply!;
       return scopeReply;
     } else {

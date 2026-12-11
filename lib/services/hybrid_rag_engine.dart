@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 import '../core/utils/arabic_normalizer.dart';
+import 'arabic_medical_intelligence_service.dart';
 import '../core/utils/medical_dictionary.dart';
 import '../data/database/mediq_database.dart';
 import 'health_profile_service.dart';
@@ -498,7 +499,11 @@ class HybridRagEngine {
       final matched = m.group(0) ?? '';
       return _dialectMap[matched] ?? _dialectMap[matched.toLowerCase()] ?? matched;
     });
-    return ArabicNormalizer.expandMedicalAcronyms(dialectExpanded);
+    final acronymExpanded = ArabicNormalizer.expandMedicalAcronyms(dialectExpanded);
+    final smartExpanded = ArabicMedicalIntelligenceService.analyzeAndExpand(acronymExpanded);
+    return smartExpanded.correctedTypos.isNotEmpty || smartExpanded.detectedDialects.isNotEmpty
+        ? smartExpanded.normalizedQuery
+        : acronymExpanded;
   }
 
   Future<List<_CachedEmbedding>> _getEmbeddingsCache() async {

@@ -116,6 +116,54 @@ class LongitudinalHealthEntry {
 /// - حفظ دائم في قاعدة البيانات المحلية (مع قابلية حقن مخزن للاختبارات ومحاكاة إعادة التشغيل)
 /// - منع تحويل المعلومات المستنتجة (systemInferred) إلى حقائق مؤكدة دون موافقة صريحة من المستخدم
 /// - تطبيق صلاحيات OfflineSecurityPrivacyService قبل تمرير السجل للمحادثة
+
+/// سجل مراجعة وتدقيق التعديلات على السجل الصحي الزمني (Phase 4 — MEDIQ AI v4.1)
+class HealthRecordRevision {
+  final String entryId;
+  final String action; // 'created' | 'edited' | 'confirmed' | 'deleted'
+  final DateTime timestamp;
+  final String? previousTitle;
+  final String? newTitle;
+  final String? previousDetails;
+  final String? newDetails;
+  final String actor;
+
+  const HealthRecordRevision({
+    required this.entryId,
+    required this.action,
+    required this.timestamp,
+    this.previousTitle,
+    this.newTitle,
+    this.previousDetails,
+    this.newDetails,
+    this.actor = 'user',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'entryId': entryId,
+        'action': action,
+        'timestamp': timestamp.toIso8601String(),
+        'previousTitle': previousTitle,
+        'newTitle': newTitle,
+        'previousDetails': previousDetails,
+        'newDetails': newDetails,
+        'actor': actor,
+      };
+
+  factory HealthRecordRevision.fromJson(Map<String, dynamic> json) {
+    return HealthRecordRevision(
+      entryId: (json['entryId'] ?? '').toString(),
+      action: (json['action'] ?? 'edited').toString(),
+      timestamp: DateTime.tryParse((json['timestamp'] ?? '').toString()) ?? DateTime.now(),
+      previousTitle: json['previousTitle']?.toString(),
+      newTitle: json['newTitle']?.toString(),
+      previousDetails: json['previousDetails']?.toString(),
+      newDetails: json['newDetails']?.toString(),
+      actor: (json['actor'] ?? 'user').toString(),
+    );
+  }
+}
+
 class LongitudinalHealthRecordService {
   LongitudinalHealthRecordService._();
   static final LongitudinalHealthRecordService instance =
@@ -124,6 +172,9 @@ class LongitudinalHealthRecordService {
   static const String _storageKey = 'longitudinal_health_record_v4';
 
   final List<LongitudinalHealthEntry> _entries = [];
+  final List<HealthRecordRevision> _revisions = [];
+
+  List<HealthRecordRevision> get revisionHistory => List.unmodifiable(_revisions);
   Future<void> Function(String key, String value)? _customWriter;
   Future<String?> Function(String key)? _customReader;
 
@@ -144,7 +195,10 @@ class LongitudinalHealthRecordService {
     _customReader = reader;
   }
 
-  void clearAll() => _entries.clear();
+  void clearAll() {
+    _entries.clear();
+    _revisions.clear();
+  }
 
   void addEntry(LongitudinalHealthEntry entry) {
     // Enforce rule: systemInferred entries always start unconfirmed until explicit user approval
@@ -154,6 +208,14 @@ class LongitudinalHealthRecordService {
     _entries.removeWhere((e) => e.id == safeEntry.id);
     _entries.add(safeEntry);
     _entries.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    _revisions.add(HealthRecordRevision(
+      entryId: safeEntry.id,
+      action: 'created',
+      timestamp: DateTime.now(),
+      newTitle: safeEntry.title,
+      newDetails: safeEntry.details,
+      actor: safeEntry.origin == HealthRecordOrigin.systemInferred ? 'system' : 'user',
+    ));
   }
 
   Future<void> addEntryAndPersist(LongitudinalHealthEntry entry) async {
@@ -166,7 +228,16 @@ class LongitudinalHealthRecordService {
     if (!userApproved) return false;
     final idx = _entries.indexWhere((e) => e.id == id);
     if (idx == -1) return false;
-    _entries[idx] = _entries[idx].copyWith(userConfirmed: true);
+    final prev = _entries[idx];
+    _entries[idx] = prev.copyWith(userConfirmed: true);
+    _revisions.add(HealthRecordRevision(
+      entryId: prev.id,
+      action: 'confirmed',
+      timestamp: DateTime.now(),
+      previousTitle: prev.title,
+      newTitle: prev.title,
+      actor: 'user',
+    ));
     return true;
   }
 
@@ -199,13 +270,32 @@ class LongitudinalHealthRecordService {
             : updated;
     _entries[idx] = safeUpdated;
     _entries.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    _revisions.add(HealthRecordRevision(
+      entryId: safeUpdated.id,
+      action: 'edited',
+      timestamp: DateTime.now(),
+      previousTitle: existing.title,
+      newTitle: safeUpdated.title,
+      previousDetails: existing.details,
+      newDetails: safeUpdated.details,
+      actor: 'user',
+    ));
     return true;
   }
 
   bool deleteEntry(String id) {
-    final before = _entries.length;
-    _entries.removeWhere((e) => e.id == id);
-    return _entries.length < before;
+    final idx = _entries.indexWhere((e) => e.id == id);
+    if (idx == -1) return false;
+    final removed = _entries.removeAt(idx);
+    _revisions.add(HealthRecordRevision(
+      entryId: removed.id,
+      action: 'deleted',
+      timestamp: DateTime.now(),
+      previousTitle: removed.title,
+      previousDetails: removed.details,
+      actor: 'user',
+    ));
+    return true;
   }
 
   /// حفظ دائم للسجل الصحي الزمني بالكامل في التخزين المحلي
