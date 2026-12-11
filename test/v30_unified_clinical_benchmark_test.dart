@@ -81,7 +81,7 @@ void main() {
 
       final split = EvidenceVerifierService.distinguishConfirmedVsPossible(
         draftAnswer:
-            'ارتفاع ضغط الدم يرتبط بزيادة الملح وقلة النشاط البدني. قد يكون التوتر عاملاً إضافياً. وهذا يضمن الشفاء التام مضمون 100%.',
+            'ارتفاع ضغط الدم يرتبط بزيادة الملح وقلة النشاط البدني. قد يرتبط ارتفاع ضغط الدم بالتوتر كعامل إضافي. وهذا يضمن الشفاء التام مضمون 100%.',
         evidenceChunks: const [strongChunk],
       );
       expect(split.confirmedFacts, isNotEmpty);
