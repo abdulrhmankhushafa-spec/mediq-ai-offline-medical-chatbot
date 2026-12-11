@@ -52,7 +52,10 @@ def normalize_text(text: str) -> str:
     ):
         text = text.replace(src, dst)
     text = NON_WORD.sub(" ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"(?:^|\s)صدع(?=$|\s)", " صداع ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
 
 
 def tokenize(text: str):

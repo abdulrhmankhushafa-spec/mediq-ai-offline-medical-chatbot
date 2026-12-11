@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../controllers/app_controller.dart';
+import '../../data/database/mediq_database.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../services/local_auth_service.dart';
 import '../../services/local_backup_service.dart';
@@ -302,6 +303,44 @@ class SettingsScreen extends StatelessWidget {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text(
+                          AppStrings.t('خيوط المعالج (CPU):', 'CPU Threads:'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white70 : const Color(0xFF475569),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        for (final t in const [2, 4, 6])
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: ChoiceChip(
+                              label: Text('$t', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                              selected: llm.loadedThreads == t,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) async {
+                                await llm.setPreferredThreads(t);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        AppStrings.t(
+                                          'تم ضبط خيوط المعالج على $t (يُفعّل عند تحميل النموذج القادم)',
+                                          'CPU threads set to $t (applies on next model load)',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
                     if (llm.isReady) ...[
                       const SizedBox(height: 8),
                       SizedBox(
@@ -407,6 +446,39 @@ class SettingsScreen extends StatelessWidget {
                       SnackBar(
                         content: Text(res.message),
                         backgroundColor: res.success ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        duration: const Duration(seconds: 4),
+                      ),
+                    );
+                  }
+                },
+              ),
+
+              _tile(
+                context,
+                Icons.health_and_safety_outlined,
+                AppStrings.t('فحص سلامة قاعدة المعرفة (Self-Test)', 'KB Integrity Self-Test'),
+                AppStrings.t('فحص الآن', 'Run Check'),
+                () async {
+                  final check = await MediqDatabase.instance.verifyIntegrity();
+                  final ok = check['ok'] == true;
+                  final kb = check['kbCount'] ?? 0;
+                  final emb = check['embCount'] ?? 0;
+                  final fts = check['ftsCount'] ?? 0;
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? AppStrings.t(
+                                  'قاعدة المعرفة سليمة ✓ (السجلات: $kb | الفهرس: $fts | المتجهات: $emb)',
+                                  'KB Healthy ✓ (Records: $kb | FTS: $fts | Vectors: $emb)',
+                                )
+                              : AppStrings.t(
+                                  'تنبيه: يوجد تفاوت في فهرسة قاعدة البيانات (KB:$kb, FTS:$fts, EMB:$emb)',
+                                  'Warning: KB index mismatch (KB:$kb, FTS:$fts, EMB:$emb)',
+                                ),
+                        ),
+                        backgroundColor: ok ? const Color(0xFF059669) : const Color(0xFFD97706),
                         duration: const Duration(seconds: 4),
                       ),
                     );

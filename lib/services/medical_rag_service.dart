@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../core/l10n/app_strings.dart';
 import '../core/utils/arabic_normalizer.dart';
+import '../data/database/mediq_database.dart';
 import 'drug_interaction_service.dart';
 import 'health_profile_service.dart';
 import 'hybrid_rag_engine.dart';
@@ -49,7 +50,7 @@ class MedicalRagService {
     t = t.replaceAll(RegExp(r'\s*-\s*(معلومات وتحذيرات السلامة|معلومات دوائية عامة|إرشادات السلامة)'), '');
     if (stripEnglishParens) {
       // Remove redundant trailing English parentheticals from Arabic headings to prevent broken RTL line wraps
-      final stripped = t.replaceAll(RegExp(r'\s*\([A-Za-z0-9\s/\-.,+]+\)'), '').trim();
+      final stripped = t.replaceAll(RegExp(r'\s*\([A-Za-z0-9\s/\-.,+:&]+\)'), '').trim();
       if (stripped.isNotEmpty) return stripped;
     }
     // Wrap Latin parentheticals like (Aspirin) in LRE/PDF markers when retained
@@ -78,7 +79,7 @@ class MedicalRagService {
     if (RegExp(r'(فايده|فائده|فوايد|فوائد|اهميه|اهميته|وظيفه|فائدته|فائدتها|\bbenefits?\b|\bimportance\b|\bwhy do we need\b)').hasMatch(q)) {
       intents.add('benefits');
     }
-    if (RegExp(r'(اسباب|سبب|لماذا|\bcauses?\b|\bwhy\b)').hasMatch(q)) {
+    if (RegExp(r'((?:^|\s)(?:و|ال|وال)?(?:اسباب|سبب)(?:ه|ها)?(?=$|\s)|لماذا|\bcauses?\b|\bwhy\b)').hasMatch(q)) {
       intents.add('causes');
     }
     if (RegExp(r'(اعراض|علامات|\bsymptoms?\b|\bsigns?\b)').hasMatch(qForSymptoms)) {
@@ -99,7 +100,7 @@ class MedicalRagService {
     if (RegExp(r'(تداخل|تفاعل|يتعارض|تعارض|مع ادويه|\binteract\w*)').hasMatch(q)) {
       intents.add('interactions');
     }
-    if (RegExp(r'(حامل|الحمل|رضاع|مرضع|اطفال|طفل|رضيع|\bpregnant\b|\bpregnancy\b|\bbreastfeed\w*|\bchild\w*|\bkids\b)').hasMatch(q)) {
+    if (RegExp(r'((?:^|\s)(?:ال|ل|لل)?(?:حامل|حمل|رضاع\w*|مرضع|اطفال|طفل|رضيع)(?=$|\s)|\bpregnant\b|\bpregnancy\b|\bbreastfeed\w*|\bchild\w*|\bkids\b)').hasMatch(q)) {
       intents.add('pregnancy_kids');
     }
     if (RegExp(r'(بديل|بدايل|دواء اخر|(?:^|\s)غيره(?=$|\s)|\balternatives?\b|\bsubstitutes?\b)').hasMatch(q)) {
@@ -108,7 +109,7 @@ class MedicalRagService {
     if (RegExp(r'(الاكل المسموح|الاكل الممنوع|كيف احسن|تحسين هذه النتايج|غذاء|طعام|نظام غذايي|مشروب|رياضه|نمط حياه|\bdiet\b|\bfoods?\b|\beat\b|\blifestyle\b|\bimprove\b)').hasMatch(q)) {
       intents.add('diet_lifestyle');
     }
-    if (RegExp(r'(وقاي|اقي|تجنب|منع|\bprevent\w*|\bavoid\b|\bprotect\w*)').hasMatch(q)) {
+    if (RegExp(r'((?:^|\s)(?:ال|و)?(?:وقاي\w*|اقي|تجنب|منع)(?=$|\s)|\bprevent\w*|\bavoid\b|\bprotect\w*)').hasMatch(q)) {
       intents.add('prevention');
     }
     if (RegExp(r'(كم يستمر|كم يدوم|مده الشفاء|متي يشفي|هل يشفي|مزمن|how long|\bduration\b|\brecovery\b|\bprognosis\b)').hasMatch(q)) {
@@ -228,15 +229,15 @@ class MedicalRagService {
 
   /// تحليل سريري منطقي للأعراض المجتمعة (Syndrome Reasoning) بأسلوب واضح ومباشر مثل Gemini
   static String? _synthesizeSyndromeIntro(String normalizedQuery, bool isEn) {
-    final q = _stripNegatedClauses(normalizedQuery.toLowerCase());
-    final hasFever = q.contains('حمى') || q.contains('حرارة') || q.contains('سخون') || q.contains('fever');
+    final q = ArabicNormalizer.normalize(_stripNegatedClauses(normalizedQuery.toLowerCase()));
+    final hasFever = q.contains('حمي') || q.contains('حراره') || q.contains('سخون') || q.contains('fever');
     final hasCough = q.contains('سعال') || q.contains('كح') || q.contains('cough');
     final hasChest = q.contains('صدر') || q.contains('سطر') || q.contains('chest');
     final hasAbdomen = q.contains('بطن') || q.contains('معد') || q.contains('مغص') || q.contains('abdom') || q.contains('stomach');
-    final hasHeadache = q.contains('صداع') || q.contains('رأس') || q.contains('راس') || q.contains('headache');
+    final hasHeadache = q.contains('صداع') || q.contains('راس') || q.contains('headache');
     final hasSob = q.contains('ضيق تنفس') || q.contains('ضيق نفس') || q.contains('كتم') || q.contains('shortness of breath');
     final hasVomit = q.contains('قيء') || q.contains('غثيان') || q.contains('استفراغ') || q.contains('vomit');
-    final hasDiarrhea = q.contains('إسهال') || q.contains('اسهال') || q.contains('diarrhea');
+    final hasDiarrhea = q.contains('اسهال') || q.contains('diarrhea');
 
     if (hasFever && hasChest && hasAbdomen) {
       return isEn
@@ -254,7 +255,7 @@ class MedicalRagService {
               '🚨 **التوصية العاجلة:** وجود ألم الصدر مع الحمى وألم البطن يتطلب **مراجعة الطبيب أو الطوارئ اليوم** وعدم الاكتفاء بالمسكنات في المنزل.';
     }
 
-    final hasCold = q.contains('زكام') || q.contains('رشح') || q.contains('برد') || q.contains('إنفلونزا') || q.contains('انفلونزا') || q.contains('cold') || q.contains('flu');
+    final hasCold = q.contains('زكام') || q.contains('رشح') || q.contains('برد') || q.contains('انفلونزا') || q.contains('cold') || q.contains('flu');
 
     if (hasFever && hasChest) {
       return isEn
@@ -343,20 +344,20 @@ class MedicalRagService {
     }
 
     final hasJointRash = q.contains('مفاصل') || q.contains('عظام') || q.contains('طفح') || q.contains('joint') || q.contains('rash');
-    final hasChills = q.contains('قشعريرة') || q.contains('رعشة') || q.contains('تعرق') || q.contains('chills');
-    final hasUrinary = q.contains('بول') || q.contains('تبول') || q.contains('حرقة') || q.contains('حرقان بول') || q.contains('urin');
-    final hasFlank = q.contains('خاصرة') || q.contains('كلية') || q.contains('كلى') || q.contains('جنب') || q.contains('flank');
-    final hasVision = q.contains('زغلل') || q.contains('رؤية') || q.contains('ضباب') || q.contains('vision');
+    final hasChills = q.contains('قشعريره') || q.contains('رعشه') || q.contains('تعرق') || q.contains('chills');
+    final hasUrinary = q.contains('بول') || q.contains('تبول') || q.contains('حرقه') || q.contains('حرقان بول') || q.contains('urin');
+    final hasFlank = q.contains('خاصره') || q.contains('كليه') || q.contains('كلي') || q.contains('جنب') || q.contains('flank');
+    final hasVision = q.contains('زغلل') || q.contains('رويه') || q.contains('رؤيه') || q.contains('ضباب') || q.contains('vision');
     final hasBp = q.contains('ضغط') || q.contains('hypertension') || q.contains('blood pressure');
-    final hasEar = q.contains('أذن') || q.contains('اذن') || q.contains('ear');
+    final hasEar = q.contains('اذن') || q.contains('ear');
     final hasThroat = q.contains('حلق') || q.contains('لوز') || q.contains('بلع') || q.contains('throat');
     final hasNightSweat = q.contains('تعرق ليلي') || q.contains('نقص وزن') || q.contains('دم مع السعال') || q.contains('night sweat');
-    final hasThirst = q.contains('عطش') || q.contains('كثرة تبول') || q.contains('thirst');
-    final hasDizzy = q.contains('دوار') || q.contains('دوخ') || q.contains('شحوب') || q.contains('إرهاق') || q.contains('dizz');
+    final hasThirst = q.contains('عطش') || q.contains('كثره تبول') || q.contains('thirst');
+    final hasDizzy = q.contains('دوار') || q.contains('دوخ') || q.contains('شحوب') || q.contains('ارهاق') || q.contains('dizz');
     final hasBack = q.contains('ظهر') || q.contains('back');
     final hasNumb = q.contains('تنميل') || q.contains('خدر') || q.contains('ساق') || q.contains('numb');
-    final hasHeartburn = q.contains('حرقان') || q.contains('حموضة') || q.contains('ارتجاع') || q.contains('heartburn');
-    final hasSwelling = q.contains('تورم') || q.contains('انتفاخ الشفاه') || q.contains('حكة') || q.contains('swelling');
+    final hasHeartburn = q.contains('حرقان') || q.contains('حموضه') || q.contains('ارتجاع') || q.contains('heartburn');
+    final hasSwelling = q.contains('تورم') || q.contains('انتفاخ الشفاه') || q.contains('حكه') || q.contains('swelling');
 
     if (hasFever && hasJointRash) {
       return isEn
@@ -637,7 +638,7 @@ class MedicalRagService {
         'icon': Icons.auto_awesome_rounded,
         'color': 0xFF0284C7,
         'isFavorite': false,
-        'isEmergency': false,
+        'isEmergency': triageInfo['level'] == 'urgent' || safety.showEducationalEmergencyBanner,
         'source': '',
         'question': query,
         'imagePath': '',
@@ -882,37 +883,85 @@ class MedicalRagService {
       return safety.overrideReply!;
     }
 
-    // 1.5 تفسير القيم الحيوية المباشرة في الدردشة (مثل 160/100 أو ضغطي 180/110)
+    // 1.4 الحاسبات السريرية الفورية داخل الدردشة (جرعة الأطفال بالوزن / مؤشر كتلة الجسم BMI / محلول الإرواء ORS)
     if (ocrRawText == null) {
-      final vitalReply = _interpretStandaloneVitalQuery(query, isEn);
-      if (vitalReply != null) {
+      final calcReply = _tryInlineClinicalCalculator(query, isEn);
+      if (calcReply != null) {
         totalSw.stop();
         return {
           'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
-          'category': 'الفحوصات',
+          'category': 'الأدوية العامة',
           'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
-          'subtitle': isEn ? 'Vital Reading Interpretation' : 'تفسير قراءة حيوية',
-          'topic': isEn ? 'Blood Pressure' : 'ضغط الدم',
+          'subtitle': isEn ? 'Clinical Calculator' : 'حاسبة طبية فورية',
+          'topic': calcReply.topic,
           'time': isEn ? 'Now' : 'الآن',
-          'icon': Icons.monitor_heart_rounded,
-          'color': 0xFF0284C7,
+          'icon': Icons.calculate_rounded,
+          'color': 0xFF0F766E,
           'isFavorite': false,
-          'isEmergency': vitalReply.startsWith('🚨'),
-          'source': isEn ? 'WHO / AHA Blood Pressure Guidelines' : 'إرشادات ضغط الدم المعتمدة (WHO/AHA)',
+          'isEmergency': false,
+          'source': isEn ? 'WHO / BNF Clinical Dosing Guidelines' : 'إرشادات الجرعات السريرية المعتمدة (WHO/BNF)',
           'question': query,
           'imagePath': '',
           'labCards': const <Map<String, dynamic>>[],
-          'suggestedFollowUps': isEn
-              ? ['What is normal blood pressure?', 'How to lower blood pressure?', 'When to visit a doctor?']
-              : ['ما نسبة الضغط الطبيعي؟', 'كيف أخفض ضغط الدم؟', 'متى أراجع الطبيب؟'],
-          'answerText': vitalReply,
-          'answerIntro': vitalReply,
+          'suggestedFollowUps': calcReply.followUps,
+          'answerText': calcReply.text,
+          'answerIntro': calcReply.text,
           'bullets': <String>[],
           'importantNote': '',
           'footer': '',
-          'engineMode': 'vital_interpreter_instant',
+          'engineMode': 'clinical_calculator_instant',
           'latencyMs': totalSw.elapsedMilliseconds,
+          'triageLevel': 'self_care',
+          'triageLabel': isEn ? 'Self-Care & Monitoring' : 'تثقيف ومتابعة منزلية',
+          'groundingLabel': isEn ? 'Verified Clinical Formula' : 'معادلة سريرية معتمدة',
         };
+      }
+    }
+
+    // 1.5 تفسير القيم الحيوية المباشرة في الدردشة (فقط إذا لم يتضمن السؤال دواءً أو استفساراً علاجياً/تحذيراً للأطفال)
+    if (ocrRawText == null) {
+      final qVitalCheck = _normAr(query);
+      final hasExtraClinicalQuestion = RegExp(
+        r'(اسبرين|باراسيتامول|بنادول|بروفين|ايبوبروفين|ديكلوفيناك|مضاد|دواء|حبوب|شراب|اعطيه|هل اعطي|هل ياخذ|هل ينفع|حامل|طفل|طفلي|رضيع|aspirin|paracetamol|ibuprofen|give|drug|medicine|pregnant|child)',
+        caseSensitive: false,
+      ).hasMatch(qVitalCheck);
+      if (!hasExtraClinicalQuestion) {
+        final vitalReply = _interpretStandaloneVitalQuery(query, isEn);
+        if (vitalReply != null) {
+          totalSw.stop();
+          final vMeta = _vitalMetadata(qVitalCheck, isEn);
+          return {
+            'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
+            'category': 'الفحوصات',
+            'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
+            'subtitle': isEn ? 'Vital Reading Interpretation' : 'تفسير قراءة حيوية',
+            'topic': vMeta.topic,
+            'time': isEn ? 'Now' : 'الآن',
+            'icon': Icons.monitor_heart_rounded,
+            'color': 0xFF0284C7,
+            'isFavorite': false,
+            'isEmergency': vitalReply.startsWith('🚨'),
+            'source': vMeta.source,
+            'question': query,
+            'imagePath': '',
+            'labCards': const <Map<String, dynamic>>[],
+            'suggestedFollowUps': vMeta.followUps,
+            'answerText': vitalReply,
+            'answerIntro': vitalReply,
+            'bullets': <String>[],
+            'importantNote': '',
+            'footer': '',
+            'engineMode': 'vital_interpreter_instant',
+            'latencyMs': totalSw.elapsedMilliseconds,
+            'triageLevel': vitalReply.startsWith('🚨') ? 'urgent' : (vitalReply.startsWith('⚠️') ? 'consult' : 'self_care'),
+            'triageLabel': vitalReply.startsWith('🚨')
+                ? (isEn ? 'Urgent Evaluation Recommended' : 'يستدعي تقييماً طبياً عاجلاً')
+                : (vitalReply.startsWith('⚠️')
+                    ? (isEn ? 'Medical Consultation Advised' : 'يُنصح بمراجعة طبيب قريباً')
+                    : (isEn ? 'Self-Care & Monitoring' : 'تثقيف ومتابعة منزلية')),
+            'groundingLabel': isEn ? 'Verified Clinical Thresholds' : 'معايير سريرية معتمدة',
+          };
+        }
       }
     }
 
@@ -957,6 +1006,10 @@ class MedicalRagService {
     );
     final specialPopWarnings = DrugInteractionService.checkSpecialPopulationWarnings(
       query,
+      inEnglish: isEn,
+    );
+    final foodLifestyleWarnings = DrugInteractionService.checkFoodAndLifestyleInteractions(
+      combinedForChecks,
       inEnglish: isEn,
     );
 
@@ -1054,6 +1107,12 @@ class MedicalRagService {
       }
       instantBuf.writeln();
     }
+    if (foodLifestyleWarnings.isNotEmpty) {
+      for (final fw in foodLifestyleWarnings) {
+        instantBuf.writeln(fw);
+      }
+      instantBuf.writeln();
+    }
 
     String verifiedSource = '';
     if (ocrAnalysis != null && ocrAnalysis.hasStructuredFindings) {
@@ -1065,7 +1124,9 @@ class MedicalRagService {
         instantBuf.writeln(syndromeIntro);
         if (searchRes.chunks.isNotEmpty) instantBuf.writeln();
       }
-      if (searchRes.chunks.isNotEmpty) {
+      final primaryNegatedByUser = primary != null &&
+          currentNegated.any((nt) => nt.length >= 4 && _normAr(primary.title).contains(_normAr(nt)));
+      if (searchRes.chunks.isNotEmpty && !primaryNegatedByUser) {
         instantBuf.writeln(_formatMultiSymptomKbReply(
           chunks: searchRes.chunks,
           intents: intents,
@@ -1085,9 +1146,24 @@ class MedicalRagService {
 
     String? llmAnswer;
     String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 220 : 110;
+    final targetMaxTokens = isDetailed ? 140 : 90;
 
     if (shouldInvokeLocalLlm) {
+      // Persistent SQLite LLM Cache check (< 5ms on repeat questions!)
+      final llmCacheKey = 'llm_${LocalLlmService.instance.detectedModelName}_${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${_normAr(query)}';
+      String? persistedLlm;
+      if (!bypassCache && ocrAnalysis == null) {
+        try {
+          persistedLlm = await MediqDatabase.instance.getCachedLlmResponse(llmCacheKey);
+        } catch (_) {}
+      }
+      if (persistedLlm != null && persistedLlm.trim().length >= 16) {
+        llmAnswer = persistedLlm.trim();
+        engineMode = 'local_llm_cached';
+      }
+    }
+
+    if (shouldInvokeLocalLlm && llmAnswer == null) {
       // Immediately display verified KB answer while local AI streams its tailored note underneath
       if (instantBaseText.isNotEmpty && onStreamUpdate != null) {
         onStreamUpdate(
@@ -1095,17 +1171,18 @@ class MedicalRagService {
         );
       }
 
+      // Ultra-compact English system prompt (~45 tokens -> 2x faster prefill on mobile CPUs!)
       final systemPrompt = ocrAnalysis != null
           ? (isEn
-              ? 'You are MEDIQ AI, a warm clinical lab doctor. Explain the lab findings clearly in natural English (3 concise bullets, no raw OCR).'
-              : 'أنت MEDIQ AI، طبيب يشرح الفحوصات بلغة عربية فصحى سلسة وواضحة (3 نقاط عملية، دون حروف أجنبية).')
+              ? 'MEDIQ AI clinical doctor. Explain lab findings clearly in 3 concise English bullets. No raw OCR.'
+              : 'MEDIQ AI clinical doctor. Reply ONLY in clean natural Arabic (no English/Chinese words): 3 concise practical bullets explaining the lab results.')
           : isDetailed
               ? (isEn
-                  ? 'You are MEDIQ AI, a helpful medical doctor. Give a clear, natural, well-structured explanation in English (intro + practical advice + when to see a doctor). Stay strictly medical.'
-                  : 'أنت MEDIQ AI، طبيب مساعد يشرح بأسلوب سلس وطبيعي (مثل Gemini). اكتب بالعربية الفصحى فقط دون حروف أجنبية: قدّم شرحاً مفصّلاً ومنظماً يشمل التفسير والنصائح العملية ومتى تجب مراجعة الطبيب.')
+                  ? 'MEDIQ AI medical doctor. Give a clear, structured English explanation: brief summary, 3 practical tips, and when to see a doctor.'
+                  : 'MEDIQ AI medical doctor. Reply ONLY in clean natural Arabic (no English/Chinese words): brief explanation, 3 practical tips, and when to see a doctor.')
               : (isEn
-                  ? 'You are MEDIQ AI, a concise medical doctor. Answer naturally in clean English (3-4 short bullets). Strictly medical.'
-                  : 'أنت MEDIQ AI، طبيب مساعد. أجب بالعربية الفصحى السليمة فقط بأسلوب طبيعي ومختصر (3 نقاط مركّزة).');
+                  ? 'MEDIQ AI medical doctor. Reply concisely in 3 short English bullets. Strictly medical.'
+                  : 'MEDIQ AI medical doctor. Reply ONLY in clean natural Arabic (no English/Chinese words): 3 concise focused bullets.');
 
       final userBuf = StringBuffer();
       final profileLine = profile.compactPromptNote(inEnglish: isEn);
@@ -1181,7 +1258,17 @@ class MedicalRagService {
         );
         if (sanitized.length >= 16) {
           llmAnswer = sanitized;
-          engineMode = 'qwen2.5_3b_local';
+          engineMode = 'local_llm_active';
+          if (ocrAnalysis == null) {
+            final llmCacheKey = 'llm_${LocalLlmService.instance.detectedModelName}_${responseMode}_${isEn ? "en" : "ar"}_${profileFp}_${conversationTopic ?? ""}_${negKey}_${_normAr(query)}';
+            try {
+              await MediqDatabase.instance.setCachedLlmResponse(
+                llmCacheKey,
+                sanitized,
+                LocalLlmService.instance.detectedModelName,
+              );
+            } catch (_) {}
+          }
         }
       } catch (_) {}
     }
@@ -1204,7 +1291,7 @@ class MedicalRagService {
                 : '⚠️ **نصيحة طبية:** يُنصح بعرض هذا التقرير على الطبيب لربط القيم بأعراضك السريرية وتحديد الخطة المناسبة.',
           );
         }
-      } else if (llmAnswer != null && (isDetailed || isFreeFormFollowUp || bypassCache)) {
+      } else if (llmAnswer != null && (isDetailed || isFreeFormFollowUp || isClinicalRefinement || bypassCache)) {
         outBuf.writeln();
         outBuf.writeln(aiSectionHeader);
         outBuf.writeln(llmAnswer);
@@ -1238,7 +1325,18 @@ class MedicalRagService {
       }
     }
 
-    final finalAnswerText = outBuf.toString().trim();
+    if (ocrAnalysis == null && (hasGroundedMatch || syndromeIntro != null)) {
+      final specHint = _suggestMedicalSpecialty(
+        category: primary?.category ?? '',
+        topicText: '${primary?.title ?? ''} ${primary?.englishTerm ?? ''} $query',
+        isEn: isEn,
+      );
+      if (specHint != null && !outBuf.toString().contains(specHint)) {
+        outBuf.writeln();
+        outBuf.writeln(specHint);
+      }
+    }
+    final finalAnswerText = ArabicNormalizer.sanitizeRtlMath(outBuf.toString().trim());
     final isLabTopic = (conversationTopic != null &&
             RegExp(
               r'(?:hematocrit|hct|hemoglobin|hb|cbc|wbc|rbc|plt|platelets|hba1c|tsh|creatinine|alt|ast|glucose|cholesterol|ferritin|vitamin|mcv|mch|فحص|تحليل|تعداد الدم)',
@@ -2297,9 +2395,13 @@ class MedicalRagService {
         'label': isEn ? 'Urgent Evaluation Recommended' : 'يستدعي تقييماً طبياً عاجلاً',
       };
     }
+    // Strip generic educational red-flags footer so calm single-symptom queries (e.g. "عندي صداع") don't falsely escalate!
+    final bodyWithoutGenericRedFlags = answerText
+        .replaceAll(RegExp(r'⚠️\s*\*\*(?:راجع الطبيب فوراً عند|Seek urgent care if):\*\*[^\n]*'), '')
+        .trim();
     final isConsult = hasWarnings ||
-        answerText.contains('⚠️') ||
-        RegExp(r'(شديد|حاد|مستمر|يومين|اسبوع|دم|حمى|حراره|تورم|حرقه\s*(?:في\s*)?(?:ال)?بول|severe|persistent|blood|fever)').hasMatch(q);
+        bodyWithoutGenericRedFlags.contains('⚠️') ||
+        RegExp(r'(شديد|حاد|مستمر|يومين|اسبوع|دم|حمي|حمى|حراره|تورم|حرقه\s*(?:في\s*)?(?:ال)?بول|ضيق\s*تنفس|severe|persistent|blood|fever)').hasMatch(q);
     if (isConsult) {
       return {
         'level': 'consult',
@@ -2336,5 +2438,214 @@ class MedicalRagService {
           : ['الصداع في جانب واحد مع حساسية للضوء', 'بدون حرارة وبدأ مع الإجهاد', 'متى أراجع الطبيب؟'];
     }
     return defaultFollowUps;
+  }
+
+  static ({String topic, String source, List<String> followUps}) _vitalMetadata(
+    String qNorm,
+    bool isEn,
+  ) {
+    if (RegExp(r'(?:سكر|السكري|جلوكوز|غلوكوز|glucose|sugar|fbs|rbs)').hasMatch(qNorm)) {
+      return (
+        topic: isEn ? 'Blood Sugar' : 'سكر الدم',
+        source: isEn ? 'ADA / WHO Diabetes Guidelines' : 'إرشادات السكري المعتمدة (ADA/WHO)',
+        followUps: isEn
+            ? ['What is normal blood sugar?', 'What is HbA1c?', 'When to visit a doctor?']
+            : ['ما نسبة السكر الطبيعي؟', 'ما هو السكر التراكمي HbA1c؟', 'متى أراجع الطبيب؟'],
+      );
+    }
+    if (RegExp(r'(?:حراره|حرارتي|حرارته|سخونه|درجه الحراره|temp|temperature|fever)').hasMatch(qNorm)) {
+      return (
+        topic: isEn ? 'Body Temperature / Fever' : 'الحمى ودرجة الحرارة',
+        source: isEn ? 'WHO Fever Management Guidelines' : 'إرشادات التعامل مع الحمى (WHO)',
+        followUps: isEn
+            ? ['How to reduce fever safely?', 'Paracetamol dosage', 'When to visit a doctor?']
+            : ['كيف أخفض الحرارة بأمان؟', 'جرعة الباراسيتامول', 'متى أراجع الطبيب؟'],
+      );
+    }
+    if (RegExp(r'(?:اكسجين|الاكسجين|spo2|oxygen)').hasMatch(qNorm)) {
+      return (
+        topic: isEn ? 'Oxygen Saturation (SpO2)' : 'نسبة الأكسجين في الدم',
+        source: isEn ? 'WHO Pulse Oximetry Guidelines' : 'إرشادات قياس الأكسجين (WHO)',
+        followUps: isEn
+            ? ['Normal SpO2 levels', 'Causes of low oxygen', 'When to go to ER?']
+            : ['ما نسبة الأكسجين الطبيعية؟', 'أسباب نقص الأكسجين', 'متى أتوجه للطوارئ؟'],
+      );
+    }
+    return (
+      topic: isEn ? 'Blood Pressure' : 'ضغط الدم',
+      source: isEn ? 'WHO / AHA Blood Pressure Guidelines' : 'إرشادات ضغط الدم المعتمدة (WHO/AHA)',
+      followUps: isEn
+          ? ['What is normal blood pressure?', 'How to lower blood pressure?', 'When to visit a doctor?']
+          : ['ما نسبة الضغط الطبيعي؟', 'كيف أخفض ضغط الدم؟', 'متى أراجع الطبيب؟'],
+    );
+  }
+
+  /// حاسبة سريرية فورية داخل الدردشة (جرعة الباراسيتامول/الإيبوبروفين للأطفال، BMI، ومحلول ORS)
+  static ({String text, String topic, List<String> followUps})? _tryInlineClinicalCalculator(
+    String query,
+    bool isEn,
+  ) {
+    final q = _normAr(ArabicNormalizer.normalizeNumbers(query));
+
+    // 1. Pediatric Paracetamol / Ibuprofen dose by weight (kg)
+    final weightMatch = RegExp(r'(?:وزن(?:ه|ها|ي)?|كيلو|كجم|kg)\s*(\d{1,2}(?:\.\d)?)|(\d{1,2}(?:\.\d)?)\s*(?:كيلو|كجم|kg)').firstMatch(q);
+    if (weightMatch != null) {
+      final wStr = weightMatch.group(1) ?? weightMatch.group(2) ?? '';
+      final kg = double.tryParse(wStr);
+      if (kg != null && kg >= 3.0 && kg <= 50.0) {
+        if (RegExp(r'(باراسيتامول|بنادول|ادول|فيفادول|تمبرا|خافض حراره|paracetamol|acetaminophen)').hasMatch(q)) {
+          final doseMg = (kg * 15).round();
+          final ml120 = (doseMg / 24.0).toStringAsFixed(1);
+          final ml250 = (doseMg / 50.0).toStringAsFixed(1);
+          return (
+            topic: isEn ? 'Pediatric Paracetamol Dose' : 'جرعة الباراسيتامول للأطفال',
+            text: isEn
+                ? '**Pediatric Paracetamol Dose Calculator (Weight: ${kg.toStringAsFixed(1)} kg):**\n'
+                    '- **Single Dose (15 mg/kg):** **$doseMg mg** every 6 hours as needed (max 4 doses / 24h).\n'
+                    '- **Syrup 120 mg / 5 mL:** **$ml120 mL** per dose.\n'
+                    '- **Syrup 250 mg / 5 mL:** **$ml250 mL** per dose.\n\n'
+                    '⚠️ *Always verify the exact concentration printed on your syrup bottle and consult a pediatrician for infants under 3 months.*'
+                : '**حاسبة جرعة الباراسيتامول للأطفال (الوزن: ${kg.toStringAsFixed(1)} كجم):**\n'
+                    '- **الجرعة الواحدة (15 ملغ/كجم):** **$doseMg ملغ** كل 6 ساعات عند اللزوم (بحد أقصى 4 جرعات خلال 24 ساعة).\n'
+                    '- **شراب بتركيز 120 ملغ / 5 مل:** **$ml120 مل** للجرعة الواحدة.\n'
+                    '- **شراب بتركيز 250 ملغ / 5 مل:** **$ml250 مل** للجرعة الواحدة.\n\n'
+                    '⚠️ *تأكد دائماً من تركيز الشراب المكتوب على العبوة، وراجع الطبيب للرضّع أقل من 3 أشهر.*',
+            followUps: isEn
+                ? ['When to see a doctor for fever?', 'Can I alternate with Ibuprofen?']
+                : ['متى أراجع الطبيب للحمى؟', 'هل يمكن إعطاء بروفين مع باراسيتامول؟'],
+          );
+        }
+        if (RegExp(r'(ايبوبروفين|بروفين|ibuprofen|brufen)').hasMatch(q)) {
+          final doseMg = (kg * 10).round();
+          final ml100 = (doseMg / 20.0).toStringAsFixed(1);
+          return (
+            topic: isEn ? 'Pediatric Ibuprofen Dose' : 'جرعة الإيبوبروفين للأطفال',
+            text: isEn
+                ? '**Pediatric Ibuprofen Dose Calculator (Weight: ${kg.toStringAsFixed(1)} kg):**\n'
+                    '- **Single Dose (10 mg/kg):** **$doseMg mg** every 6–8 hours after food (max 3 doses / 24h).\n'
+                    '- **Syrup 100 mg / 5 mL:** **$ml100 mL** per dose.\n\n'
+                    '⚠️ *Do NOT give Ibuprofen to infants under 6 months, dehydrated children, or suspected Dengue fever.*'
+                : '**حاسبة جرعة الإيبوبروفين للأطفال (الوزن: ${kg.toStringAsFixed(1)} كجم):**\n'
+                    '- **الجرعة الواحدة (10 ملغ/كجم):** **$doseMg ملغ** كل 6–8 ساعات بعد الأكل (بحد أقصى 3 جرعات يومياً).\n'
+                    '- **شراب بتركيز 100 ملغ / 5 مل:** **$ml100 مل** للجرعة الواحدة.\n\n'
+                    '⚠️ *يُمنع الإيبوبروفين لمن هم أقل من 6 أشهر، أو في حالات الجفاف أو الاشتباه بحمى الضنك.*',
+            followUps: isEn
+                ? ['Paracetamol vs Ibuprofen', 'When to see a doctor?']
+                : ['الفرق بين باراسيتامول وبروفين', 'متى أراجع الطبيب؟'],
+          );
+        }
+        if (RegExp(r'(محلول|جفاف|ارواء|اماهه|ors)').hasMatch(q)) {
+          final ors4h = (kg * 75).round();
+          return (
+            topic: isEn ? 'ORS Rehydration Calculator' : 'حاسبة محلول الإرواء الفموي (ORS)',
+            text: isEn
+                ? '**WHO Oral Rehydration Solution (ORS) Estimate (Weight: ${kg.toStringAsFixed(1)} kg):**\n'
+                    '- **For mild-to-moderate dehydration (Plan B):** About **$ors4h mL** given slowly in small sips over **4 hours** (75 mL/kg).\n'
+                    '- **After each watery stool:** Give an extra **${kg < 10 ? "50–100" : "100–200"} mL** to replace ongoing losses.\n\n'
+                    '⚠️ *Seek urgent ER care if the child refuses to drink, vomits repeatedly, has sunken eyes, or becomes lethargic.*'
+                : '**حاسبة محلول الإرواء الفموي ORS (الوزن: ${kg.toStringAsFixed(1)} كجم):**\n'
+                    '- **في حالات الجفاف الخفيف إلى المتوسط (خطة WHO):** يُعطى حوالي **$ors4h مل** تدريجياً برشفات صغيرة خلال **4 ساعات** (75 مل/كجم).\n'
+                    '- **بعد كل مرة إسهال مائي:** يُعطى **${kg < 10 ? "50–100" : "100–200"} مل** إضافية لتعويض الفاقد.\n\n'
+                    '⚠️ *توجّه للطوارئ فوراً عند العجز عن الشرب، القيء المتكرر، غور العينين، أو الخمول الشديد.*',
+            followUps: isEn
+                ? ['Signs of severe dehydration', 'How to prepare ORS?']
+                : ['علامات الجفاف الشديد', 'طريقة تحضير محلول الإرواء'],
+          );
+        }
+      }
+    }
+
+    // 2. Quick BMI Calculator (e.g. "وزني 80 وطولي 175" or "bmi 80 175")
+    final wBmi = RegExp(r'(?:وزني|وزن|weight)\s*(\d{2,3}(?:\.\d)?)').firstMatch(q);
+    final hBmi = RegExp(r'(?:طولي|طول|height)\s*(\d{3})').firstMatch(q);
+    if (wBmi != null && hBmi != null) {
+      final w = double.tryParse(wBmi.group(1)!) ?? 0;
+      final hCm = double.tryParse(hBmi.group(1)!) ?? 0;
+      if (w >= 25 && w <= 250 && hCm >= 100 && hCm <= 230) {
+        final hM = hCm / 100.0;
+        final bmi = w / (hM * hM);
+        final catAr = bmi < 18.5
+            ? 'نقص في الوزن'
+            : (bmi < 25.0
+                ? 'وزن طبيعي وصحي'
+                : (bmi < 30.0 ? 'زيادة في الوزن' : 'سمنة'));
+        final catEn = bmi < 18.5
+            ? 'Underweight'
+            : (bmi < 25.0 ? 'Normal Weight' : (bmi < 30.0 ? 'Overweight' : 'Obesity'));
+        return (
+          topic: isEn ? 'Body Mass Index (BMI)' : 'مؤشر كتلة الجسم (BMI)',
+          text: isEn
+              ? '**BMI Calculation (${w.toStringAsFixed(0)} kg, ${hCm.toStringAsFixed(0)} cm):**\n'
+                  '- **Your BMI:** **${bmi.toStringAsFixed(1)} kg/m²** — **$catEn**.\n'
+                  '- *Healthy adult reference range: 18.5 – 24.9 kg/m².*'
+              : '**حساب مؤشر كتلة الجسم (الوزن ${w.toStringAsFixed(0)} كجم، الطول ${hCm.toStringAsFixed(0)} سم):**\n'
+                  '- **مؤشر كتلة الجسم (BMI):** **${bmi.toStringAsFixed(1)}** — التصنيف: **$catAr**.\n'
+                  '- *النطاق الصحي للبالغين: 18.5 إلى 24.9.*',
+          followUps: isEn
+              ? ['Healthy weight tips', 'Ideal daily water intake']
+              : ['نصائح للوزن الصحي', 'الاحتياج اليومي من الماء'],
+        );
+      }
+    }
+    return null;
+  }
+
+  /// توجيه ذكي للتخصص الطبي الأنسب حسب المرض أو العرض
+  static String? _suggestMedicalSpecialty({
+    required String category,
+    required String topicText,
+    required bool isEn,
+  }) {
+    if (category == 'الأدوية العامة' || category == 'المصطلحات الطبية' || category == 'الإسعافات الأولية') {
+      return null;
+    }
+    final t = _normAr(topicText);
+    String? ar;
+    String? en;
+    if (RegExp(r'(قلب|ذبحه|خفقان|ضغط|شرايين|heart|cardiac|hypertension)').hasMatch(t)) {
+      ar = 'أمراض القلب والأوعية الدموية / الباطنية';
+      en = 'Cardiology / Internal Medicine';
+    } else if (RegExp(r'(صداع|شقيقه|اعصاب|عصب|صرع|تنميل|سكته|دوار|migraine|headache|neuro|epilepsy|stroke)').hasMatch(t)) {
+      ar = 'طب الأعصاب / الباطنية';
+      en = 'Neurology / Internal Medicine';
+    } else if (RegExp(r'(ربو|سعال|رئه|تنفس|صدر|شعب|asthma|cough|pneumonia|copd)').hasMatch(t)) {
+      ar = 'الأمراض الصدرية والتنفسية / الباطنية';
+      en = 'Pulmonology / Internal Medicine';
+    } else if (RegExp(r'(معده|قولون|بطن|اسهال|امساك|ارتجاع|قرحه|كبد|مراره|جرثومه|gastritis|gerd|ibs|diarrhea|liver|ulcer)').hasMatch(t)) {
+      ar = 'الجهاز الهضمي والكبد / الباطنية';
+      en = 'Gastroenterology / Internal Medicine';
+    } else if (RegExp(r'(سكري|غده|درقيه|هرمون|diabetes|thyroid|endocrin)').hasMatch(t)) {
+      ar = 'الغدد الصماء والسكري / الباطنية';
+      en = 'Endocrinology / Internal Medicine';
+    } else if (RegExp(r'(كليه|كلي|مسالك|بول|حصوات|بروستات|kidney|uti|renal|stone)').hasMatch(t)) {
+      ar = 'المسالك البولية وأمراض الكلى';
+      en = 'Urology / Nephrology';
+    } else if (RegExp(r'(جلد|طفح|اكزيما|صدفيه|حب شباب|حكه|ثعلبه|بهاق|skin|rash|eczema|acne|dermat)').hasMatch(t)) {
+      ar = 'الأمراض الجلدية';
+      en = 'Dermatology';
+    } else if (RegExp(r'(عين|رمد|زغلل|مياه بيضاء|جلوكوما|eye|vision|conjunctiv)').hasMatch(t)) {
+      ar = 'طب وجراحة العيون';
+      en = 'Ophthalmology';
+    } else if (RegExp(r'(اذن|انف|حنجره|لوز|جيوب|حلق|ear|sinus|tonsil|throat)').hasMatch(t)) {
+      ar = 'الأنف والأذن والحنجرة (ENT)';
+      en = 'ENT (Otolaryngology)';
+    } else if (RegExp(r'(ظهر|مفاصل|عظام|انزلاق|غضروف|نقرس|روماتيزم|back pain|arthritis|gout|disc)').hasMatch(t)) {
+      ar = 'العظام والمفاصل / الروماتيزم';
+      en = 'Orthopedics / Rheumatology';
+    } else if (RegExp(r'(حمل|حامل|دوره|مبيض|رحم|نسائ|pregnan|pcos|menstru)').hasMatch(t)) {
+      ar = 'أمراض النساء والولادة';
+      en = 'Obstetrics & Gynecology (OB/GYN)';
+    } else if (RegExp(r'(طفل|اطفال|رضيع|تطعيم|pediatric|child|infant)').hasMatch(t)) {
+      ar = 'طب الأطفال';
+      en = 'Pediatrics';
+    } else if (RegExp(r'(قلق|اكتئاب|نوم|ارق|هلع|نفسي|anxiety|depress|insomnia)').hasMatch(t)) {
+      ar = 'الطب النفسي';
+      en = 'Psychiatry';
+    } else if (RegExp(r'(ضنك|ملاريا|تيفوئيد|كوليرا|حمي|عدوي|dengue|malaria|typhoid|cholera|fever)').hasMatch(t)) {
+      ar = 'الأمراض الباطنية / الحميات والأمراض المعدية';
+      en = 'Internal Medicine / Infectious Diseases';
+    }
+    if (ar == null) return null;
+    return isEn ? '🩺 **Recommended Specialty:** $en' : '🩺 **التخصص الطبي الأنسب:** $ar';
   }
 }

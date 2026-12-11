@@ -5,6 +5,7 @@ import 'package:llama_flutter_android/llama_flutter_android.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
 
 enum LlmLoadState {
@@ -17,17 +18,20 @@ enum LlmLoadState {
   error,
 }
 
-/// محرك تشغيل النموذج اللغوي المحلي (Qwen2.5-3B-Instruct 4-bit GGUF)
-/// - مُحسّن للهواتف: 4 أنوية أداء + contextSize 768 (مع سقوط تلقائي لـ 512 عند انخفاض الـ RAM)
-/// - يمنع خطأ "تعذر تحميل النموذج" بتنظيف الـ controller قبل إعادة التحميل
-/// - يمنع الانتظار الطويل (لا يعيد المحاولة 75 ثانية عند انتهاء المهلة)
+/// محرك تشغيل النماذج اللغوية المحلية (Qwen2.5 / Qwen3 / MedGemma GGUF 4-bit)
+/// - مُحسّن لمعالجات الهواتف (big.LITTLE): 4 خيوط أداء افتراضياً (قابلة للتعديل من الإعدادات)
+/// - يكتشف قالب النموذج تلقائياً (ChatML لـ Qwen2.5/Qwen3 مع /no_think، وقالب Gemma لـ MedGemma)
+/// - يقص الجمل المبتورة تلقائياً وينظّف مخرجات النموذج من الرموز المشوهة ووسوم التفكير
 class LocalLlmService extends ChangeNotifier {
   LocalLlmService._();
   static final LocalLlmService instance = LocalLlmService._();
 
   static const String targetModelFilename = 'qwen2.5-3b-instruct-q4_k_m.gguf';
   static const List<String> supportedModelFilenames = [
+    'qwen3-1.7b-q4_k_m.gguf',
     'qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    'medgemma-4b-it-q4_k_m.gguf',
+    'qwen3-4b-q4_k_m.gguf',
     'qwen2.5-3b-instruct-q4_k_m.gguf',
     'qwen2.5-1.5b-instruct-q4_0.gguf',
     'qwen2.5-3b-instruct-q4_0.gguf',
@@ -51,6 +55,38 @@ class LocalLlmService extends ChangeNotifier {
   bool get isGenerating => _isGenerating;
   String get detectedModelName =>
       detectedModelPath != null ? p.basename(detectedModelPath!) : targetModelFilename;
+
+  bool get _isGemmaModel {
+    final name = detectedModelName.toLowerCase();
+    return name.contains('gemma') || name.contains('medgemma');
+  }
+
+  bool get _isQwen3Model {
+    final name = detectedModelName.toLowerCase();
+    return name.contains('qwen3') || name.contains('qwen-3');
+  }
+
+  String get detectedModelFamilyLabel {
+    if (_isGemmaModel) return 'MedGemma / Gemma';
+    if (_isQwen3Model) return 'Qwen3 (Fast No-Think)';
+    return 'Qwen2.5 / ChatML';
+  }
+
+  Future<int> getSavedThreadPreference() async {
+    final raw = await MediqDatabase.instance.getSetting('llm_threads');
+    final parsed = int.tryParse(raw ?? '');
+    if (parsed != null && parsed >= 2 && parsed <= 8) return parsed;
+    // 4 performance threads is consistently fastest on Android big.LITTLE CPUs
+    final cores = Platform.numberOfProcessors;
+    return cores >= 4 ? 4 : cores.clamp(2, 4);
+  }
+
+  Future<void> setPreferredThreads(int threads) async {
+    final clamped = threads.clamp(2, 8);
+    await MediqDatabase.instance.setSetting('llm_threads', '$clamped');
+    loadedThreads = clamped;
+    notifyListeners();
+  }
 
   Future<List<String>> _candidateModelPaths() async {
     final paths = <String>[];
@@ -94,7 +130,7 @@ class LocalLlmService extends ChangeNotifier {
       }
     }
 
-    // Fallback scan: accept any .gguf model (> 300 MB) in Download/Downloads folders
+    // Fallback scan: accept any .gguf model (> 10 MB) in Download/Downloads folders
     for (final dir in dirs.take(2)) {
       try {
         final d = Directory(dir);
@@ -141,7 +177,8 @@ class LocalLlmService extends ChangeNotifier {
         final bytes = await File(foundPath).length();
         modelSizeGb = bytes / (1024 * 1024 * 1024);
         state = LlmLoadState.idle;
-        statusMessage = 'تم العثور على النموذج (${modelSizeGb!.toStringAsFixed(2)} GB) — اضغط «فحص التنزيلات» لتحميله عند الحاجة';
+        statusMessage =
+            'تم العثور على النموذج ($detectedModelName — ${modelSizeGb!.toStringAsFixed(2)} GB) — اضغط «فحص التنزيلات» لتحميله';
         notifyListeners();
       }
     } catch (_) {}
@@ -162,7 +199,7 @@ class LocalLlmService extends ChangeNotifier {
         final foundWithoutPerm = await _findExistingModelFile();
         if (foundWithoutPerm == null) {
           state = LlmLoadState.permissionNeeded;
-          statusMessage = 'يرجى منح صلاحية الملفات للتعرف التلقائي على $targetModelFilename';
+          statusMessage = 'يرجى منح صلاحية الملفات للتعرف التلقائي على النموذج المحلي (.gguf)';
           notifyListeners();
           return false;
         }
@@ -172,7 +209,7 @@ class LocalLlmService extends ChangeNotifier {
     final foundPath = await _findExistingModelFile();
     if (foundPath == null) {
       state = LlmLoadState.notFound;
-      statusMessage = 'لم يتم العثور على $targetModelFilename في مجلد التنزيلات';
+      statusMessage = 'لم يتم العثور على ملف نموذج (.gguf) في مجلد التنزيلات';
       notifyListeners();
       return false;
     }
@@ -222,8 +259,6 @@ class LocalLlmService extends ChangeNotifier {
       statusMessage = 'جاري تحميل النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
       notifyListeners();
 
-      // Only dispose previous native controller if a model was actually loaded before
-      // (calling dispose() on an unloaded LlamaController can cause a native JNI crash on Android!)
       if (_hasLoadedOnce) {
         try {
           await _controller.dispose();
@@ -232,12 +267,11 @@ class LocalLlmService extends ChangeNotifier {
         _hasLoadedOnce = false;
       }
 
-      // Dynamic context & thread tuning: 1.5B models (<= 1.4 GB) run comfortably with 1024 ctx;
-      // 3B models use 768 ctx with automatic 512 fallback on low-RAM devices.
-      final isLightweightModel = (modelSizeGb ?? 2.0) <= 1.45;
-      final preferredCtx = isLightweightModel ? 1024 : 896;
-      final cores = Platform.numberOfProcessors;
-      final preferredThreads = cores >= 8 ? 6 : 4;
+      // Optimal context & big.LITTLE thread tuning:
+      // 1.5B–1.7B models run very fast with 1024 ctx; 3B–4B models use 768 ctx (fast prefill) with 512 fallback.
+      final isLightweightModel = (modelSizeGb ?? 2.0) <= 1.55;
+      final preferredCtx = isLightweightModel ? 1024 : 768;
+      final preferredThreads = await getSavedThreadPreference();
       try {
         await _controller.loadModel(
           modelPath: modelPath,
@@ -247,8 +281,6 @@ class LocalLlmService extends ChangeNotifier {
         loadedThreads = preferredThreads;
         loadedContextSize = preferredCtx;
       } catch (_) {
-        // Automatic low-RAM retry with smaller 512 context
-        // Avoid calling dispose() on an unloaded native controller to prevent JNI crashes
         _controller = LlamaController();
         await _controller.loadModel(
           modelPath: modelPath,
@@ -262,7 +294,8 @@ class LocalLlmService extends ChangeNotifier {
       _hasLoadedOnce = true;
       lastGenerationError = null;
       state = LlmLoadState.ready;
-      statusMessage = 'النموذج المحلي جاهز ويعمل بسرعة عالية ✓';
+      statusMessage =
+          'النموذج جاهز ($detectedModelFamilyLabel • $loadedThreads خيوط) ✓';
       notifyListeners();
       return true;
     } catch (e) {
@@ -288,14 +321,44 @@ class LocalLlmService extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _buildRawChatMlPrompt({
+  /// يبني الـ Prompt المناسب تلقائياً حسب عائلة النموذج (Gemma/MedGemma أو Qwen3 أو Qwen2.5 ChatML)
+  String _buildModelPrompt({
     required String systemPrompt,
     required List<Map<String, String>> history,
     required String userPrompt,
   }) {
+    if (_isGemmaModel) {
+      final sb = StringBuffer();
+      var firstUser = true;
+      for (final h in history) {
+        final role = h['role'] == 'assistant' ? 'model' : 'user';
+        final content = (h['content'] ?? '').trim();
+        if (content.isEmpty) continue;
+        sb.writeln('<start_of_turn>$role');
+        if (role == 'user' && firstUser) {
+          sb.writeln('$systemPrompt\n\n$content');
+          firstUser = false;
+        } else {
+          sb.writeln(content);
+        }
+        sb.writeln('<end_of_turn>');
+      }
+      sb.writeln('<start_of_turn>user');
+      if (firstUser) {
+        sb.writeln('$systemPrompt\n\n$userPrompt');
+      } else {
+        sb.writeln(userPrompt);
+      }
+      sb.writeln('<end_of_turn>');
+      sb.writeln('<start_of_turn>model');
+      return sb.toString();
+    }
+
+    // ChatML (Qwen2.5 & Qwen3 with /no_think for fast direct medical answers)
+    final effectiveSystem = _isQwen3Model ? '$systemPrompt\n/no_think' : systemPrompt;
     final sb = StringBuffer();
     sb.writeln('<|im_start|>system');
-    sb.writeln(systemPrompt);
+    sb.writeln(effectiveSystem);
     sb.writeln('<|im_end|>');
     for (final h in history) {
       final role = h['role'] == 'assistant' ? 'assistant' : 'user';
@@ -312,13 +375,28 @@ class LocalLlmService extends ChangeNotifier {
     return sb.toString();
   }
 
-  /// توليد سريع ومستقر دون انتظار مزدوج (مهلة 22 ثانية لأول رمز، و12 ثانية بين الرموز)
+  static bool _containsStopToken(String token) {
+    return token.contains('<|im_end|>') ||
+        token.contains('<|endoftext|>') ||
+        token.contains('<end_of_turn>');
+  }
+
+  static String _stripControlTokens(String token) {
+    return token
+        .replaceAll('<|im_end|>', '')
+        .replaceAll('<|endoftext|>', '')
+        .replaceAll('<|im_start|>', '')
+        .replaceAll('<end_of_turn>', '')
+        .replaceAll('<start_of_turn>', '');
+  }
+
+  /// توليد سريع ومستقر دون انتظار مزدوج (مهلة 28 ثانية لأول رمز، و14 ثانية بين الرموز)
   Stream<String> generateChatStream({
     required String systemPrompt,
     required String userPrompt,
     List<Map<String, String>> history = const [],
-    int maxTokens = 200,
-    double temperature = 0.20,
+    int maxTokens = 140,
+    double temperature = 0.15,
   }) async* {
     if (!Platform.isAndroid || state != LlmLoadState.ready) {
       return;
@@ -332,14 +410,14 @@ class LocalLlmService extends ChangeNotifier {
     lastGenerationError = null;
     notifyListeners();
 
-    // Keep ONLY the last 1 turn (max 110 chars each) so prefill stays under ~100 tokens!
+    // Keep ONLY the last 1 turn (max 95 chars each) so prefill stays ultra-fast!
     final compactHistory = <Map<String, String>>[];
     final recent = history.length > 2 ? history.sublist(history.length - 2) : history;
     for (final h in recent) {
       var content = (h['content'] ?? '').trim().replaceAll('\n', ' ');
       if (content.isEmpty) continue;
-      if (content.length > 110) {
-        content = '${content.substring(0, 110)}...';
+      if (content.length > 95) {
+        content = '${content.substring(0, 95)}...';
       }
       compactHistory.add({'role': h['role'] ?? 'user', 'content': content});
     }
@@ -353,7 +431,7 @@ class LocalLlmService extends ChangeNotifier {
     bool timedOut = false;
 
     try {
-      final rawPrompt = _buildRawChatMlPrompt(
+      final rawPrompt = _buildModelPrompt(
         systemPrompt: systemPrompt,
         history: compactHistory,
         userPrompt: userPrompt,
@@ -363,7 +441,7 @@ class LocalLlmService extends ChangeNotifier {
         prompt: rawPrompt,
         temperature: temperature,
         topP: 0.85,
-        repeatPenalty: 1.06,
+        repeatPenalty: 1.08,
         maxTokens: maxTokens,
       );
 
@@ -372,11 +450,11 @@ class LocalLlmService extends ChangeNotifier {
       try {
         while (true) {
           final hasNext = await iterator.moveNext().timeout(
-            Duration(seconds: gotFirstToken ? 15 : 35),
-            onTimeout: () {
+            Duration(seconds: gotFirstToken ? 14 : 28),
+            onTimeout: () async {
               timedOut = true;
               lastGenerationError = 'timeout';
-              stopGeneration();
+              await stopGeneration();
               return false;
             },
           );
@@ -384,11 +462,8 @@ class LocalLlmService extends ChangeNotifier {
           gotFirstToken = true;
 
           final token = iterator.current;
-          if (token.contains('<|im_end|>') || token.contains('<|endoftext|>')) {
-            final clean = token
-                .replaceAll('<|im_end|>', '')
-                .replaceAll('<|endoftext|>', '')
-                .replaceAll('<|im_start|>', '');
+          if (_containsStopToken(token)) {
+            final clean = _stripControlTokens(token);
             if (clean.isNotEmpty) {
               emittedCount++;
               yield clean;
@@ -405,8 +480,12 @@ class LocalLlmService extends ChangeNotifier {
       lastGenerationError = e.toString();
     }
 
-    // Only try generateChat if generate() failed IMMEDIATELY (< 2s) — never double-wait on timeout!
-    if (emittedCount == 0 && !timedOut && attemptSw.elapsedMilliseconds < 2500 && state == LlmLoadState.ready) {
+    // Fallback to generateChat ONLY if generate() failed immediately (< 2.5s) and not Gemma
+    if (emittedCount == 0 &&
+        !timedOut &&
+        !_isGemmaModel &&
+        attemptSw.elapsedMilliseconds < 2500 &&
+        state == LlmLoadState.ready) {
       try {
         final messages = <ChatMessage>[
           ChatMessage(role: 'system', content: systemPrompt),
@@ -420,7 +499,7 @@ class LocalLlmService extends ChangeNotifier {
           template: 'chatml',
           temperature: temperature,
           topP: 0.85,
-          repeatPenalty: 1.06,
+          repeatPenalty: 1.08,
           maxTokens: maxTokens,
         );
         bool gotFirst = false;
@@ -429,22 +508,23 @@ class LocalLlmService extends ChangeNotifier {
           while (true) {
             final hasNext = await iterator.moveNext().timeout(
               Duration(seconds: gotFirst ? 12 : 20),
-              onTimeout: () {
-                stopGeneration();
+              onTimeout: () async {
+                await stopGeneration();
                 return false;
               },
             );
             if (!hasNext) break;
             gotFirst = true;
             final token = iterator.current;
-            if (token.contains('<|im_end|>') || token.contains('<|endoftext|>')) {
-              final clean = token
-                  .replaceAll('<|im_end|>', '')
-                  .replaceAll('<|endoftext|>', '')
-                  .replaceAll('<|im_start|>', '');
-              if (clean.isNotEmpty) yield clean;
+            if (_containsStopToken(token)) {
+              final clean = _stripControlTokens(token);
+              if (clean.isNotEmpty) {
+                emittedCount++;
+                yield clean;
+              }
               break;
             }
+            emittedCount++;
             yield token;
           }
         } finally {
@@ -464,14 +544,26 @@ class LocalLlmService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// حارس ما بعد التوليد (Post-LLM Clinical Guard): يقص حلقات التكرار ويزيل الرموز الشاذة
+  /// حارس ما بعد التوليد (Post-LLM Clinical Guard):
+  /// - يزيل وسوم التفكير (<think>...</think>) والرموز الصينية والكلمات الهجينة مثل "ومرapid"
+  /// - يقص حلقات التكرار
+  /// - يقص الجمل المبتورة عند بلوغ maxTokens بحيث تنتهي الإجابة بجملة مكتملة وأنيقة
   static String cleanPostGenerationOutput(String raw, {required bool isEn}) {
     var out = raw
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '')
+        .replaceAll(RegExp(r'<think>[\s\S]*$', caseSensitive: false), '')
         .replaceAll(RegExp(r'[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]+'), '')
         .replaceAll(RegExp(r'<\|[^|]+\|>'), '')
+        .replaceAll('<end_of_turn>', '')
+        .replaceAll('<start_of_turn>', '')
+        // Fix Arabic+Latin glued token glitches like "ومرapid"
+        .replaceAllMapped(RegExp(r'([\u0621-\u064A]{1,6})([a-z]{3,})'), (_) => '')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
         .replaceAll(RegExp(r'\n{3,}'), '\n\n')
         .trim();
     if (out.isEmpty) return '';
+
+    out = ArabicNormalizer.sanitizeRtlMath(out);
 
     final lines = out.split('\n');
     final deduped = <String>[];
@@ -489,14 +581,53 @@ class LocalLlmService extends ChangeNotifier {
       deduped.add(line);
       prevNorm = normLine;
     }
-    return deduped.join('\n').trim();
+
+    // Drop dangling trailing header or incomplete trailing line (e.g. "السبب:\nالإسهال المائي")
+    while (deduped.isNotEmpty) {
+      final last = deduped.last.trim();
+      if (last.isEmpty) {
+        deduped.removeLast();
+        continue;
+      }
+      // Trailing header ending with ":" (like "السبب:" or "الأعراض:")
+      if (last.endsWith(':') && deduped.length > 1) {
+        deduped.removeLast();
+        continue;
+      }
+      break;
+    }
+
+    var joined = deduped.join('\n').trim();
+    // Smart Sentence Trimmer: if output doesn't end with proper punctuation and is multi-sentence,
+    // trim back to the last complete sentence/bullet boundary so it never looks cut off mid-thought.
+    if (joined.length > 80 && !RegExp(r'[.؟!?»"\)\]]\s*$').hasMatch(joined)) {
+      final lastPeriod = joined.lastIndexOf(RegExp(r'[.؟!]\s*(?:\n|$)'));
+      if (lastPeriod >= (joined.length * 0.55).floor()) {
+        joined = joined.substring(0, lastPeriod + 1).trim();
+      } else {
+        // Check if last line is a short dangling fragment after a heading
+        final splitLines = joined.split('\n');
+        if (splitLines.length >= 3 && splitLines.last.trim().length < 28) {
+          splitLines.removeLast();
+          while (splitLines.isNotEmpty &&
+              (splitLines.last.trim().isEmpty || splitLines.last.trim().endsWith(':'))) {
+            splitLines.removeLast();
+          }
+          if (splitLines.isNotEmpty) {
+            joined = splitLines.join('\n').trim();
+          }
+        }
+      }
+    }
+
+    return joined;
   }
 
   Stream<String> generateGroundedResponse({
     required String systemPrompt,
     required String userPrompt,
-    int maxTokens = 200,
-    double temperature = 0.20,
+    int maxTokens = 140,
+    double temperature = 0.15,
   }) {
     return generateChatStream(
       systemPrompt: systemPrompt,

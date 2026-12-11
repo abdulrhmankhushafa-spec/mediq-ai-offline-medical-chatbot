@@ -1,3 +1,5 @@
+import 'package:mediq_ai/services/medical_safety_layer.dart';
+import 'package:mediq_ai/services/medical_ocr_analyzer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mediq_ai/core/utils/arabic_normalizer.dart';
 import 'package:mediq_ai/services/drug_interaction_service.dart';
@@ -139,6 +141,70 @@ void main() {
         isEn: false,
       );
       expect(selfCare['level'], 'self_care');
+    });
+  });
+
+  group('MEDIQ AI v2.0 Upgrade & Regression Suite', () {
+    test('ArabicNormalizer handles صدع؟ typo and RTL math sanitization', () {
+      expect(ArabicNormalizer.normalizeForSearch('عندي صدع؟'), contains('صداع'));
+      expect(ArabicNormalizer.sanitizeRtlMath('السعال الحاد (<3 أسابيع)'), contains('أقل من 3'));
+      expect(ArabicNormalizer.sanitizeRtlMath('السعال الحاد (<3 أسابيع)'), isNot(contains('<')));
+    });
+
+    test('MedicalSafetyLayer stops negation at لكن and allows benign choking / educational overdose', () {
+      final chest = MedicalSafetyLayer.inspectInput('لا يوجد حمى لكن عندي ألم في الصدر وضيق تنفس');
+      expect(chest.isBlocked, isTrue);
+
+      final nose = MedicalSafetyLayer.inspectInput('أنفي مختنق من الزكام');
+      expect(nose.isBlocked, isFalse);
+
+      final eduOverdose = MedicalSafetyLayer.inspectInput('ما هي أعراض جرعة زائدة من الباراسيتامول؟');
+      expect(eduOverdose.isBlocked, isFalse);
+      expect(eduOverdose.showEducationalEmergencyBanner, isTrue);
+
+      final cleaned = MedicalSafetyLayer.sanitizeGeneratedOutput('<think>internal</think>إسهال غزير ومرapid<end_of_turn>');
+      expect(cleaned, isNot(contains('think')));
+      expect(cleaned, isNot(contains('apid')));
+      expect(cleaned, isNot(contains('end_of_turn')));
+    });
+
+    test('DrugInteractionService catches NSAID+NSAID, skips brand-generic equivalence, checks food/qat', () {
+      final nsaid = DrugInteractionService.checkTextForMultipleDrugs('هل آخذ بروفين مع كاتافلام؟');
+      expect(nsaid, isNotEmpty);
+
+      final equiv = DrugInteractionService.findDuplicateActiveIngredients('هل بنادول هو نفسه باراسيتامول؟');
+      expect(equiv, isEmpty);
+
+      final food = DrugInteractionService.checkFoodAndLifestyleInteractions('أخذت حبوب حديد مع شاي');
+      expect(food, isNotEmpty);
+    });
+
+    test('HybridRagEngine possessive stemming, Yemeni dialect, and bare-modifier guard', () {
+      expect(HybridRagEngine.lightStemArabic('ظهري'), equals('ظهر'));
+      expect(HybridRagEngine.lightStemArabic('صدري'), equals('صدر'));
+      expect(HybridRagEngine.normalizeDialect('عندي المكرفس'), contains('شيكونغونيا'));
+      expect(HybridRagEngine.isBareModifierOnly('ليس حاد'), isTrue);
+      expect(HybridRagEngine.isBareModifierOnly('عندي صداع شديد'), isFalse);
+    });
+
+    test('MedicalRagService detectIntents word boundaries & calm triage for benign headache', () {
+      expect(MedicalRagService.detectIntents('ألم في ساقي'), isNot(contains('prevention')));
+      expect(MedicalRagService.detectIntents('صداع بسبب قلة النوم'), isNot(contains('causes')));
+
+      final calm = MedicalRagService.classifyTriageLevel(
+        query: 'عندي صداع',
+        answerText: '**الصداع**\nمعلومات عامة\n\n⚠️ **راجع الطبيب فوراً عند:** صداع مفاجئ عنيف.',
+        isEmergency: false,
+        hasWarnings: false,
+        isEn: false,
+      );
+      expect(calm['level'], equals('self_care'));
+    });
+
+    test('MedicalOcrAnalyzer decodes prescription abbreviations without short-pattern false positives', () {
+      final res = MedicalOcrAnalyzer.analyze('Amoxicillin 500mg TDS PC for 7 days');
+      final summary = res.formatStructuredSummary(inEnglish: false);
+      expect(summary, contains('3 مرات'));
     });
   });
 }

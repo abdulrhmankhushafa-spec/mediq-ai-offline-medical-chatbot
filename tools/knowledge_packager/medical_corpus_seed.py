@@ -929,3 +929,12 @@ for _old_id, _keep_id in DUPLICATE_MERGE_MAP.items():
 KNOWLEDGE_RECORDS = list(_by_id.values())
 _seen_ids = {r["id"] for r in KNOWLEDGE_RECORDS}
 KNOWLEDGE_RECORDS = KNOWLEDGE_RECORDS + [r for r in V18_KNOWLEDGE_RECORDS if r["id"] not in _seen_ids]
+
+from medical_corpus_v20_diseases import V20_DISEASES_RECORDS
+from medical_corpus_v20_drugs import V20_DRUGS_RECORDS
+from medical_corpus_v20_labs_fa_sym_prev import V20_OTHER_RECORDS
+_seen_ids = {r["id"] for r in KNOWLEDGE_RECORDS}
+for _rec in (V20_DISEASES_RECORDS + V20_DRUGS_RECORDS + V20_OTHER_RECORDS):
+    if _rec["id"] not in _seen_ids:
+        KNOWLEDGE_RECORDS.append(_rec)
+        _seen_ids.add(_rec["id"])

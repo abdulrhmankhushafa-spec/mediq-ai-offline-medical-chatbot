@@ -195,6 +195,28 @@ class HybridRagEngine {
     'سخونه ورعشه': 'حمى ارتفاع الحرارة',
     'هبوط ودوخة': 'دوخة هبوط الضغط',
     'هبوط ودوخه': 'دوخة هبوط الضغط',
+    'المكرفس': 'حمى شيكونغونيا آلام المفاصل',
+    'المكرفص': 'حمى شيكونغونيا آلام المفاصل',
+    'أبو الوجيه': 'شلل العصب السابع بيل',
+    'ابو الوجيه': 'شلل العصب السابع بيل',
+    'خشمي': 'أنفي',
+    'بطني يمشي': 'إسهال',
+    'بطني يمشيني': 'إسهال',
+    'صدع': 'صداع',
+    'نغزة في الصدر': 'ألم الصدر',
+    'نغزه في الصدر': 'ألم الصدر',
+    'كسل غدة': 'قصور الغدة الدرقية',
+    'كسل غده': 'قصور الغدة الدرقية',
+    'نشاط غدة': 'فرط نشاط الغدة الدرقية',
+    'جرثومة معدة': 'جرثومة المعدة الملوية البوابية',
+    'جرثومه معده': 'جرثومة المعدة الملوية البوابية',
+    'ضيق صدر': 'ضيق التنفس ألم الصدر',
+    'ألم ظهر': 'ألم الظهر',
+    'الم ظهر': 'ألم الظهر',
+    'وجع ظهر': 'ألم الظهر',
+    'وجع في ظهري': 'ألم الظهر',
+    'الم في ظهري': 'ألم الظهر',
+    'ألم في ظهري': 'ألم الظهر',
   };
 
   // Telemetry for Settings Audit Dashboard
@@ -233,9 +255,31 @@ class HybridRagEngine {
     }
   }
 
+  static const Map<String, String> _possessiveBodyStems = {
+    'ظهري': 'ظهر', 'ظهرك': 'ظهر', 'ظهره': 'ظهر',
+    'صدري': 'صدر', 'صدرك': 'صدر', 'صدره': 'صدر',
+    'بطني': 'بطن', 'بطنك': 'بطن', 'بطنه': 'بطن',
+    'راسي': 'راس', 'راسك': 'راس', 'راسه': 'راس',
+    'رقبتي': 'رقبه', 'عنقي': 'عنق',
+    'حلقي': 'حلق', 'حلقك': 'حلق',
+    'عيني': 'عين', 'عينك': 'عين',
+    'اذني': 'اذن', 'اذنك': 'اذن',
+    'انفي': 'انف', 'خشمي': 'انف',
+    'فمي': 'فم', 'سني': 'سن', 'ضرسي': 'ضرس',
+    'يدي': 'يد', 'رجلي': 'رجل', 'قدمي': 'قدم', 'ساقي': 'ساق',
+    'ركبتي': 'ركبه', 'كتفي': 'كتف', 'مفصلي': 'مفصل',
+    'معدتي': 'معده', 'معدتك': 'معده',
+    'كليتي': 'كليه', 'خاصرتي': 'خاصره', 'جنبي': 'جنب',
+    'لثتي': 'لثه', 'لساني': 'لسان', 'شفتي': 'شفه', 'وجهي': 'وجه',
+    'حرارتي': 'حراره', 'حرارته': 'حراره',
+    'ضغطي': 'ضغط', 'ضغطه': 'ضغط', 'نبضي': 'نبض',
+  };
+
   /// 1. خوارزمية التجذير والتطبيع العربي الخفيف (Arabic Light Stemmer)
   static String lightStemArabic(String word) {
     var w = ArabicNormalizer.normalize(word);
+    final poss = _possessiveBodyStems[w];
+    if (poss != null) return poss;
 
     if (w.length <= 3) return w;
 
@@ -572,6 +616,8 @@ class HybridRagEngine {
       'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level', 'rate', 'range', 'to', 'treat', 'treatment',
       'symptoms', 'causes', 'about', 'me', 'tell', 'explain', 'and', 'or', 'in',
       'with', 'prevent', 'doctor', 'visit', 'have', 'my', 'it', 'its',
+      'side', 'effects', 'effect', 'dosage', 'dose',
+      'اسعاف', 'اولي', 'اوليه', 'اثار', 'جانبيه', 'جانبي',
     };
     return SemanticEmbedderService.normalizeText(text)
         .split(RegExp(r'\s+'))
@@ -590,9 +636,28 @@ class HybridRagEngine {
   };
 
   static final RegExp _negationClauseRx = RegExp(
-    r'(?:^|[\s،,.])(?:لا\s*يوجد|لا\s*توجد|لا\s*اعاني\s+من|لا\s*أعاني\s+من|بدون|بلا|دون|ما\s*عندي|مافي|ما\s*في|ليس\s*لدي|ليس\s*عندي|ليست\s*عندي|مو\s+عندي|عدم\s+وجود|no\s+|without\s+|not\s+having\s+)\s*([^،,.؟?!\n]{2,35}?)(?=\s+و|[،,.؟?!\n]|$)',
+    r'(?:^|[\s،,.])(?:لا\s*يوجد|لا\s*توجد|لا\s*اعاني\s+من|لا\s*أعاني\s+من|بدون|بلا|دون|ما\s*عندي|مافي|ما\s*في|ليس\s*لدي|ليس\s*عندي|ليست\s*عندي|مو\s+عندي|عدم\s+وجود|ليست|ليس|مش|مو|غير|no\s+|without\s+|not\s+having\s+|not\s+)\s*([^،,.؟?!\n]{2,35}?)(?=\s+و|[،,.؟?!\n]|$)',
     caseSensitive: false,
   );
+
+  static const Set<String> _bareModifierTokens = {
+    'ليس', 'ليست', 'مش', 'مو', 'غير', 'لا', 'بدون', 'بلا', 'ما',
+    'حاد', 'حاده', 'مزمن', 'مزمنه', 'خفيف', 'خفيفه', 'شديد', 'شديده',
+    'متوسط', 'متوسطه', 'بسيط', 'بسيطه', 'قليل', 'كثير', 'متقطع', 'مستمر',
+    'قوي', 'قويه', 'ضعيف', 'مؤقت', 'دائم', 'طفيف', 'عادي',
+    'not', 'mild', 'severe', 'acute', 'chronic', 'moderate', 'slight',
+  };
+
+  /// كشف العبارات القصيرة التي تحتوي فقط على صفة أو نفي (مثل "ليس حاد" أو "خفيف")
+  /// لمنعها من خطف الموضوع النشط نحو سجل غير مرتبط مثل السعال الحاد!
+  static bool isBareModifierOnly(String rawQuery) {
+    final norm = stripDiacritics(rawQuery)
+        .replaceAll(RegExp(r'[؟?!.,،]'), ' ')
+        .trim();
+    final words = norm.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty || words.length > 4) return false;
+    return words.every((w) => _bareModifierTokens.contains(w));
+  }
 
   /// استخراج الكلمات/الأعراض المنفية في السؤال (مثل "لا يوجد حموضة" -> ["حموضه"])
   static List<String> extractNegatedTerms(String rawQuery) {
@@ -655,6 +720,21 @@ class HybridRagEngine {
       ...sessionNegatedTerms,
     }.toList();
     final positiveQuery = stripNegatedClauses(query);
+
+    final bareModifier = isBareModifierOnly(query);
+    if (bareModifier && conversationTopic != null && conversationTopic.trim().isNotEmpty) {
+      final topicNorm = stripDiacritics(conversationTopic);
+      // If user says "ليس حاد" while discussing diarrhea/cholera, route to general diarrhea instead of jumping to cough!
+      final anchoredTopic = topicNorm.contains('كوليرا') || topicNorm.contains('اسهال')
+          ? 'الإسهال'
+          : conversationTopic;
+      return search(
+        anchoredTopic,
+        topK: 1,
+        conversationTopic: anchoredTopic,
+        negatedTerms: allNegated,
+      );
+    }
 
     final isFollowUp = conversationTopic != null &&
         conversationTopic.trim().isNotEmpty &&
@@ -1093,6 +1173,25 @@ class HybridRagEngine {
       // Direct canonical anchors ONLY when user explicitly mentions that symptom
       if (id == 'sym_fever' && (qLower.contains('حمي') || qLower.contains('حراره') || qLower.contains('سخون') || qLower.contains('fever'))) {
         score += 0.035;
+      }
+      // General Headache Hub routing: "عندي صداع" -> sym_headache instead of jumping directly to dis_migraine
+      final hasHeadacheWord = qLower.contains('صداع') || qLower.contains('headache');
+      final hasMigraineCue = qLower.contains('نصفي') || qLower.contains('شقيقه') || qLower.contains('migraine') || qLower.contains('هاله') || qLower.contains('جانب واحد');
+      if (!isFollowUp && hasHeadacheWord && !hasMigraineCue) {
+        if (id == 'sym_headache') score += 0.042;
+        if (id == 'dis_migraine') score -= 0.016;
+      }
+      // General Diarrhea Hub routing: "إسهال" without cholera cues -> sym_diarrhea_general instead of dis_cholera
+      final hasDiarrheaWord = qLower.contains('اسهال') || qLower.contains('diarrhea');
+      final hasCholeraCue = qLower.contains('كوليرا') || qLower.contains('cholera') || qLower.contains('ماء الارز');
+      if (!isFollowUp && hasDiarrheaWord && !hasCholeraCue) {
+        if (id == 'sym_diarrhea_general') score += 0.042;
+        if (id == 'dis_cholera_diarrhea') score -= 0.022;
+      }
+      // General Back Pain routing: "وجع في ظهري" / "ألم الظهر"
+      if (!isFollowUp && (qLower.contains('ظهر') || qLower.contains('back pain'))) {
+        if (id == 'sym_back_pain_general') score += 0.036;
+        if (id == 'dis_back_pain_disc') score += 0.018;
       }
       if ((id == 'sym_chest_pain' || id == 'sym_chest_pain_diff') &&
           (qLower.contains('صدر') || qLower.contains('chest'))) {

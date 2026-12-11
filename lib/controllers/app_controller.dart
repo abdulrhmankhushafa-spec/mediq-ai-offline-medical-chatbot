@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
+import '../services/drug_interaction_service.dart';
 import '../data/initial_medical_data.dart';
 import '../services/health_profile_service.dart';
 import '../services/hybrid_rag_engine.dart';
@@ -26,8 +28,8 @@ class AppController extends ChangeNotifier {
   bool localLockEnabled = false;
   bool isAppUnlocked = true;
 
-  String knowledgeVersion = '2026.1';
-  int knowledgeRecordsCount = 182;
+  String knowledgeVersion = '2026.2';
+  int knowledgeRecordsCount = 659;
   String searchQuery = '';
   bool showFavoritesOnly = false;
 
@@ -68,25 +70,23 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       await SemanticEmbedderService.instance.initialize();
 
-      final darkStr = await MediqDatabase.instance.getSetting('theme_dark');
-      isDarkMode = darkStr == 'true';
-      final savedLang = await MediqDatabase.instance.getSetting('app_lang');
+      // Single batched SQLite query instead of 14 sequential queries for faster cold start
+      final settings = await MediqDatabase.instance.getAllSettings();
+      isDarkMode = settings['theme_dark'] == 'true';
+      final savedLang = settings['app_lang'];
       if (savedLang == 'English' || savedLang == 'العربية') {
         language = savedLang!;
       }
-      final savedMode = await MediqDatabase.instance.getSetting('response_mode');
+      final savedMode = settings['response_mode'];
       if (savedMode == 'instant' || savedMode == 'fast' || savedMode == 'detailed') {
         responseMode = savedMode!;
       } else {
-        final legacyDetailed = await MediqDatabase.instance.getSetting('detailed_mode');
-        responseMode = legacyDetailed == 'true' ? 'detailed' : 'fast';
+        responseMode = settings['detailed_mode'] == 'true' ? 'detailed' : 'fast';
       }
-      fontSizeLabel = await MediqDatabase.instance.getSetting('font_size') ?? 'متوسط';
-      saveChats = (await MediqDatabase.instance.getSetting('save_chats')) != 'false';
-      notificationsEnabled =
-          (await MediqDatabase.instance.getSetting('notifications_enabled')) != 'false';
-      localLockEnabled =
-          (await MediqDatabase.instance.getSetting('local_lock_enabled')) == 'true';
+      fontSizeLabel = settings['font_size'] ?? 'متوسط';
+      saveChats = settings['save_chats'] != 'false';
+      notificationsEnabled = settings['notifications_enabled'] != 'false';
+      localLockEnabled = settings['local_lock_enabled'] == 'true';
       if (localLockEnabled) {
         isAppUnlocked = !(await LocalAuthService.instance.hasPinConfigured());
       }
@@ -95,7 +95,7 @@ class AppController extends ChangeNotifier {
       knowledgeVersion = await MediqDatabase.instance.getActiveKnowledgeVersion();
       knowledgeRecordsCount = await MediqDatabase.instance.getKnowledgeCount();
 
-      final savedVitalsRaw = await MediqDatabase.instance.getSetting('vitals_log_json');
+      final savedVitalsRaw = settings['vitals_log_json'];
       if (savedVitalsRaw != null && savedVitalsRaw.trim().isNotEmpty) {
         try {
           vitalsLog = (jsonDecode(savedVitalsRaw) as List)
@@ -103,7 +103,7 @@ class AppController extends ChangeNotifier {
               .toList();
         } catch (_) {}
       }
-      final savedMedIdRaw = await MediqDatabase.instance.getSetting('medical_id_json');
+      final savedMedIdRaw = settings['medical_id_json'];
       if (savedMedIdRaw != null && savedMedIdRaw.trim().isNotEmpty) {
         try {
           medicalId = Map<String, String>.from(
@@ -111,7 +111,7 @@ class AppController extends ChangeNotifier {
           );
         } catch (_) {}
       }
-      final savedMedsRaw = await MediqDatabase.instance.getSetting('meds_list_json');
+      final savedMedsRaw = settings['meds_list_json'];
       if (savedMedsRaw != null && savedMedsRaw.trim().isNotEmpty) {
         try {
           medsList = (jsonDecode(savedMedsRaw) as List)
@@ -158,16 +158,40 @@ class AppController extends ChangeNotifier {
   }
 
   List<Map<String, dynamic>> get filteredChats {
+    final q = ArabicNormalizer.normalize(searchQuery.trim());
     return chats.where((chat) {
-      final q = searchQuery.trim().toLowerCase();
       final matchesSearch = q.isEmpty ||
-          chat['title'].toString().toLowerCase().contains(q) ||
-          chat['subtitle'].toString().toLowerCase().contains(q) ||
-          chat['question'].toString().toLowerCase().contains(q) ||
-          (chat['category']?.toString().toLowerCase().contains(q) ?? false);
+          ArabicNormalizer.normalize(chat['title'].toString()).contains(q) ||
+          ArabicNormalizer.normalize(chat['subtitle'].toString()).contains(q) ||
+          ArabicNormalizer.normalize(chat['question'].toString()).contains(q) ||
+          ArabicNormalizer.normalize(chat['category']?.toString() ?? '').contains(q);
       final matchesFav = !showFavoritesOnly || (chat['isFavorite'] == true);
       return matchesSearch && matchesFav;
     }).toList();
+  }
+
+  /// حفظ تقييم المستخدم للإجابة في SQLite لتحسين الجودة لاحقاً
+  Future<void> submitAnswerFeedback({
+    required String messageId,
+    required String query,
+    required String topic,
+    required bool isPositive,
+    String note = '',
+  }) async {
+    await MediqDatabase.instance.saveFeedback(
+      messageId: messageId,
+      query: query,
+      topic: topic,
+      isPositive: isPositive,
+      note: note,
+    );
+  }
+
+  /// فحص التداخلات الدوائية بين جميع أدوية المستخدم المسجّلة في قائمته
+  List<DrugInteractionWarning> checkMedsListInteractions() {
+    final combined = medsList.map((m) => m['name']?.toString() ?? '').join(' ');
+    if (combined.trim().isEmpty) return const [];
+    return DrugInteractionService.checkTextForMultipleDrugs(combined);
   }
 
   void toggleLanguage() {

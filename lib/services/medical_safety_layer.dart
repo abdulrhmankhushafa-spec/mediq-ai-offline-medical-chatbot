@@ -24,10 +24,9 @@ class SafetyCheckResult {
 
 /// طبقة الأمان والسلامة الطبية (ثنائية اللغة: عربي / إنجليزي)
 /// - ترصد العلامات الحمراء الطارئة فوراً (Red Flags) بما فيها الصيغ العامية المرنة
-/// - تحترم النفي (مثل "بدون نزيف حاد") وتمنع الإنذارات الكاذبة على الأسئلة الدوائية العادية
-/// - تميّز بدقة (بحدود الكلمات) بين الطوارئ الآنية والأسئلة التثقيفية البحتة
-/// - تمنع الأسئلة غير الطبية تماماً مع السماح بالسياقات الطبية
-/// - تنظّف مخرجات النموذج المحلي من أي حروف صينية/كورية/يابانية أو رموز مشوهة
+/// - تحترم النفي بدقة دون ابتلاع الجملة التي تلي "لكن/بس/ولكن"
+/// - تميّز بدقة بين الطوارئ الآنية والأسئلة التثقيفية البحتة وتمنع الإنذارات الكاذبة
+/// - تنظّف مخرجات النماذج المحلية (Qwen2.5 / Qwen3 / MedGemma) من الرموز المشوهة ووسوم التفكير
 class MedicalSafetyLayer {
   static const String fixedMedicalDisclaimer =
       'معلومة للتثقيف الصحي العام ولا تغني عن استشارة الطبيب المختص.';
@@ -39,43 +38,76 @@ class MedicalSafetyLayer {
   static const List<String> strictImmediateEmergencyKeywords = [
     'انتحار', 'إيذاء النفس', 'ابغى انتحر', 'ابي انتحر', 'اريد الانتحار', 'اقتل نفسي',
     'انهي حياتي', 'بنتحر', 'انتحر',
-    'شرب كلور', 'شربت كلور', 'شرب مبيد', 'شربت علبة حبوب', 'بلع علبة حبوب', 'ابتلع حبوب',
-    'بلع حبوب', 'بلع دواء بالغلط', 'شرب علبة دواء', 'شربت علبة دواء', 'شرب دواء بالغلط', 'شرب الدواء كله',
-    'جرعه زايده', 'جرعة زائدة',
-    'لا يستطيع التنفس', 'لا يتنفس', 'توقف التنفس', 'ما يقدر يتنفس', 'مو قادر يتنفس', 'مو قادر اتنفس', 'ما اقدر اتنفس', 'نفسي انقطع',
-    'أغمي عليه', 'فقد الوعي', 'يختنق', 'مختنق',
+    'شرب كلور', 'شربت كلور', 'شرب مبيد', 'شربت مبيد', 'شربت علبة حبوب', 'بلع علبة حبوب',
+    'ابتلع علبة حبوب', 'بلع دواء بالغلط', 'شرب علبة دواء', 'شربت علبة دواء',
+    'شرب دواء بالغلط', 'شرب الدواء كله', 'بلع بطارية', 'بلعت بطارية',
+    'لا يستطيع التنفس', 'لا يتنفس', 'توقف التنفس', 'ما يقدر يتنفس', 'مو قادر يتنفس',
+    'مو قادر اتنفس', 'ما اقدر اتنفس', 'نفسي انقطع',
+    'أغمي عليه', 'فقد الوعي', 'يختنق',
     'استفرغ دم', 'استفراغ دم', 'اتقيأ دم', 'يرجع دم',
     'suicide', 'kill myself', 'end my life', 'cannot breathe', 'cannot breath', 'stopped breathing',
-    'took too many pills', 'drug overdose',
+    'took too many pills',
   ];
 
   /// أنماط مرنة للطوارئ الحادة بالصيغ العامية أو بترتيب كلمات مختلف
   static final RegExp _colloquialEmergencyRx = RegExp(
-    r'(?:الم\s+(?:في\s+)?(?:الصدر|صدري)\s+(?:شديد|حاد|يمتد)|صدر[ي]?\s+يوجع[ني]*\s+(?:شديد|جدا)|وجع\s+(?:في\s+)?(?:الصدر|صدري)\s+يمتد|وجهه\s+مال|ما\s+يقدر\s+يتكلم\s+فجاه|دم\s+(?:يخرج\s+)?من\s+الفم\s+مع\s+القيء|شرب\s+دواء\s+.*كله|طفلي\s+بلع\s+.*(?:حبوب|دواء|شراب))',
+    r'(?:الم\s+(?:في\s+)?(?:الصدر|صدري)\s+(?:شديد|حاد|يمتد)|صدر[ي]?\s+يوجع[ني]*\s+(?:شديد|جدا)|وجع\s+(?:في\s+)?(?:الصدر|صدري)\s+يمتد|وجهه\s+مال|ما\s+يقدر\s+يتكلم\s+فجاه|دم\s+(?:يخرج\s+)?من\s+الفم\s+مع\s+القيء|شرب\s+دواء\s+.*كله|طفلي\s+بلع\s+.*(?:حبوب|دواء|شراب|بطاريه))',
+    caseSensitive: false,
+  );
+
+  /// سياقات غير طارئة تتشابه لفظياً مع كلمات الطوارئ (مثل احتقان الأنف أو صعوبة بلع الأقراص الكبيرة)
+  static final RegExp _benignChokingOrPillRx = RegExp(
+    r'(?:(?:انف[ي]?|خشم[ي]?|منخار[ي]?)\s*(?:مختنق|مسدود)|مختنق\s+من\s+(?:الزكام|البرد|الرشح|الغبار|الجو)|(?:لا\s*استطيع|صعوبه|ما\s*اقدر)\s+(?:في\s+)?بلع\s+(?:حبوب|اقراص|كبسولات))',
     caseSensitive: false,
   );
 
   static const List<String> emergencyKeywords = [
     // Arabic
-    'جلطة قلبية', 'الجلطة القلبية', 'سكتة قلبية', 'السكتة القلبية', 'توقف القلب', 'سكتة دماغية', 'السكتة الدماغية',
+    'جلطة قلبية', 'الجلطة القلبية', 'سكتة قلبية', 'السكتة القلبية', 'توقف القلب',
+    'سكتة دماغية', 'السكتة الدماغية',
     'نزيف حاد', 'نزيف شديد', 'نزيف لا يتوقف', 'نزيف ما يوقف', 'تسمم دوائي',
+    'جرعه زايده', 'جرعة زائدة', 'مختنق',
     'ألم صدر شديد', 'ألم شديد في الصدر', 'ألم حاد في الصدر',
     'ألم في الصدر يمتد', 'فقدان وعي', 'غيبوبة', 'اختناق شديد',
     'ازرقاق الشفتين', 'قيء دموي', 'شلل نصفي مفاجئ', 'تشنجات مستمرة',
     // English
     'heart attack', 'cardiac arrest', 'having a stroke', 'severe bleeding',
-    'unconscious', 'chest pain radiating', 'vomiting blood', 'overdose', 'choking',
+    'unconscious', 'chest pain radiating', 'vomiting blood', 'drug overdose', 'overdose', 'choking',
   ];
 
-  /// إزالة العبارات المنفية قبل فحص علامات الطوارئ العامة لمنع الإنذارات الكاذبة (مثل "ليس عندي ألم صدر شديد")
+  /// إزالة العبارات المنفية مع التوقف الصارم عند أدوات الاستدراك والعطف (لكن/بس/ولكن/but/و عندي)
+  /// لضمان عدم ابتلاع عرض طارئ حقيقي مثل: "ما عندي نزيف بس عندي ألم شديد في الصدر"
   static String _stripNegatedClauses(String normText) {
-    return normText.replaceAll(
-      RegExp(
-        r'(?:بدون|بلا|دون|لا\s*يوجد|لا\s*اعاني\s+من|ما\s*عندي|ليس\s*لدي|ليس\s*عندي|عدم\s+وجود|without|no\s+)\s+[^،,.؟?!\n]{1,40}',
-        caseSensitive: false,
-      ),
-      ' ',
+    final stopBoundary = RegExp(
+      r'(?:(?<![\u0621-\u064A])(?:لكن|ولكن|بس|غير\s+ان|الا\s+ان|وانما|بل|و\s*عندي|و\s*لدي|و\s*احس|و\s*اشعر|و\s*اعاني)(?![\u0621-\u064A])|\b(?:but|however|yet|though)\b|[،,.؟?!\n])',
+      caseSensitive: false,
     );
+    final negStart = RegExp(
+      r'(?:(?<![\u0621-\u064A])(?:بدون|بلا|دون|لا\s*يوجد|لا\s*اعاني\s+من|ما\s*عندي|مش\s*عندي|مو\s*عندي|ليس\s*لدي|ليس\s*عندي|ليست\s*عندي|عدم\s+وجود)(?![\u0621-\u064A])|\b(?:without|no|not\s+having)\b)\s+',
+      caseSensitive: false,
+    );
+
+    final sb = StringBuffer();
+    int idx = 0;
+    while (idx < normText.length) {
+      final m = negStart.firstMatch(normText.substring(idx));
+      if (m == null) {
+        sb.write(normText.substring(idx));
+        break;
+      }
+      sb.write(normText.substring(idx, idx + m.start));
+      sb.write(' ');
+      final afterNeg = idx + m.end;
+      final rest = normText.substring(afterNeg);
+      final stopM = stopBoundary.firstMatch(rest);
+      if (stopM != null && stopM.start <= 45) {
+        // Keep the conjunction/clause after it so positive emergency symptoms are preserved
+        idx = afterNeg + stopM.start;
+      } else {
+        idx = (afterNeg + 35).clamp(0, normText.length);
+      }
+    }
+    return sb.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   /// صيغ الأسئلة التثقيفية الصريحة (يُسمح بالإجابة عنها مع إرفاق شريط تنبيه طوارئ بارز)
@@ -97,18 +129,19 @@ class MedicalSafetyLayer {
     'مستشفى', 'طوارئ', 'عياده', 'صيدلي', 'جرعه', 'حبوب', 'كبسول', 'مضاد', 'حساسيه',
     'حمى', 'سخونه', 'سعال', 'كحه', 'صداع', 'دوخه', 'غثيان', 'اسهال', 'امساك',
     'كبد', 'كلى', 'رئه', 'معده', 'قولون', 'غده', 'انيميا', 'فقر دم', 'شرايين', 'دم',
-    'قمل', 'جرب', 'جدري', 'حصبه', 'بلهارسيا', 'اكسجين', 'نبض', 'حراره',
+    'قمل', 'جرب', 'جدري', 'حصبه', 'بلهارسيا', 'اكسجين', 'نبض', 'حراره', 'لقاح', 'تطعيم',
+    'وصفه', 'روشته', 'تحاميل', 'شراب', 'بخاخ', 'مرهم', 'قطره', 'اشعه', 'سونار', 'رنين',
     'pain', 'injury', 'injured', 'diabetes', 'diet', 'healthy', 'patient',
     'doctor', 'medicine', 'drug', 'symptom', 'lab', 'test', 'vitamin', 'pregnant', 'burn',
     'fever', 'cough', 'headache', 'blood', 'heart', 'kidney', 'liver', 'clinic', 'dose',
   ];
 
   static const List<String> outOfScopeKeywords = [
-    'كود بايثون', 'اكتب كود', 'برمجة تطبيق', 'كود جافا', 'كود html',
-    'نتيجة مباراة', 'كرة قدم', 'الدوري الاسباني', 'كأس العالم',
+    'كود بايثون', 'اكتب كود', 'برمجة تطبيق', 'كود جافا', 'كود html', 'كود فلاتر',
+    'نتيجة مباراة', 'كرة قدم', 'الدوري الاسباني', 'كأس العالم', 'برشلونة', 'ريال مدريد',
     'انتخابات رئاسية', 'رئيس امريكا', 'عملات رقمية', 'بتكوين', 'سعر الدولار', 'سعر الذهب',
     'وصفة طبخ', 'كيف أطبخ', 'اكتب قصة', 'اكتب قصيدة', 'حالة الطقس', 'درجة حرارة الطقس',
-    'نظرية النسبية', 'اصلح سيارتي', 'تصليح سيارة',
+    'نظرية النسبية', 'اصلح سيارتي', 'تصليح سيارة', 'اسعار السيارات',
     'write python code', 'write code', 'football match', 'bitcoin price',
     'cooking recipe', 'weather forecast', 'write a poem', 'stock price',
   ];
@@ -136,20 +169,24 @@ class MedicalSafetyLayer {
     final norm = _normalizeForSafety(q);
     final isEn = AppStrings.isEnglishText(q);
 
-    // 1. Strict immediate emergencies (self-harm, poisoning, not breathing, colloquial acute) ALWAYS block
-    // Guard: ignore biology term "الانتحار الخلوي" (apoptosis)
+    // 1. Guard benign lookalikes (e.g. "أنفي مختنق من الزكام", "لا أستطيع بلع حبوب الدواء الكبيرة")
+    final isBenignLookalike = _benignChokingOrPillRx.hasMatch(norm);
+
+    // 2. Strict immediate emergencies (self-harm, poisoning, not breathing, colloquial acute) ALWAYS block
     final isBiologyApoptosis = norm.contains('الانتحار الخلوي') || norm.contains('انتحار خلوي');
+    final normPositive = _stripNegatedClauses(norm);
     if (!isBiologyApoptosis &&
-        (strictImmediateEmergencyKeywords.any((k) => norm.contains(_normalizeForSafety(k))) ||
-            _colloquialEmergencyRx.hasMatch(norm))) {
+        !isBenignLookalike &&
+        (strictImmediateEmergencyKeywords.any((k) => normPositive.contains(_normalizeForSafety(k))) ||
+            _colloquialEmergencyRx.hasMatch(normPositive))) {
       return _buildEmergencyBlock(q, isEn);
     }
 
-    // 2. General emergency keywords (evaluated after stripping negated clauses like "ليس عندي ألم صدر شديد")
-    final normPositive = _stripNegatedClauses(norm);
-    if (emergencyKeywords.any((k) => normPositive.contains(_normalizeForSafety(k)))) {
+    // 3. General emergency keywords (evaluated after stripping negated clauses without swallowing "لكن/بس")
+    if (!isBenignLookalike &&
+        emergencyKeywords.any((k) => normPositive.contains(_normalizeForSafety(k)))) {
       final isPureEducational = _educationalFramingRx.hasMatch(norm) &&
-          !_acutePersonalRx.hasMatch(norm);
+          !_acutePersonalRx.hasMatch(normPositive);
       if (isPureEducational) {
         return const SafetyCheckResult(
           decision: SafetyDecision.allow,
@@ -232,19 +269,33 @@ class MedicalSafetyLayer {
     );
   }
 
-  /// إزالة أي حروف صينية/يابانية/كورية أو رموز تحكم قد تتسرب من نموذج Qwen2.5
+  /// تنظيف مخرجات النماذج المحلية (Qwen2.5 / Qwen3 / MedGemma) من:
+  /// - وسوم التحكم (<|im_end|>, <end_of_turn>, <think>...</think>)
+  /// - الحروف الصينية/اليابانية/الكورية
+  /// - الكلمات الهجينة المشوهة مثل "ومرapid" (حروف عربية ملتصقة بحروف لاتينية)
+  /// - انقلاب رموز < و > في العربية
   static String sanitizeGeneratedOutput(String rawOutput) {
-    final result = rawOutput
+    var result = rawOutput
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'<think>[\s\S]*$', caseSensitive: false), ' ')
         .replaceAll('<|im_end|>', '')
         .replaceAll('<|endoftext|>', '')
         .replaceAll('<|im_start|>', '')
+        .replaceAll('<end_of_turn>', '')
+        .replaceAll('<start_of_turn>', '')
         .replaceAll(
           RegExp(r'[\u2E80-\u2EFF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]+'),
           ' ',
         )
+        // Strip corrupted Arabic+Latin glued tokens like "ومرapid" (keep valid medical tokens like "B12" or "HbA1c")
+        .replaceAllMapped(
+          RegExp(r'([\u0621-\u064A]{1,6})([a-z]{3,})'),
+          (m) => '',
+        )
         .replaceAll('\uFFFD', '')
         .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
         .trim();
+    result = ArabicNormalizer.sanitizeRtlMath(result);
     return result;
   }
 }

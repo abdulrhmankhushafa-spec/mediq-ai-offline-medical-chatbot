@@ -244,6 +244,18 @@ class DrugInteractionService {
       actionAr: 'لا تتجاوز 20 ملغ من سيمفاستاتين مع أملوديبين، أو استخدم أتورفاستاتين/روسوفاستاتين.',
       actionEn: 'Cap simvastatin at 20mg daily with amlodipine, or switch statin with doctor advice.',
     ),
+    // NSAID + NSAID (ازدواجية مضادات الالتهاب غير الستيرويدية مثل بروفين + فولتارين/كاتافلام)
+    _InteractionRule(
+      groupA: ['ibuprofen', 'ايبوبروفين', 'بروفين', 'سابوفين', 'ادفيل', 'brufen', 'advil'],
+      groupB: ['diclofenac', 'ديكلوفيناك', 'فولتارين', 'فولترين', 'كاتافلام', 'كتافلام', 'اولفين', 'naproxen', 'نابروكسين', 'meloxicam', 'ميلوكسيكام', 'موبيك', 'celecoxib', 'سيليكوكسيب', 'voltaren', 'cataflam'],
+      labelA: 'Ibuprofen (إيبوبروفين/بروفين)',
+      labelB: 'Another NSAID (ديكلوفيناك/نابروكسين/فولتارين)',
+      severity: 'high',
+      summaryAr: 'الجمع بين مسكنين من عائلة NSAIDs لا يزيد التسكين بل يضاعف خطر قرحة ونزيف المعدة والفشل الكلوي الحاد.',
+      summaryEn: 'Combining two NSAIDs does not add analgesia and sharply increases GI bleeding and acute kidney injury risk.',
+      actionAr: 'اختر مسكناً واحداً فقط من عائلة NSAIDs، أو استبدل الثاني بالباراسيتامول عند اللزوم بعد استشارة الطبيب.',
+      actionEn: 'Use only one NSAID at a time, or pair with Paracetamol instead if appropriate.',
+    ),
   ];
 
   static String _norm(String s) {
@@ -382,8 +394,18 @@ class DrugInteractionService {
   }
 
   /// كاشف ازدواجية المادة الفعالة عبر الأسماء التجارية المختلفة (مثل بنادول + فيفادول + أدول)
+  /// يتجاهل أسئلة المقارنة والتعريف البحتة مثل "هل بنادول هو نفسه باراسيتامول؟" أو "ما الفرق بين أوجمنتين وكلافوكس؟"
   static List<String> findDuplicateActiveIngredients(String text, {required bool inEnglish}) {
     final lower = _norm(text);
+    final isEquivalenceQuestion = RegExp(
+      r'(?:هو\s*نفسه|نفس\s*(?:الدواء|الماده|التركيب|العلاج)|ما\s*الفرق\s*بين|الفرق\s*بين|بديل\s+|is\s+.*same\s+as|difference\s+between)',
+      caseSensitive: false,
+    ).hasMatch(lower);
+    final asksToCombine = RegExp(
+      r'(?:مع\s+بعض|معا|تناول.*مع|اخذ.*مع|اخلط|اجمع|تداخل|تعارض|together|combine|with)',
+      caseSensitive: false,
+    ).hasMatch(lower);
+    if (isEquivalenceQuestion && !asksToCombine) return const [];
     const ingredientFamilies = <String, Map<String, dynamic>>{
       'Paracetamol / باراسيتامول': {
         'brands': ['بنادول', 'بانادول', 'فيفادول', 'ادول', 'باراسيتامول', 'براسيتامول', 'سيتامول', 'سيتال', 'panadol', 'fevadol', 'adol', 'paracetamol', 'acetaminophen', 'tylenol'],
@@ -441,18 +463,32 @@ class DrugInteractionService {
     return warnings;
   }
 
-  /// حارس أمان الأدوية للفئات الحساسة (الحمل، الأطفال، أمراض الكلى/القرحة) من صيغة السؤال مباشرة
+  /// حارس أمان الأدوية للفئات الحساسة (الحمل، الأطفال، أمراض الكلى/القرحة) بحدود كلمات دقيقة
+  /// يمنع التطابق الخاطئ مثل: "ادول" داخل "ترامادول"، "حمل" داخل "تحمل"، "الكلي" داخل "الكوليسترول الكلي".
   static List<String> checkSpecialPopulationWarnings(String text, {required bool inEnglish}) {
     final q = _norm(text);
     final warnings = <String>[];
 
-    final isChild = RegExp(r'(طفل|طفلي|اطفال|رضيع|ولدي|ابني|بنتي|عمره\s*\d|child|infant|baby|pediatric|toddler)').hasMatch(q);
-    final isPregnant = RegExp(r'(حامل|الحامل|حمل|الحمل|pregnant|pregnancy)').hasMatch(q);
-    final isKidneyOrUlcer = RegExp(r'(مريض\s*كل[ىي]|الكلي|الكلى|فشل\s*كلوي|قصور\s*كلوي|قرح[هة]|kidney\s*disease|renal|stomach\s*ulcer)').hasMatch(q);
+    final isChild = ['طفل', 'طفلي', 'اطفال', 'رضيع', 'ولدي', 'ابني', 'بنتي', 'child', 'infant', 'baby', 'pediatric', 'toddler']
+            .any((t) => _containsWholeTerm(q, t)) ||
+        RegExp(r'عمره\s*\d').hasMatch(q);
+    final isPregnant = ['حامل', 'حمل', 'مرضع', 'رضاعه', 'pregnant', 'pregnancy']
+        .any((t) => _containsWholeTerm(q, t));
+    final isTotalCholesterolContext = q.contains('كوليسترول الكلي') || q.contains('الكولسترول الكلي');
+    final isKidneyOrUlcer = !isTotalCholesterolContext &&
+        (RegExp(r'(?:مريض\s*كلي|فشل\s*كلوي|قصور\s*كلوي|امراض\s*الكلي|كليت|قرحه|kidney\s*disease|renal|stomach\s*ulcer)')
+                .hasMatch(q) ||
+            _containsWholeTerm(q, 'كلى'));
 
-    final hasAspirin = RegExp(r'(اسبرين|aspirin|جوسبرين)').hasMatch(q);
-    final hasNsaid = RegExp(r'(بروفين|ايبوبروفين|كاتافلام|كتافلام|فولتارين|فولترين|ديكلوفيناك|نابروكسين|مسكنات|ibuprofen|diclofenac|naproxen|nsaid|voltaren|cataflam)').hasMatch(q);
-    final hasParacetamol = RegExp(r'(بنادول|بانادول|باراسيتامول|فيفادول|ادول|paracetamol|panadol|acetaminophen)').hasMatch(q);
+    final hasAspirin = ['اسبرين', 'aspirin', 'جوسبرين'].any((t) => _containsWholeTerm(q, t));
+    final hasNsaid = [
+      'بروفين', 'ايبوبروفين', 'كاتافلام', 'كتافلام', 'فولتارين', 'فولترين',
+      'ديكلوفيناك', 'نابروكسين', 'مسكنات', 'ibuprofen', 'diclofenac', 'naproxen', 'nsaid', 'voltaren', 'cataflam'
+    ].any((t) => _containsWholeTerm(q, t));
+    final hasParacetamol = [
+      'بنادول', 'بانادول', 'باراسيتامول', 'براسيتامول', 'فيفادول', 'ادول',
+      'paracetamol', 'panadol', 'acetaminophen'
+    ].any((t) => _containsWholeTerm(q, t));
 
     if (isChild && hasAspirin) {
       warnings.add(
@@ -485,5 +521,55 @@ class DrugInteractionService {
     }
 
     return warnings;
+  }
+
+  /// فاحص تداخل الأدوية مع الأطعمة والمشروبات والقات الشائعة محلياً
+  static List<String> checkFoodAndLifestyleInteractions(String text, {required bool inEnglish}) {
+    final q = _norm(text);
+    final notes = <String>[];
+
+    final hasIron = ['حديد', 'فيروز', 'فيروجلوبين', 'iron', 'ferrous'].any((t) => _containsWholeTerm(q, t));
+    final hasTeaCoffeeMilk = ['شاي', 'قهوه', 'حليب', 'لبن', 'كالسيوم', 'tea', 'coffee', 'milk', 'dairy'].any((t) => _containsWholeTerm(q, t));
+    if (hasIron && hasTeaCoffeeMilk) {
+      notes.add(
+        inEnglish
+            ? '☕ **Drug–Food Interaction (Iron + Tea/Coffee/Milk):** Tea, coffee, and dairy block iron absorption by up to 60%. Separate them by **at least 2 hours** and take iron with vitamin C (lemon/orange).'
+            : '☕ **تداخل غذائي (الحديد مع الشاي/القهوة/الحليب):** الشاي والقهوة والحليب تقلل امتصاص الحديد بشكل كبير؛ افصل بينها **بساعتين على الأقل** وتناول الحديد مع فيتامين C (عصير ليمون أو برتقال).',
+      );
+    }
+
+    final hasQuinoloneOrTetra = ['سيبروفلوكساسين', 'ليفوفلوكساسين', 'دوكسيسيكلين', 'تتراسيكلين', 'ciprofloxacin', 'levofloxacin', 'doxycycline'].any((t) => _containsWholeTerm(q, t));
+    if (hasQuinoloneOrTetra && hasTeaCoffeeMilk) {
+      notes.add(
+        inEnglish
+            ? '🥛 **Drug–Food Interaction (Antibiotic + Dairy/Calcium):** Milk and calcium bind to this antibiotic and weaken its effect — separate by **2 hours**.'
+            : '🥛 **تداخل غذائي (المضاد الحيوي مع الحليب/الكالسيوم):** الحليب ومنتجات الألبان والكالسيوم تضعف امتصاص هذا المضاد؛ افصل بينها **بساعتين على الأقل**.',
+      );
+    }
+
+    final hasQat = ['قات', 'تخزينه', 'مقيل', 'qat', 'khat'].any((t) => _containsWholeTerm(q, t));
+    final hasCardioOrNeuro = [
+      'ضغط', 'املوديبين', 'لوسارتان', 'كونكور', 'بيسوبرولول', 'قلب', 'معده', 'اوميبرازول',
+      'سيبرالكس', 'سيرترالين', 'اموكسيسيلين', 'مضاد', 'blood pressure', 'heart', 'amlodipine'
+    ].any((t) => _containsWholeTerm(q, t));
+    if (hasQat && hasCardioOrNeuro) {
+      notes.add(
+        inEnglish
+            ? '🌿 **Qat–Medication Alert:** Qat raises blood pressure and heart rate, opposes antihypertensives, irritates the stomach, and reduces absorption of several antibiotics.'
+            : '🌿 **تنبيه تداخل القات مع الأدوية:** القات يرفع ضغط الدم والنبض ويعاكس فعالية أدوية الضغط والقلب ويهيج المعدة ويُضعف امتصاص عدة مضادات حيوية — يُنصح بتجنبه أو المباعدة الشديدة مع استشارة الطبيب.',
+      );
+    }
+
+    final hasGrapefruit = ['جريب فروت', 'قريب فروت', 'grapefruit'].any((t) => _containsWholeTerm(q, t));
+    final hasStatinOrCcb = ['اتورفاستاتين', 'ليبيتور', 'سيمفاستاتين', 'املوديبين', 'نيفيديبين', 'atorvastatin', 'simvastatin', 'amlodipine', 'statin'].any((t) => _containsWholeTerm(q, t));
+    if (hasGrapefruit && hasStatinOrCcb) {
+      notes.add(
+        inEnglish
+            ? '🍊 **Grapefruit Interaction:** Grapefruit juice raises blood levels of this medication, increasing side-effect risk — avoid it.'
+            : '🍊 **تداخل الجريب فروت:** عصير الجريب فروت يرفع تركيز هذا الدواء في الدم ويزيد خطر آثاره الجانبية — تجنبه أثناء العلاج.',
+      );
+    }
+
+    return notes;
   }
 }

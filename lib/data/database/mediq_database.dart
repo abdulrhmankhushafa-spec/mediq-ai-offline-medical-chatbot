@@ -15,7 +15,7 @@ class MediqDatabase {
   Database? _db;
   Future<Database>? _initFuture;
   static const String _dbFileName = 'mediq_knowledge.db';
-  static const String _bundledKbSyncVersion = '1.8.4';
+  static const String _bundledKbSyncVersion = '2.0.0';
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -53,13 +53,32 @@ class MediqDatabase {
       await db.execute('PRAGMA synchronous = NORMAL');
     } catch (_) {}
 
-    // Safe schema migration: add extra_json column to messages for imagePath & labCards persistence
+    // Safe schema migration: add extra_json column, feedback_logs, llm_cache, and performance indexes
     try {
       final cols = await db.rawQuery('PRAGMA table_info(messages)');
       final hasExtraJson = cols.any((c) => c['name']?.toString() == 'extra_json');
       if (!hasExtraJson) {
         await db.execute('ALTER TABLE messages ADD COLUMN extra_json TEXT');
       }
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS feedback_logs (
+          id TEXT PRIMARY KEY,
+          query TEXT NOT NULL,
+          topic TEXT,
+          helpful INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS llm_cache (
+          cache_key TEXT PRIMARY KEY,
+          response TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_mk_category ON medical_knowledge(category)');
     } catch (_) {}
 
     // Auto-sync newly bundled KB records on APK upgrade without losing user chats!
@@ -231,7 +250,7 @@ class MediqDatabase {
       'عندي', 'لدي', 'يوجد', 'هناك', 'احس', 'أحس', 'اشعر', 'أشعر',
       'في', 'من', 'عن', 'على', 'الى', 'إلى', 'مع', 'او', 'أو', 'هذا', 'هذه',
       'تحليل', 'تحاليل', 'فحص', 'فحوص', 'فحوصات', 'دواء', 'علاج', 'اعراض',
-      'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level',
+      'what', 'is', 'are', 'the', 'of', 'for', 'how', 'much', 'normal', 'level', 'side', 'effects', 'effect', 'dosage', 'dose',
     };
 
     final rawTokens = normalizedQuery
@@ -263,7 +282,7 @@ class MediqDatabase {
     try {
       return await db.rawQuery('''
         SELECT mk.*, s.name AS source_name, s.document_title AS source_doc,
-               bm25(medical_knowledge_fts) AS fts_rank
+               bm25(medical_knowledge_fts, 0.0, 1.0, 10.0, 10.0, 5.0, 2.0, 1.0) AS fts_rank
         FROM medical_knowledge_fts
         JOIN medical_knowledge mk ON mk.id = medical_knowledge_fts.knowledge_id
         LEFT JOIN sources s ON mk.source_id = s.id
@@ -302,7 +321,15 @@ class MediqDatabase {
   Future<List<Map<String, dynamic>>> loadSavedConversations() async {
     final db = await database;
     final convs = await db.query('conversations', orderBy: 'updated_at DESC', limit: 30);
-    final allMsgs = await db.query('messages', orderBy: 'created_at ASC');
+    if (convs.isEmpty) return [];
+    final convIds = convs.map((c) => c['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
+    final placeholders = List.filled(convIds.length, '?').join(',');
+    final allMsgs = await db.query(
+      'messages',
+      where: 'conversation_id IN ($placeholders)',
+      whereArgs: convIds,
+      orderBy: 'created_at ASC',
+    );
     final msgsByConv = <String, List<Map<String, dynamic>>>{};
     for (final m in allMsgs) {
       final cid = m['conversation_id']?.toString() ?? '';
@@ -524,11 +551,88 @@ class MediqDatabase {
     });
   }
 
+  Future<Map<String, String>> getAllSettings() async {
+    final db = await database;
+    final rows = await db.query('settings');
+    final map = <String, String>{};
+    for (final r in rows) {
+      final k = r['key']?.toString();
+      final v = r['value']?.toString();
+      if (k != null && v != null) map[k] = v;
+    }
+    return map;
+  }
+
   Future<String?> getSetting(String key) async {
     final db = await database;
     final rows = await db.query('settings', where: 'key = ?', whereArgs: [key], limit: 1);
     if (rows.isEmpty) return null;
     return rows.first['value']?.toString();
+  }
+
+  Future<void> saveFeedback({
+    required String query,
+    required String topic,
+    required bool helpful,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.insert(
+      'feedback_logs',
+      {
+        'id': 'fb_${DateTime.now().millisecondsSinceEpoch}',
+        'query': query,
+        'topic': topic,
+        'helpful': helpful ? 1 : 0,
+        'created_at': now,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<String?> getCachedLlmResponse(String cacheKey) async {
+    try {
+      final db = await database;
+      final rows = await db.query(
+        'llm_cache',
+        where: 'cache_key = ?',
+        whereArgs: [cacheKey],
+        limit: 1,
+      );
+      if (rows.isEmpty) return null;
+      return rows.first['response']?.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setCachedLlmResponse(String cacheKey, String response) async {
+    try {
+      final db = await database;
+      await db.insert(
+        'llm_cache',
+        {
+          'cache_key': cacheKey,
+          'response': response,
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      // Keep cache bounded to 120 most recent entries
+      await db.rawDelete('''
+        DELETE FROM llm_cache WHERE cache_key NOT IN (
+          SELECT cache_key FROM llm_cache ORDER BY created_at DESC LIMIT 120
+        )
+      ''');
+    } catch (_) {}
+  }
+
+  Future<Map<String, int>> verifyIntegrity() async {
+    final db = await database;
+    final mk = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM medical_knowledge')) ?? 0;
+    final fts = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM medical_knowledge_fts')) ?? 0;
+    final emb = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM embeddings')) ?? 0;
+    return {'knowledge': mk, 'fts': fts, 'embeddings': emb};
   }
 
   Future<void> setSetting(String key, String value) async {

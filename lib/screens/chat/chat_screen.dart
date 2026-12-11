@@ -1268,7 +1268,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: Text(
-                        '${(data['engineMode']?.toString() == 'qwen2.5_3b_local') ? '🧠' : '⚡'} ${(((data['latencyMs'] as num?) ?? 0) / 1000.0).toStringAsFixed(2)}s',
+                        '${(data['engineMode']?.toString() == 'qwen2.5_3b_local' || data['engineMode']?.toString() == 'local_llm_active') ? '🧠' : '⚡'} ${(((data['latencyMs'] as num?) ?? 0) / 1000.0).toStringAsFixed(2)}s',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
@@ -1277,7 +1277,16 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
                   InkWell(
-                    onTap: () => setState(() => _feedbackByMsgId[data['id'].toString()] = 1),
+                    onTap: () {
+                      final msgId = data['id'].toString();
+                      setState(() => _feedbackByMsgId[msgId] = 1);
+                      appController.submitAnswerFeedback(
+                        messageId: msgId,
+                        query: data['question']?.toString() ?? '',
+                        topic: data['topic']?.toString() ?? '',
+                        isPositive: true,
+                      );
+                    },
                     borderRadius: BorderRadius.circular(14),
                     child: Padding(
                       padding: const EdgeInsets.all(4),
@@ -1291,7 +1300,16 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   InkWell(
-                    onTap: () => setState(() => _feedbackByMsgId[data['id'].toString()] = -1),
+                    onTap: () {
+                      final msgId = data['id'].toString();
+                      setState(() => _feedbackByMsgId[msgId] = -1);
+                      appController.submitAnswerFeedback(
+                        messageId: msgId,
+                        query: data['question']?.toString() ?? '',
+                        topic: data['topic']?.toString() ?? '',
+                        isPositive: false,
+                      );
+                    },
                     borderRadius: BorderRadius.circular(14),
                     child: Padding(
                       padding: const EdgeInsets.all(4),

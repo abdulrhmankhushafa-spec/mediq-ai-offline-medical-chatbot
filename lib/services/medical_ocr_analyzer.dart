@@ -1,3 +1,5 @@
+import 'health_profile_service.dart';
+
 /// محلل ومفسّر ذكي محلي لنتائج الفحوصات المخبرية والأدوية المستخلصة عبر OCR
 /// - يدعم 40+ فحصاً مخبرياً رقمياً (CBC، سكر، دهون، كلى، كبد، غدة، فيتامينات، أملاح، التهاب)
 /// - يدعم 14+ فحصاً نوعياً وسريعاً (جرثومة المعدة H. Pylori، ملاريا، تيفوئيد، ضنك، كبد B/C، حمل، بول، براز)
@@ -22,6 +24,28 @@ class OcrMedicalAnalysis {
       labFindings.isNotEmpty || qualitativeFindings.isNotEmpty || medications.isNotEmpty;
 
   List<Map<String, dynamic>> get labCardMaps => labFindings.map((f) => f.toMap()).toList();
+
+  static List<String> _decodePrescriptionShorthand(String text, {required bool inEnglish}) {
+    if (text.trim().isEmpty) return const [];
+    final hits = <String>[];
+    final checks = <List<dynamic>>[
+      [RegExp(r'\b(?:od|qd)\b', caseSensitive: false), 'OD / QD: مرة واحدة يومياً', 'OD / QD: Once daily'],
+      [RegExp(r'\b(?:bd|bid)\b', caseSensitive: false), 'BD / BID: مرتين يومياً (كل 12 ساعة)', 'BD / BID: Twice daily (every 12h)'],
+      [RegExp(r'\b(?:tds|tid)\b', caseSensitive: false), 'TDS / TID: ثلاث مرات يومياً (كل 8 ساعات)', 'TDS / TID: Three times daily (every 8h)'],
+      [RegExp(r'\bqid\b', caseSensitive: false), 'QID: أربع مرات يومياً (كل 6 ساعات)', 'QID: Four times daily (every 6h)'],
+      [RegExp(r'\bprn\b', caseSensitive: false), 'PRN: عند اللزوم فقط', 'PRN: As needed'],
+      [RegExp(r'\bac\b', caseSensitive: false), 'AC: قبل الأكل', 'AC: Before meals'],
+      [RegExp(r'\bpc\b', caseSensitive: false), 'PC: بعد الأكل', 'PC: After meals'],
+      [RegExp(r'\bhs\b', caseSensitive: false), 'HS: عند النوم', 'HS: At bedtime'],
+      [RegExp(r'\bstat\b', caseSensitive: false), 'STAT: جرعة فورية الآن', 'STAT: Immediately'],
+    ];
+    for (final c in checks) {
+      if ((c[0] as RegExp).hasMatch(text)) {
+        hits.add(inEnglish ? c[2] as String : c[1] as String);
+      }
+    }
+    return hits;
+  }
 
   /// صياغة تفسير سريري واضح ومنظم للمريض (وليس مجرد سرد للنص الخام)
   String formatStructuredSummary({required bool inEnglish}) {
@@ -93,6 +117,47 @@ class OcrMedicalAnalysis {
                 : '- **الفحوصات الطبيعية المطمئنة:** $names.',
           );
         }
+      }
+      // Cross-marker clinical patterns (CBC / Dengue / Renal / Liver)
+      final byName = {for (final f in labFindings) f.nameEn: f};
+      final patterns = <String>[];
+      final hb = byName['Hemoglobin (Hb)'];
+      final mcv = byName['MCV'];
+      final plt = byName['Platelets (PLT)'];
+      final wbc = byName['WBC'];
+      final cr = byName['Creatinine'];
+      final k = byName['Potassium (K)'];
+      if (hb != null && hb.status == 'low' && mcv != null && mcv.status == 'low') {
+        patterns.add(inEnglish
+            ? '🔎 **Clinical Pattern (Hb ↓ + MCV ↓):** Microcytic anemia pattern — most commonly **Iron Deficiency** or **Thalassemia trait** (check Serum Ferritin).'
+            : '🔎 **نمط سريري مشترك (انخفاض الهيموغلوبين + MCV):** يشير لفقر دم صغير الكريات، وأشيع أسبابه **نقص الحديد** أو **حامل الثلاسيميا** (يُفيد فحص الفيريتين).');
+      } else if (hb != null && hb.status == 'low' && mcv != null && mcv.status == 'high') {
+        patterns.add(inEnglish
+            ? '🔎 **Clinical Pattern (Hb ↓ + MCV ↑):** Macrocytic anemia pattern — evaluate **Vitamin B12** and **Folate**.'
+            : '🔎 **نمط سريري مشترك (انخفاض الهيموغلوبين + ارتفاع MCV):** يشير لفقر دم كبير الكريات، ويُنصح بفحص **فيتامين B12 وحمض الفوليك**.');
+      }
+      if (plt != null && plt.status == 'low' && wbc != null && wbc.status == 'low') {
+        patterns.add(inEnglish
+            ? '⚠️ **Clinical Pattern (PLT ↓ + WBC ↓):** Bicytopenia often seen in viral infections such as **Dengue Fever** — avoid Aspirin/NSAIDs and consult a doctor.'
+            : '⚠️ **نمط سريري مهم (انخفاض الصفائح + الكريات البيضاء):** يشيع في العدوى الفيروسية مثل **حمى الضنك** — تجنب الأسبرين والمسكنات (بروفين/فولتارين) وراجع الطبيب.');
+      }
+      if (cr != null && cr.status == 'high' && k != null && k.status == 'high') {
+        patterns.add(inEnglish
+            ? '🚨 **Urgent Renal Pattern (Creatinine ↑ + Potassium ↑):** High potassium with impaired kidney function requires **same-day medical evaluation**.'
+            : '🚨 **تنبيه كلوي عاجل (ارتفاع الكرياتينين + البوتاسيوم):** يتطلب **تقييماً طبياً عاجلاً اليوم** لتجنب اضطراب نظم القلب.');
+      }
+      for (final pat in patterns) {
+        sb.writeln(pat);
+      }
+      sb.writeln();
+    }
+
+    // Prescription Abbreviation Decoder when medications or Rx shorthand appear
+    final rxNotes = _decodePrescriptionShorthand(rawText, inEnglish: inEnglish);
+    if (rxNotes.isNotEmpty) {
+      sb.writeln(inEnglish ? '**Decoded Prescription Schedule:**' : '**فك رموز وتوقيت الوصفة الطبية:**');
+      for (final n in rxNotes) {
+        sb.writeln('- $n');
       }
       sb.writeln();
     }
@@ -534,6 +599,7 @@ class MedicalOcrAnalyzer {
     for (final spec in _labSpecs) {
       if (seenLabs.contains(spec.nameEn)) continue;
       for (final pat in spec.patterns) {
+        if (pat.length <= 2) continue; // Guard: short 1-2 char codes (k, na, ca, hb, tg) require Pass 1 delimiter/unit
         final rx = RegExp(
           '(?:^|[^a-z0-9])${RegExp.escape(pat)}(?![a-z0-9])(?:[^0-9]{0,24}[^a-z0-9])(\\d+(?:\\.\\d+)?)(?![a-z])',
           caseSensitive: false,
@@ -660,19 +726,48 @@ class MedicalOcrAnalyzer {
 
   static LabFinding _buildLabFinding(_LabSpec spec, double rawVal) {
     final val = _correctMissedDecimal(spec, rawVal);
-    final status = val < spec.min
+    double effMin = spec.min;
+    double effMax = spec.max;
+    final gender = HealthProfileService.instance.current.gender;
+    if (gender == 'female') {
+      if (spec.nameEn == 'Hemoglobin (Hb)') {
+        effMin = 12.0;
+        effMax = 16.0;
+      } else if (spec.nameEn == 'Creatinine') {
+        effMin = 0.6;
+        effMax = 1.1;
+      } else if (spec.nameEn == 'Ferritin') {
+        effMin = 15.0;
+        effMax = 150.0;
+      } else if (spec.nameEn == 'Uric Acid') {
+        effMin = 2.6;
+        effMax = 6.0;
+      }
+    } else if (gender == 'male') {
+      if (spec.nameEn == 'Hemoglobin (Hb)') {
+        effMin = 13.5;
+        effMax = 17.5;
+      } else if (spec.nameEn == 'Creatinine') {
+        effMin = 0.7;
+        effMax = 1.3;
+      } else if (spec.nameEn == 'Uric Acid') {
+        effMin = 3.5;
+        effMax = 7.2;
+      }
+    }
+    final status = val < effMin
         ? 'low'
-        : val > spec.max
+        : val > effMax
             ? 'high'
             : 'normal';
     return LabFinding(
       nameEn: spec.nameEn,
       nameAr: spec.nameAr,
       value: val,
-      min: spec.min,
-      max: spec.max,
+      min: effMin,
+      max: effMax,
       unit: spec.unit,
-      refRange: '${spec.min}–${spec.max} ${spec.unit}',
+      refRange: '$effMin–$effMax ${spec.unit}',
       status: status,
       lowMeaningAr: spec.lowAr,
       highMeaningAr: spec.highAr,

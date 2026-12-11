@@ -1,6 +1,6 @@
 /// أداة تطبيع النصوص العربية والإنجليزية الموحّدة في MEDIQ AI
 /// تعالج: الأرقام العربية-الهندية (٠-٩ -> 0-9)، التشكيل والتطويل، الهمزات (أ/إ/آ -> ا، ؤ -> و، ئ -> ي)،
-/// والتاء المربوطة (ة -> ه)، والألف المقصورة (ى -> ي)، وتوحيد التهجئة المعرّبة الشائعة لضمان اتساق كامل.
+/// والتاء المربوطة (ة -> ه)، والألف المقصورة (ى -> ي)، وتوحيد التهجئة المعرّبة والـ Arabizi الشائعة لضمان اتساق كامل.
 class ArabicNormalizer {
   static final RegExp _diacritics = RegExp(r'[\u064B-\u065F\u0670\u0640]');
   static final RegExp _nonWord = RegExp(r'[^\u0621-\u064Aa-zA-Z0-9\s]');
@@ -52,7 +52,7 @@ class ArabicNormalizer {
         .replaceAll(RegExp(r'(?:^|\s)(?:d|د)[\s\-]*3(?=$|\s|[؟?،,.])'), ' vitamin d ')
         .replaceAll(RegExp(r'\bcovid[\s\-]*19\b'), 'covid19')
         .replaceAll(RegExp(r'\bh[\.\s]*pylori\b'), 'helicobacter pylori');
-    // Unify common Arabic medical transliteration & regional brand variants
+    // Unify common Arabic medical transliteration, regional brand variants & Arabizi
     t = t
         .replaceAll('هيموجلوبين', 'هيموغلوبين')
         .replaceAll('غلوكوز', 'جلوكوز')
@@ -66,13 +66,30 @@ class ArabicNormalizer {
         .replaceAll('دكلوفيناك', 'ديكلوفيناك')
         .replaceAll('متفورمين', 'ميتفورمين')
         .replaceAll('اميبرازول', 'اوميبرازول')
+        .replaceAll('اوقمنتين', 'اوجمنتين')
+        .replaceAll('كلافكس', 'كلافوكس')
+        .replaceAll('نيكسيم', 'نيكسيوم')
+        .replaceAll('كونكر', 'كونكور')
+        .replaceAll('زيرتيك', 'زيرتك')
         // Common mobile keyboard typos in Arabic medical queries
         .replaceAll('ظغط', 'ضغط')
         .replaceAll('مغض', 'مغص')
         .replaceAll('سكرى', 'سكري')
         .replaceAll('حراراه', 'حراره')
-        .replaceAll(RegExp(r'(?:^|\s)صدع(?=$|\s)'), ' صداع ');
+        .replaceAll('سخونيه', 'سخونه')
+        .replaceAll('تعبانه', 'تعب')
+        .replaceAll('مصدع', 'صداع');
+    // Strip punctuation FIRST so word-boundary replacements (e.g. "صدع؟") match cleanly
     t = t.replaceAll(_nonWord, ' ');
+    t = t.replaceAll(_multiSpace, ' ').trim();
+    t = t
+        .replaceAll(RegExp(r'(?:^|\s)صدع(?=$|\s)'), ' صداع ')
+        .replaceAll(RegExp(r'(?:^|\s)suda3(?=$|\s)'), ' صداع ')
+        .replaceAll(RegExp(r'(?:^|\s)su3al(?=$|\s)'), ' سعال ')
+        .replaceAll(RegExp(r'(?:^|\s)daght(?=$|\s)'), ' ضغط ')
+        .replaceAll(RegExp(r'(?:^|\s)sukar(?=$|\s)'), ' سكري ')
+        .replaceAll(RegExp(r'(?:^|\s)ishal(?=$|\s)'), ' اسهال ')
+        .replaceAll(RegExp(r'(?:^|\s)harara(?=$|\s)'), ' حراره ');
     return t.replaceAll(_multiSpace, ' ').trim();
   }
 
@@ -101,5 +118,19 @@ class ArabicNormalizer {
       RegExp(r'(\d),(\d)'),
       (m) => '${m.group(1)}.${m.group(2)}',
     );
+  }
+
+  /// منع انقلاب رموز < و > بصرياً داخل النصوص العربية (RTL)
+  static String sanitizeRtlMath(String input) {
+    if (input.isEmpty || !RegExp(r'[\u0600-\u06FF]').hasMatch(input)) {
+      return input;
+    }
+    return input
+        .replaceAllMapped(RegExp(r'≤\s*(\d+(?:\.\d+)?)'), (m) => '${m.group(1)} أو أقل')
+        .replaceAllMapped(RegExp(r'≥\s*(\d+(?:\.\d+)?)'), (m) => '${m.group(1)} أو أكثر')
+        .replaceAllMapped(RegExp(r'<=\s*(\d+(?:\.\d+)?)'), (m) => '${m.group(1)} أو أقل')
+        .replaceAllMapped(RegExp(r'>=\s*(\d+(?:\.\d+)?)'), (m) => '${m.group(1)} أو أكثر')
+        .replaceAllMapped(RegExp(r'<\s*(\d+(?:\.\d+)?)'), (m) => 'أقل من ${m.group(1)}')
+        .replaceAllMapped(RegExp(r'>\s*(\d+(?:\.\d+)?)'), (m) => 'أكثر من ${m.group(1)}');
   }
 }
