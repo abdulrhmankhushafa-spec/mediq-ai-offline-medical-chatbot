@@ -11,6 +11,7 @@ import 'package:mediq_ai/services/local_auth_service.dart';
 import 'package:mediq_ai/services/medical_safety_layer.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
