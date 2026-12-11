@@ -20,15 +20,18 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   late int _navIndex;
   Map<String, dynamic>? _activeChatData;
+  DateTime? _backgroundedAt;
+  int _toolsInitialTab = 0;
 
   static const List<int> _bottomTabToPage = [2, 1, 3, 4, 5];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _navIndex = widget.initialIndex;
     _activeChatData = {
       'id': 'new',
@@ -39,6 +42,27 @@ class _MainShellState extends State<MainShell> {
       'bullets': <String>[],
       'footer': '',
     };
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _backgroundedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final mins = appController.autoLockMinutes;
+      if (appController.localLockEnabled && mins > 0 && _backgroundedAt != null) {
+        if (DateTime.now().difference(_backgroundedAt!).inMinutes >= mins) {
+          appController.lockApp();
+        }
+      }
+      _backgroundedAt = null;
+    }
   }
 
   void _openSpecificChat(Map<String, dynamic> chat) {
@@ -113,6 +137,7 @@ class _MainShellState extends State<MainShell> {
           ),
           MedicalToolsScreen(
             embedded: true,
+            initialTab: _toolsInitialTab,
             onOpenDrawer: _openDrawer,
             onAskAi: (q) => _startNewChat(q),
           ),
@@ -137,6 +162,10 @@ class _MainShellState extends State<MainShell> {
                     selectedIndex: _navIndex,
                     onNewChat: () => _startNewChat(),
                     onSelectNav: (idx) => setState(() => _navIndex = idx),
+                    onOpenToolsTab: (tabIdx) => setState(() {
+                      _toolsInitialTab = tabIdx;
+                      _navIndex = 3;
+                    }),
                     onSelectChat: _openSpecificChat,
                   ),
                 ),
@@ -178,6 +207,13 @@ class _MainShellState extends State<MainShell> {
               onSelectNav: (idx) {
                 Navigator.pop(context);
                 setState(() => _navIndex = idx);
+              },
+              onOpenToolsTab: (tabIdx) {
+                Navigator.pop(context);
+                setState(() {
+                  _toolsInitialTab = tabIdx;
+                  _navIndex = 3;
+                });
               },
               onSelectChat: (chat) {
                 Navigator.pop(context);

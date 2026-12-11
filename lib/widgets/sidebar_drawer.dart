@@ -8,6 +8,7 @@ class SidebarDrawer extends StatelessWidget {
   final int selectedIndex;
   final VoidCallback onNewChat;
   final Function(int) onSelectNav;
+  final Function(int)? onOpenToolsTab;
   final Function(Map<String, dynamic>) onSelectChat;
 
   const SidebarDrawer({
@@ -15,6 +16,7 @@ class SidebarDrawer extends StatelessWidget {
     required this.selectedIndex,
     required this.onNewChat,
     required this.onSelectNav,
+    this.onOpenToolsTab,
     required this.onSelectChat,
   });
 
@@ -146,10 +148,28 @@ class SidebarDrawer extends StatelessWidget {
                       },
                     ),
                     _navItem(
+                      icon: Icons.timeline_rounded,
+                      title: AppStrings.t('الملف الصحي والسجل الزمني', 'Health Record & Timeline'),
+                      active: false,
+                      onTap: () => onOpenToolsTab != null ? onOpenToolsTab!(6) : onSelectNav(3),
+                    ),
+                    _navItem(
+                      icon: Icons.medication_rounded,
+                      title: AppStrings.t('إدارة الأدوية والذكاء الدوائي', 'Medication & Drug Intelligence'),
+                      active: false,
+                      onTap: () => onOpenToolsTab != null ? onOpenToolsTab!(1) : onSelectNav(3),
+                    ),
+                    _navItem(
+                      icon: Icons.biotech_rounded,
+                      title: AppStrings.t('التحاليل والتقارير الذكية', 'Smart Labs & Reports'),
+                      active: false,
+                      onTap: () => onOpenToolsTab != null ? onOpenToolsTab!(7) : onSelectNav(3),
+                    ),
+                    _navItem(
                       icon: Icons.calculate_outlined,
-                      title: AppStrings.t('الحاسبات والأدوات الطبية', 'Medical Calculators'),
+                      title: AppStrings.t('الحاسبات وفحص الأعراض', 'Symptom Triage & Tools'),
                       active: selectedIndex == 3,
-                      onTap: () => onSelectNav(3),
+                      onTap: () => onOpenToolsTab != null ? onOpenToolsTab!(0) : onSelectNav(3),
                     ),
                     _navItem(
                       icon: Icons.school_outlined,

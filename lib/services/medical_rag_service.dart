@@ -18,6 +18,15 @@ import 'hybrid_rag_engine.dart';
 import 'local_llm_service.dart';
 import 'medical_ocr_analyzer.dart';
 import 'medical_safety_layer.dart';
+import 'age_aware_medical_education_service.dart';
+import 'clinical_triage_engine.dart';
+import 'drug_safety_intelligence_service.dart';
+import 'health_monitoring_service.dart';
+import 'longitudinal_health_record_service.dart';
+import 'medical_document_security_guard.dart';
+import 'medical_memory_manager.dart';
+import 'medical_response_guard.dart';
+import 'offline_security_privacy_service.dart';
 
 /// منسق الذكاء الطبي (MEDIQ AI Pipeline v1.4 — الحل النهائي للسرعة والدقة)
 /// - إجابات فورية (< 50ms) وواضحة ومنطقية بأسلوب Gemini عبر محرك التركيب السريري متعدد الأعراض
@@ -1024,10 +1033,18 @@ class MedicalRagService {
       }
     }
 
-    // 2. تحليل وتفسير صورة فحص مخبري أو دواء (إذا أُرسلت صورة)
+    // 2. فحص أمان المستندات (MedicalDocumentSecurityGuard) ثم تحليل OCR
     OcrMedicalAnalysis? ocrAnalysis;
+    String? sanitizedOcrText;
     if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
-      ocrAnalysis = MedicalOcrAnalyzer.analyze(ocrRawText);
+      final docScan = MedicalDocumentSecurityGuard.scanAndSanitize(ocrRawText);
+      sanitizedOcrText = docScan.sanitizedText;
+      ocrAnalysis = MedicalOcrAnalyzer.analyze(sanitizedOcrText);
+      OfflineSecurityPrivacyService.instance.recordAuditEvent(
+        eventCode: docScan.hadInjectionAttempt ? 'ocr_injection_blocked' : 'ocr_document_scanned',
+        module: 'document_security',
+        allowed: true,
+      );
     }
 
     // 3. فحص الملف الصحي الشخصي + التداخلات الدوائية التلقائية
@@ -1070,9 +1087,27 @@ class MedicalRagService {
     final syndromeIntro = ocrAnalysis == null ? _synthesizeSyndromeIntro(normalizedQuery, isEn) : null;
     final inlineVitalNote = ocrAnalysis == null ? _interpretStandaloneVitalQuery(query, isEn) : null;
     final duplicateDrugWarnings = DrugInteractionService.findDuplicateActiveIngredients(
-      ocrRawText != null ? '$query\n$ocrRawText' : query,
+      sanitizedOcrText != null ? '$query\n$sanitizedOcrText' : query,
       inEnglish: isEn,
     );
+    final rawMentionedTokens = combinedForChecks
+        .split(RegExp(r'[\s،,+؛;\n]+'))
+        .where((w) => w.trim().length >= 3)
+        .toList();
+    final drugIntel = DrugSafetyIntelligenceService.evaluateRegimen(
+      drugNames: rawMentionedTokens,
+      profile: PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile
+          ? profile
+          : null,
+      inEnglish: isEn,
+    );
+    if (drugIntel.therapeuticClassDuplicates.isNotEmpty) {
+      for (final cd in drugIntel.therapeuticClassDuplicates) {
+        if (!duplicateDrugWarnings.contains(cd)) {
+          duplicateDrugWarnings.add(cd);
+        }
+      }
+    }
     final specialPopWarnings = DrugInteractionService.checkSpecialPopulationWarnings(
       query,
       inEnglish: isEn,
@@ -1215,7 +1250,7 @@ class MedicalRagService {
 
     String? llmAnswer;
     String engineMode = hasInstantVerifiedAnswer ? 'clinical_rag_instant' : 'hybrid_rag_grounded';
-    final targetMaxTokens = isDetailed ? 140 : 90;
+    final targetMaxTokens = isDetailed ? 130 : 75;
 
     if (shouldInvokeLocalLlm) {
       // Persistent SQLite LLM Cache check (< 5ms on repeat questions!)
@@ -1258,6 +1293,17 @@ class MedicalRagService {
       final modeProfileNote = PersonalHealthProfileService.instance.buildModeAwarePromptContext(inEnglish: isEn);
       if (modeProfileNote.isNotEmpty) {
         userBuf.writeln(modeProfileNote);
+      }
+      final allowPersonalContext =
+          PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile &&
+              PersonalHealthProfileService.instance.current.allowUseInChat;
+      final timelineNote = LongitudinalHealthRecordService.instance.buildAuthorizedChatContext(
+        userConsented: allowPersonalContext,
+        inEnglish: isEn,
+        maxItems: 3,
+      );
+      if (timelineNote.isNotEmpty) {
+        userBuf.writeln(timelineNote);
       } else if (PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile) {
         final profileLine = profile.compactPromptNote(inEnglish: isEn);
         if (profileLine.isNotEmpty) {
@@ -1283,7 +1329,8 @@ class MedicalRagService {
         );
         if (primary != null) {
           final cleanContent = primary.content.replaceAll(RegExp(r'\s+'), ' ').trim();
-          final hint = cleanContent.length > 260 ? '${cleanContent.substring(0, 260)}...' : cleanContent;
+          final hintCap = isDetailed ? 240 : 185;
+          final hint = cleanContent.length > hintCap ? '${cleanContent.substring(0, hintCap)}...' : cleanContent;
           userBuf.writeln('${isEn ? "Approved Verified Context" : "سجل طبي موثق ومقبول"} (${primary.title}): $hint');
         }
         if (currentNegated.isNotEmpty) {
@@ -1308,7 +1355,7 @@ class MedicalRagService {
               ? const []
               : (history.length > 4 ? history.sublist(history.length - 4) : history),
           maxTokens: targetMaxTokens,
-          temperature: 0.2,
+          temperature: 0.12,
         )) {
           sb.write(token);
           if (onStreamUpdate != null) {
@@ -1320,7 +1367,7 @@ class MedicalRagService {
                 token.contains('،') ||
                 token.contains(':');
             // Smooth phrase/word-buffered UI updates instead of per-character stutter
-            if ((delta >= 120 && isBoundary) || delta >= 260) {
+            if ((delta >= 90 && isBoundary) || delta >= 190) {
               lastEmitMs = elapsed;
               final cleanPartial = MedicalSafetyLayer.sanitizeGeneratedOutput(sb.toString());
               if (cleanPartial.isNotEmpty) {
@@ -1551,6 +1598,66 @@ class MedicalRagService {
       isEn: isEn,
     );
 
+    // Stage 1 & 5: Unified Clinical Response Guard + 3-Layer Memory + Age-Aware Caution
+    final allowPersonalNow =
+        PersonalHealthProfileService.instance.operatingMode == MediqOperatingMode.healthProfile &&
+            PersonalHealthProfileService.instance.current.allowUseInChat;
+    if (preservedTopic.isNotEmpty) {
+      MedicalMemoryManager.instance.putSessionFact('active_topic', preservedTopic);
+    }
+    final guardResult = MedicalResponseGuard.inspectBeforeDisplay(
+      query: query,
+      draftAnswer: finalAnswerText,
+      retrievedChunks: searchRes.chunks,
+      inEnglish: isEn,
+      recentVitals: HealthMonitoringService.instance.readings,
+      profile: allowPersonalNow ? profile : null,
+      userLabFindings: (ocrAnalysis?.labFindings ?? const [])
+          .map((e) => (name: e.nameEn, status: e.status))
+          .toList(),
+      userNegatedSymptoms: currentNegated,
+      timelineEntries: allowPersonalNow ? LongitudinalHealthRecordService.instance.timeline : const [],
+    );
+
+    var guardedAnswerText = guardResult.finalAnswer;
+    if (allowPersonalNow) {
+      final audience = AgeAwareMedicalEducationService.resolveAudience(profile: profile);
+      if (audience == PatientAgeAudience.pediatric ||
+          audience == PatientAgeAudience.pregnant ||
+          audience == PatientAgeAudience.olderAdult) {
+        final ageGuide = AgeAwareMedicalEducationService.buildGuidance(audience);
+        final prefix = isEn ? ageGuide.safetyPrefixEn : ageGuide.safetyPrefixAr;
+        if (!guardedAnswerText.contains(prefix)) {
+          guardedAnswerText = '$guardedAnswerText\n\n$prefix';
+        }
+      }
+    }
+    if (guardResult.triage.urgency == TriageUrgencyLevel.emergency) {
+      final emGuide = isEn ? guardResult.triage.actionGuidanceEn : guardResult.triage.actionGuidanceAr;
+      if (!guardedAnswerText.contains(emGuide)) {
+        guardedAnswerText = '$emGuide\n\n$guardedAnswerText';
+      }
+    }
+
+    final effectiveTriageLevel = switch (guardResult.triage.urgency) {
+      TriageUrgencyLevel.emergency => 'urgent',
+      TriageUrgencyLevel.urgentMedicalReview => 'urgent',
+      TriageUrgencyLevel.promptAppointment => 'soon',
+      TriageUrgencyLevel.generalEducationAndMonitoring => triageInfo['level']!,
+    };
+    final effectiveTriageLabel = switch (guardResult.triage.urgency) {
+      TriageUrgencyLevel.emergency => isEn ? 'Emergency — Immediate ER' : '🚨 طوارئ فورية',
+      TriageUrgencyLevel.urgentMedicalReview => isEn ? 'Urgent Same-Day Review' : '⚠️ مراجعة طبية عاجلة اليوم',
+      TriageUrgencyLevel.promptAppointment => isEn ? 'Prompt Appointment (24–72h)' : '📅 موعد طبي قريب',
+      TriageUrgencyLevel.generalEducationAndMonitoring => triageInfo['label']!,
+    };
+
+    OfflineSecurityPrivacyService.instance.recordAuditEvent(
+      eventCode: guardResult.abstainedForSafety ? 'response_guard_abstained' : 'response_guard_approved',
+      module: 'clinical_safety',
+      allowed: guardResult.approved,
+    );
+
     final result = {
       'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
       'category': category,
@@ -1567,15 +1674,17 @@ class MedicalRagService {
       'imagePath': imagePath ?? '',
       'labCards': ocrAnalysis?.labCardMaps ?? const <Map<String, dynamic>>[],
       'suggestedFollowUps': effectiveFollowUps,
-      'answerText': finalAnswerText,
-      'answerIntro': finalAnswerText,
+      'answerText': guardedAnswerText,
+      'answerIntro': guardedAnswerText,
       'bullets': <String>[],
       'importantNote': '',
       'footer': '',
       'engineMode': engineMode,
       'latencyMs': totalSw.elapsedMilliseconds,
-      'triageLevel': triageInfo['level']!,
-      'triageLabel': triageInfo['label']!,
+      'triageLevel': effectiveTriageLevel,
+      'triageLabel': effectiveTriageLabel,
+      'clinicalVerified': guardResult.approved,
+      'independentSourcesCount': guardResult.evidenceReport.independentSourceCount,
       'groundingLabel': groundingLabel,
       'negatedTerms': currentNegated,
     };

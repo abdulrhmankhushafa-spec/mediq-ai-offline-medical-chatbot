@@ -14,6 +14,9 @@ import '../services/knowledge_update_service.dart';
 import '../services/lab_trend_service.dart';
 import '../services/local_auth_service.dart';
 import '../services/local_llm_service.dart';
+import '../services/longitudinal_health_record_service.dart';
+import '../services/model_orchestration_service.dart';
+import '../services/offline_security_privacy_service.dart';
 import '../services/medical_rag_service.dart';
 import '../services/semantic_embedder_service.dart';
 
@@ -31,6 +34,7 @@ class AppController extends ChangeNotifier {
   bool isOfflineReady = true;
   bool localLockEnabled = false;
   bool isAppUnlocked = true;
+  int autoLockMinutes = 0; // 0 = off, 1, 5, 15 minutes
 
   String knowledgeVersion = '2026.3';
   int knowledgeRecordsCount = 659;
@@ -175,6 +179,25 @@ class AppController extends ChangeNotifier {
         chats.addAll(savedChats);
       } else {
         chats.addAll(InitialMedicalData.defaultChats);
+      }
+
+      // Load v4.0.0 single-active-model selection, auto-lock timeout & longitudinal health record
+      final savedActiveModel = settings['active_local_model'];
+      if (savedActiveModel == ActiveLocalModelSelection.qwen3_1_7b.name) {
+        ModelOrchestrationService.instance
+            .selectSingleActiveModel(ActiveLocalModelSelection.qwen3_1_7b);
+      } else {
+        ModelOrchestrationService.instance
+            .selectSingleActiveModel(ActiveLocalModelSelection.qwen25_3b);
+      }
+      autoLockMinutes = int.tryParse(settings['auto_lock_minutes'] ?? '0') ?? 0;
+      final savedTimeline = settings['longitudinal_health_record_json'];
+      if (savedTimeline != null && savedTimeline.trim().isNotEmpty) {
+        try {
+          LongitudinalHealthRecordService.instance.importJson(
+            jsonDecode(savedTimeline) as List,
+          );
+        } catch (_) {}
       }
 
       LocalLlmService.instance.detectOnlyOnStartup();
@@ -424,6 +447,23 @@ class AppController extends ChangeNotifier {
 
   void unlockApp() {
     isAppUnlocked = true;
+    OfflineSecurityPrivacyService.instance.recordAuditEvent(
+      eventCode: 'app_unlocked',
+      module: 'app_lock',
+      allowed: true,
+    );
+    notifyListeners();
+  }
+
+  void lockApp() {
+    if (!localLockEnabled) return;
+    isAppUnlocked = false;
+    OfflineSecurityPrivacyService.instance.wipeSensitiveSessionTempData();
+    OfflineSecurityPrivacyService.instance.recordAuditEvent(
+      eventCode: 'app_auto_locked',
+      module: 'app_lock',
+      allowed: true,
+    );
     notifyListeners();
   }
 
@@ -619,6 +659,29 @@ class AppController extends ChangeNotifier {
       );
     }
     return alerts;
+  }
+
+  /// النموذج المحلي الوحيد النشط حالياً (Qwen 2.5 3B أو Qwen3 1.7B)
+  ActiveLocalModelSelection get selectedLocalModel =>
+      ModelOrchestrationService.instance.selectedModel;
+
+  Future<void> setSelectedLocalModel(ActiveLocalModelSelection model) async {
+    await LocalLlmService.instance.switchActiveModel(model);
+    notifyListeners();
+  }
+
+  Future<void> setAutoLockMinutes(int minutes) async {
+    autoLockMinutes = minutes.clamp(0, 60);
+    await MediqDatabase.instance.setSetting('auto_lock_minutes', '$autoLockMinutes');
+    notifyListeners();
+  }
+
+  Future<void> persistLongitudinalHealthRecord() async {
+    await MediqDatabase.instance.setSetting(
+      'longitudinal_health_record_json',
+      jsonEncode(LongitudinalHealthRecordService.instance.exportJson()),
+    );
+    notifyListeners();
   }
 }
 

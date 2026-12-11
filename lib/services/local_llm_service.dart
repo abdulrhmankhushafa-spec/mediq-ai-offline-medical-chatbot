@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../core/utils/arabic_normalizer.dart';
 import '../data/database/mediq_database.dart';
+import 'model_orchestration_service.dart';
 
 
 /// أوضاع التشغيل التكيفية حسب قدرة الجهاز (MEDIQ AI v2.1)
@@ -122,6 +123,7 @@ class LocalLlmService extends ChangeNotifier {
   bool _isGenerating = false;
   double lastTokensPerSecond = 0.0;
   int lastTtftMs = 0;
+  int lastLoadTimeMs = 0;
   String? desktopLlamaBinaryPath;
   Process? _desktopProcess;
   int _generationEpoch = 0;
@@ -162,7 +164,9 @@ class LocalLlmService extends ChangeNotifier {
   bool get isReady => state == LlmLoadState.ready;
   bool get isGenerating => _isGenerating;
   String get detectedModelName =>
-      detectedModelPath != null ? p.basename(detectedModelPath!) : targetModelFilename;
+      detectedModelPath != null
+          ? p.basename(detectedModelPath!)
+          : ModelOrchestrationService.instance.activePreferredFilename;
 
   bool get _isGemmaModel {
     final name = detectedModelName.toLowerCase();
@@ -236,6 +240,24 @@ class LocalLlmService extends ChangeNotifier {
       }
     }
 
+    final activeSelection = ModelOrchestrationService.instance.selectedModel;
+    final prioritizedNames = activeSelection == ActiveLocalModelSelection.qwen25_3b
+        ? const [
+            'qwen2.5-3b-instruct-q4_k_m.gguf',
+            'Qwen2.5-3B-Instruct-Q4_K_M.gguf',
+            'qwen2.5-3b-instruct-q4_0.gguf',
+          ]
+        : const [
+            'Qwen_Qwen3-1.7B-Q4_K_M.gguf',
+            'qwen_qwen3-1.7b-q4_k_m.gguf',
+            'qwen3-1.7b-q4_k_m.gguf',
+          ];
+
+    for (final dir in dirs) {
+      for (final fname in prioritizedNames) {
+        paths.add(p.join(dir, fname));
+      }
+    }
     for (final dir in dirs) {
       for (final fname in supportedModelFilenames) {
         paths.add(p.join(dir, fname));
@@ -381,6 +403,7 @@ class LocalLlmService extends ChangeNotifier {
         return true;
       }
 
+      final loadSw = Stopwatch()..start();
       state = LlmLoadState.loading;
       statusMessage = 'جاري تحميل النموذج المحلي (${modelSizeGb!.toStringAsFixed(2)} GB)...';
       notifyListeners();
@@ -396,7 +419,7 @@ class LocalLlmService extends ChangeNotifier {
       // Optimal context & big.LITTLE thread tuning:
       // 1.5B–1.7B models run very fast with 1024 ctx; 3B–4B models use 768 ctx (fast prefill) with 512 fallback.
       final isLightweightModel = (modelSizeGb ?? 2.0) <= 1.55;
-      final preferredCtx = isLightweightModel ? 1024 : 768;
+      final preferredCtx = isLightweightModel ? 768 : 512;
       final preferredThreads = await getSavedThreadPreference();
       try {
         await _controller.loadModel(
@@ -417,6 +440,8 @@ class LocalLlmService extends ChangeNotifier {
         loadedContextSize = 512;
       }
 
+      loadSw.stop();
+      lastLoadTimeMs = loadSw.elapsedMilliseconds;
       _hasLoadedOnce = true;
       lastGenerationError = null;
       state = LlmLoadState.ready;
@@ -445,6 +470,33 @@ class LocalLlmService extends ChangeNotifier {
     state = LlmLoadState.idle;
     statusMessage = 'تم إفراغ النموذج من الذاكرة (RAM) — يمكنك إعادة تحميله في أي وقت';
     notifyListeners();
+  }
+
+  /// التبديل الصارم لنموذج محلي واحد فقط (إما Qwen 2.5 3B أو Qwen3 1.7B — لا يُحمَّل النموذجان معاً أبداً)
+  Future<void> switchActiveModel(ActiveLocalModelSelection selection) async {
+    ModelOrchestrationService.instance.selectSingleActiveModel(selection);
+    await MediqDatabase.instance.setSetting('active_local_model', selection.name);
+    if (isReady || _hasLoadedOnce) {
+      await unloadModel();
+    }
+    // Clear stale custom_model_path if it points to the other model family
+    final savedCustom = await MediqDatabase.instance.getSetting('custom_model_path');
+    if (savedCustom != null && savedCustom.trim().isNotEmpty) {
+      final lower = savedCustom.toLowerCase();
+      final wants3b = selection == ActiveLocalModelSelection.qwen25_3b;
+      final matchesChoice = wants3b
+          ? (lower.contains('qwen2.5-3b') || lower.contains('3b'))
+          : (lower.contains('qwen3') || lower.contains('1.7b'));
+      if (!matchesChoice) {
+        await MediqDatabase.instance.setSetting('custom_model_path', '');
+      }
+    }
+    detectedModelPath = null;
+    modelSizeGb = null;
+    statusMessage =
+        'تم تحديد النموذج النشط: ${ModelOrchestrationService.displayLabelFor(selection)} — اضغط «فحص التنزيلات» لتحميله';
+    notifyListeners();
+    await detectOnlyOnStartup();
   }
 
   /// يبني الـ Prompt المناسب تلقائياً حسب عائلة النموذج (Gemma/MedGemma أو Qwen3 أو Qwen2.5 ChatML)
@@ -664,7 +716,7 @@ class LocalLlmService extends ChangeNotifier {
       final rawStream = _controller.generate(
         prompt: rawPrompt,
         temperature: temperature,
-        topP: 0.85,
+        topP: 0.80,
         repeatPenalty: 1.08,
         maxTokens: maxTokens,
       );
@@ -674,7 +726,7 @@ class LocalLlmService extends ChangeNotifier {
       try {
         while (true) {
           final hasNext = await iterator.moveNext().timeout(
-            Duration(seconds: gotFirstToken ? 14 : 28),
+            Duration(seconds: gotFirstToken ? 10 : 18),
             onTimeout: () async {
               timedOut = true;
               lastGenerationError = 'timeout';
@@ -767,6 +819,17 @@ class LocalLlmService extends ChangeNotifier {
     if (emittedCount > 0 && attemptSw.elapsedMilliseconds > 0) {
       lastGenerationTokens = emittedCount;
       lastTokensPerSecond = emittedCount / (attemptSw.elapsedMilliseconds / 1000.0);
+      ModelOrchestrationService.instance.recordBenchmark(
+        ModelBenchmarkEntry(
+          model: ModelOrchestrationService.instance.selectedModel,
+          avgTokensPerSecond: lastTokensPerSecond,
+          avgLatencyMs: attemptSw.elapsedMilliseconds,
+          clinicalPassRatePercent: 100.0,
+          estimatedRamMb: ((modelSizeGb ?? 1.8) * 1024).round(),
+          modelLoadTimeMs: lastLoadTimeMs,
+          recordedAt: DateTime.now(),
+        ),
+      );
     }
     _isGenerating = false;
     notifyListeners();

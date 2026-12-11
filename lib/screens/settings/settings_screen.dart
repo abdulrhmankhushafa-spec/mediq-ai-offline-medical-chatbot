@@ -10,6 +10,10 @@ import '../../services/hybrid_rag_engine.dart';
 import '../../services/local_llm_service.dart';
 import '../../services/medical_rag_service.dart';
 import '../../services/medical_knowledge_governance_service.dart';
+import '../../services/medical_knowledge_quality_auditor.dart';
+import '../../services/model_orchestration_service.dart';
+import '../../services/medical_memory_manager.dart';
+import '../../services/offline_security_privacy_service.dart';
 import '../../services/medical_quality_evaluation_service.dart';
 import '../../services/personal_health_profile_service.dart';
 import '../../widgets/mediq_common_widgets.dart';
@@ -138,6 +142,20 @@ class SettingsScreen extends StatelessWidget {
               ),
               _tile(
                 context,
+                Icons.timer_outlined,
+                AppStrings.t('القفل التلقائي عند الخمول', 'Auto-Lock Timeout'),
+                appController.autoLockMinutes == 0
+                    ? AppStrings.t('إيقاف', 'Off')
+                    : AppStrings.t('${appController.autoLockMinutes} دقيقة', '${appController.autoLockMinutes} min'),
+                () async {
+                  const options = [0, 1, 5, 15];
+                  final idx = options.indexOf(appController.autoLockMinutes);
+                  final next = options[(idx + 1) % options.length];
+                  await appController.setAutoLockMinutes(next);
+                },
+              ),
+              _tile(
+                context,
                 Icons.enhanced_encryption_outlined,
                 AppStrings.t('نسخ احتياطي محلي مشفر (.mediqbak)', 'Encrypted Local Backup (.mediqbak)'),
                 AppStrings.t('تصدير مشفر', 'Export'),
@@ -188,6 +206,151 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     );
                   }
+                },
+              ),
+              _tile(
+                context,
+                Icons.verified_user_outlined,
+                AppStrings.t('اختبار استعادة النسخ الاحتياطي المشفر', 'Backup Recovery Verification Test'),
+                AppStrings.t('اختبار', 'Verify'),
+                () {
+                  final ok = OfflineSecurityPrivacyService.instance.verifyBackupRecoveryRoundTrip(
+                    samplePayloadJson: '{"app":"MEDIQ AI","version":"4.0.0","verified":true}',
+                    passphrase: 'MediqSelfTest2026!',
+                  );
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        ok
+                            ? AppStrings.t('اختبار التشفير والاستعادة ناجح 100% ✓', 'Encrypted backup recovery test passed 100% ✓')
+                            : AppStrings.t('فشل اختبار الاستعادة', 'Backup recovery test failed'),
+                      ),
+                      backgroundColor: ok ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                    ),
+                  );
+                },
+              ),
+              _tile(
+                context,
+                Icons.policy_outlined,
+                AppStrings.t('صلاحيات وصول الخدمات وسجل التدقيق الآمن', 'Data Permissions & PHI-Free Audit Log'),
+                '${OfflineSecurityPrivacyService.instance.auditLog.length}',
+                () {
+                  final sec = OfflineSecurityPrivacyService.instance;
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => StatefulBuilder(
+                      builder: (ctx, setDlg) => AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                        title: Text(AppStrings.t('الصلاحيات وسجل التدقيق', 'Permissions & Audit Log')),
+                        content: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final scope in DataPermissionScope.values)
+                                SwitchListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(scope.name, style: const TextStyle(fontSize: 12)),
+                                  value: sec.hasPermission(scope),
+                                  onChanged: (v) {
+                                    sec.setPermission(scope, v);
+                                    setDlg(() {});
+                                  },
+                                ),
+                              const SizedBox(height: 8),
+                              Text(
+                                AppStrings.t('آخر أحداث التدقيق (دون بيانات صحية):', 'Recent Audit Events (PHI-Free):'),
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
+                              const SizedBox(height: 4),
+                              for (final ev in sec.auditLog.reversed.take(6))
+                                Text(
+                                  '• [${ev.module}] ${ev.eventCode} (${ev.allowed ? "✓" : "✕"})',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                            ],
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: Text(AppStrings.t('إغلاق', 'Close')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              _tile(
+                context,
+                Icons.psychology_alt_outlined,
+                AppStrings.t('بوابة الذاكرة الطبية (موافقة الترقية)', 'Medical Memory Promotion Gate'),
+                '${MedicalMemoryManager.instance.sessionMemory.length}',
+                () {
+                  final mem = MedicalMemoryManager.instance;
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => StatefulBuilder(
+                      builder: (ctx, setDlg) => AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                        title: Text(AppStrings.t('الذاكرة ثلاثية الطبقات', '3-Layer Medical Memory')),
+                        content: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                AppStrings.t(
+                                  'لا تُنقل أي معلومة من ذاكرة المحادثة إلى الملف الصحي إلا بموافقتك الصريحة:',
+                                  'No session fact is promoted to your Personal Health Profile without explicit approval:',
+                                ),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              const SizedBox(height: 8),
+                              if (mem.sessionMemory.isEmpty)
+                                Text(
+                                  AppStrings.t('لا توجد عناصر مؤقتة في ذاكرة الجلسة حالياً.', 'No pending session memory facts.'),
+                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                )
+                              else
+                                for (final item in mem.sessionMemory.values)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text('${item.key}: ${item.value}', style: const TextStyle(fontSize: 12)),
+                                    trailing: TextButton(
+                                      onPressed: () {
+                                        mem.promoteSessionFactToPersonalHealth(
+                                          key: item.key,
+                                          userExplicitlyApproved: true,
+                                        );
+                                        setDlg(() {});
+                                      },
+                                      child: Text(AppStrings.t('اعتماد', 'Approve'), style: const TextStyle(fontSize: 11)),
+                                    ),
+                                  ),
+                            ],
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () {
+                              mem.clearSessionMemory();
+                              setDlg(() {});
+                            },
+                            child: Text(AppStrings.t('مسح الجلسة', 'Clear Session')),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: Text(AppStrings.t('إغلاق', 'Close')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
                 },
               ),
               _tile(
@@ -255,8 +418,44 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${AppStrings.t('النموذج المدعوم:', 'Detected / Target:')} ${llm.detectedModelName}',
+                      '${AppStrings.t('النموذج النشط المحدد:', 'Active Selected Model:')} ${llm.detectedModelName}',
                       style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          AppStrings.t('اختيار نموذج واحد فقط:', 'Single Active Model:'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? Colors.white70 : const Color(0xFF334155),
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Qwen 2.5 3B', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          selected: appController.selectedLocalModel == ActiveLocalModelSelection.qwen25_3b,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: llm.state == LlmLoadState.loading
+                              ? null
+                              : (_) async {
+                                  await appController.setSelectedLocalModel(ActiveLocalModelSelection.qwen25_3b);
+                                },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Qwen3 1.7B', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          selected: appController.selectedLocalModel == ActiveLocalModelSelection.qwen3_1_7b,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: llm.state == LlmLoadState.loading
+                              ? null
+                              : (_) async {
+                                  await appController.setSelectedLocalModel(ActiveLocalModelSelection.qwen3_1_7b);
+                                },
+                        ),
+                      ],
                     ),
                     if (llm.detectedModelPath != null) ...[
                       const SizedBox(height: 4),
@@ -461,6 +660,11 @@ class SettingsScreen extends StatelessWidget {
                               ? '${llm.lastTokensPerSecond.toStringAsFixed(1)} tok/s${llm.lastTtftMs > 0 ? " • ${(llm.lastTtftMs / 1000.0).toStringAsFixed(1)}s TTFT" : ""}'
                               : '${llm.loadedThreads}T / ${llm.loadedContextSize}ctx',
                         ),
+                        _auditMetricChip(
+                          isDark,
+                          AppStrings.t('زمن التحميل / RAM', 'Load / RAM'),
+                          '${llm.lastLoadTimeMs > 0 ? "${(llm.lastLoadTimeMs / 1000.0).toStringAsFixed(1)}s" : "—"} • ${llm.modelSizeGb != null ? "${llm.modelSizeGb!.toStringAsFixed(2)} GB" : "—"}',
+                        ),
                       ],
                     ),
                   ],
@@ -543,6 +747,7 @@ class SettingsScreen extends StatelessWidget {
                   final cov = MedicalKnowledgeGovernanceService.generateSourceCoverageReport(
                     kbRecords: records,
                   );
+                  final kbAudit = MedicalKnowledgeQualityAuditor.auditRecords(rows: rows);
                   final evalSummary = MedicalQualityEvaluationService.instance.summarizeBySpecialty();
                   final errorCounts = MedicalQualityEvaluationService.instance.getErrorCountsByCategory();
                   if (!context.mounted) return;
@@ -570,6 +775,14 @@ class SettingsScreen extends StatelessWidget {
                                 'Weak Topics: ${cov.weakTopics.length} | Evaluated Specialties: ${evalSummary.length} | Classified Errors: ${errorCounts.values.fold<int>(0, (a, b) => a + b)}',
                               ),
                               style: const TextStyle(fontSize: 12),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              AppStrings.t(
+                                'تدقيق الجودة: بلا مصدر (${kbAudit.missingSourceCount}) | قديمة (${kbAudit.outdatedRecordsCount}) | تعارضات محتملة (${kbAudit.potentialConflictCount})',
+                                'Quality Audit: Missing Source (${kbAudit.missingSourceCount}) | Outdated (${kbAudit.outdatedRecordsCount}) | Potential Conflicts (${kbAudit.potentialConflictCount})',
+                              ),
+                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF0284C7)),
                             ),
                             const SizedBox(height: 8),
                             for (final t in cov.topicBreakdown.take(8))

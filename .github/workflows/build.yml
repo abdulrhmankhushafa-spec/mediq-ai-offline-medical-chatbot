@@ -161,12 +161,12 @@ jobs:
           tag_name: v${{ steps.version.outputs.app_version }}-build-${{ github.run_number }}
           name: "MEDIQ AI v${{ steps.version.outputs.app_version }} (Build #${{ github.run_number }})"
           body: |
-            ### MEDIQ AI v${{ steps.version.outputs.app_version }} — Offline-First Intelligent Medical Assistant
-            - دعم مزدوج للنماذج المحلية: `Qwen_Qwen3-1.7B-Q4_K_M.gguf` و `qwen2.5-3b-instruct-q4_k_m.gguf` على Android و Windows.
-            - قاعدة معرفة طبية موثقة (659 سجلاً — إصدار 2026.3) مع SQLite + FTS5 + 384d Embeddings وتحديثات موقعة رقمياً (Ed25519).
-            - موثوقية سريرية متقدمة: التحقق من كل ادعاء طبي، كفاية الأدلة (قوية/متوسطة/غير كافية)، وعزل سياق المحادثة.
-            - وضعان مستقلان: الوضع التثقيفي العام ووضع الملف الصحي الشخصي مع تحكم كامل بالخصوصية ونسخ احتياطي مشفر (PBKDF2-HMAC-SHA256).
-            - إدارة الأدوية والسلامة الدوائية (التداخلات، تكرار المادة الفعالة، الحساسية، الفئات الخاصة) وتصدير ملخص زيارة الطبيب PDF.
+            ### MEDIQ AI v${{ steps.version.outputs.app_version }} — Offline-First Intelligent Clinical Platform (v3.1.0–v4.0.0)
+            - اختيار صريح لنموذج محلي واحد نشط في كل مرة: `Qwen 2.5 3B` أو `Qwen3 1.7B` (لا يُحمَّل النموذجان معاً لحماية الذاكرة RAM).
+            - التحقق السريري المتقدم (`ClinicalClaimVerificationEngine`) والفرز الطبي المستقل (`ClinicalTriageEngine`) من 4 مستويات خطورة.
+            - قاعدة معرفة طبية موثقة (659 سجلاً — إصدار 2026.3) مع مدقق جودة المعرفة (`MedicalKnowledgeQualityAuditor`) وتحديثات موقعة (Ed25519).
+            - السجل الصحي الزمني المتكامل، التقييم المنظم للأعراض، تفسير التحاليل المتقدم، التثقيف المراعي للعمر والحمل/الرضاعة، وذكاء السلامة الدوائية.
+            - ذاكرة طبية من 3 طبقات معزولة، أدلة متعددة المصادر المستقلة، درع أمان مستندات OCR/PDF ضد حقن الأوامر، وقفل تلقائي عند الخمول.
           files: |
             build/app/outputs/flutter-apk/app-release.apk
             packages/mediq_kb_v2026.2.mediqpkg

@@ -1,9 +1,16 @@
+import 'package:flutter/services.dart';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../core/constants/app_keys.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../controllers/app_controller.dart';
 import '../../services/drug_interaction_service.dart';
 import '../../services/lab_trend_service.dart';
+import '../../services/advanced_lab_interpretation_service.dart';
+import '../../services/drug_safety_intelligence_service.dart';
+import '../../services/longitudinal_health_record_service.dart';
+import '../../services/symptom_assessment_service.dart';
+import '../../services/medical_report_intelligence_service.dart';
 
 /// المركز السريري المتكامل (MEDIQ Clinical Hub):
 /// 0: فحص الأعراض الذكي (Symptom Triage)
@@ -16,12 +23,14 @@ class MedicalToolsScreen extends StatefulWidget {
   final bool embedded;
   final VoidCallback? onOpenDrawer;
   final Function(String)? onAskAi;
+  final int initialTab;
 
   const MedicalToolsScreen({
     super.key,
     this.embedded = false,
     this.onOpenDrawer,
     this.onAskAi,
+    this.initialTab = 0,
   });
 
   @override
@@ -56,12 +65,33 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
   String _bmiResult = '';
   String? _selectedLabChartTest;
 
+  // v4.0.0: Structured Symptom severity, Drug Safety Intel, Timeline & Smart Labs
+  int _symptomSeverity = 5;
+  DrugSafetyIntelligenceReport? _drugIntelReport;
+  final TextEditingController _timelineTitleCtrl = TextEditingController();
+  final TextEditingController _timelineDetailsCtrl = TextEditingController();
+  HealthRecordEntryType _timelineType = HealthRecordEntryType.diagnosis;
+  final TextEditingController _smartLabCtrl = TextEditingController();
+  AdvancedLabAnalysisResult? _smartLabResult;
+  final TextEditingController _symptomLocationCtrl = TextEditingController();
+  final TextEditingController _symptomFactorsCtrl = TextEditingController();
+  HealthRecordEntryType? _timelineFilterType;
+
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab.clamp(0, 7);
     LabTrendService.instance.load().then((_) {
       if (mounted) setState(() {});
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant MedicalToolsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      setState(() => _tab = widget.initialTab.clamp(0, 7));
+    }
   }
 
   @override
@@ -73,6 +103,11 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
     _newMedCtrl.dispose();
     _weightCtrl.dispose();
     _heightCtrl.dispose();
+    _timelineTitleCtrl.dispose();
+    _timelineDetailsCtrl.dispose();
+    _smartLabCtrl.dispose();
+    _symptomLocationCtrl.dispose();
+    _symptomFactorsCtrl.dispose();
     super.dispose();
   }
 
@@ -86,6 +121,8 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
       (Icons.child_care_rounded, AppStrings.t('جرعة الأطفال', 'Pediatric')),
       (Icons.medication_rounded, AppStrings.t('أدويتي', 'My Meds')),
       (Icons.show_chart_rounded, AppStrings.t('الفحوصات و BMI', 'Trends & BMI')),
+      (Icons.timeline_rounded, AppStrings.t('السجل الزمني', 'Timeline')),
+      (Icons.biotech_rounded, AppStrings.t('التحاليل الذكية', 'Smart Labs')),
     ];
 
     return Scaffold(
@@ -153,7 +190,9 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
                 2 => _buildFirstAidCards(isDark),
                 3 => _buildPediatricCalc(isDark),
                 4 => _buildDailyMeds(isDark),
-                _ => _buildTrendsAndBmi(isDark),
+                5 => _buildTrendsAndBmi(isDark),
+                6 => _buildLongitudinalTimeline(isDark),
+                _ => _buildSmartLabAnalyzer(isDark),
               },
             ),
           ),
@@ -205,9 +244,28 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
           const SizedBox(height: 12),
           TextField(
             controller: _symptomCtrl,
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: AppStrings.t('ما هو العرض الرئيسي؟', 'Main Symptom'),
               hintText: AppStrings.t('مثال: صداع، سعال، ألم بطن...', 'e.g., headache, cough, abdominal pain...'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _symptomLocationCtrl,
+            decoration: InputDecoration(
+              labelText: AppStrings.t('موضع العرض (اختياري)', 'Location (Optional)'),
+              hintText: AppStrings.t('مثال: أعلى البطن، الجبهة، الجانب الأيمن...', 'e.g., upper abdomen, forehead...'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _symptomFactorsCtrl,
+            decoration: InputDecoration(
+              labelText: AppStrings.t('ما الذي يزيد العرض أو يخففه؟ (اختياري)', 'Aggravating / Relieving Factors (Optional)'),
+              hintText: AppStrings.t('مثال: يزداد بعد الأكل ويخف بالراحة', 'e.g., worse after meals, better with rest'),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
@@ -264,6 +322,73 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
               style: TextStyle(fontWeight: FontWeight.w800, color: urgencyColor, fontSize: 13.5),
             ),
           ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(
+                AppStrings.t('شدة العرض (1–10): $_symptomSeverity', 'Severity (1–10): $_symptomSeverity'),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _symptomSeverity.toDouble(),
+                  min: 1,
+                  max: 10,
+                  divisions: 9,
+                  label: '$_symptomSeverity',
+                  onChanged: (v) => setState(() => _symptomSeverity = v.round()),
+                ),
+              ),
+            ],
+          ),
+          if (_symptomCtrl.text.trim().isNotEmpty) ...[
+            Builder(builder: (_) {
+              final outcome = SymptomAssessmentService.assess(
+                SymptomIntakeRecord(
+                  primarySymptom: _symptomCtrl.text.trim(),
+                  location: _symptomLocationCtrl.text.trim().isEmpty ? null : _symptomLocationCtrl.text.trim(),
+                  duration: selectedDurationLabel,
+                  severity1To10: _symptomSeverity,
+                  aggravatingFactors: _symptomFactorsCtrl.text.trim().isEmpty
+                      ? const []
+                      : [_symptomFactorsCtrl.text.trim()],
+                  relevantHistory: LongitudinalHealthRecordService.instance.buildAuthorizedChatContext(
+                    userConsented: true,
+                    inEnglish: !AppStrings.isAr,
+                    maxItems: 3,
+                  ),
+                  associatedSymptoms: redFlagEntries
+                      .where((rf) => _redFlagsChecked.contains(rf.$1))
+                      .map((rf) => rf.$2)
+                      .toList(),
+                ),
+                profile: appController.healthProfile,
+              );
+              final qs = AppStrings.isAr ? outcome.clarifyingQuestionsAr : outcome.clarifyingQuestionsEn;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7).withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      AppStrings.isAr ? outcome.triage.actionGuidanceAr : outcome.triage.actionGuidanceEn,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                    ),
+                    if (qs.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      for (final q in qs)
+                        Text('• $q', style: const TextStyle(fontSize: 11.5)),
+                    ],
+                  ],
+                ),
+              );
+            }),
+          ],
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -342,6 +467,14 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
                     _drug1Ctrl.text,
                     _drug2Ctrl.text,
                   );
+                  _drugIntelReport = DrugSafetyIntelligenceService.evaluateRegimen(
+                    drugNames: [
+                      if (_drug1Ctrl.text.trim().isNotEmpty) _drug1Ctrl.text.trim(),
+                      if (_drug2Ctrl.text.trim().isNotEmpty) _drug2Ctrl.text.trim(),
+                    ],
+                    profile: appController.healthProfile,
+                    inEnglish: !AppStrings.isAr,
+                  );
                 });
               },
               icon: const Icon(Icons.search_rounded),
@@ -404,6 +537,67 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
                   ),
                 );
               }),
+          ],
+          if (_drugIntelReport != null) ...[
+            const SizedBox(height: 12),
+            for (final dup in [
+              ..._drugIntelReport!.activeIngredientDuplicates,
+              ..._drugIntelReport!.therapeuticClassDuplicates,
+              ..._drugIntelReport!.patientSpecificCautions,
+            ])
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDC2626).withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFDC2626).withOpacity(0.4)),
+                ),
+                child: Text('⚠️ $dup', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+            for (final mono in _drugIntelReport!.matchedDrugs)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7).withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '💊 ${mono.activeIngredient} (${mono.therapeuticClass})',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${AppStrings.t('التركيز والشكل:', 'Strength & Form:')} ${mono.strength} • ${mono.dosageForm} (${mono.routeOfAdministration})',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    Text(
+                      '${AppStrings.t('الاستخدام والجرعة المعتمدة:', 'Approved Usage & Dosing:')} ${mono.approvedUsageAndDosingAr}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    Text(
+                      '${AppStrings.t('موانع الاستعمال:', 'Contraindications:')} ${mono.contraindicationsAr}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    Text(
+                      '${AppStrings.t('الحمل والرضاعة:', 'Pregnancy/Lactation:')} ${mono.pregnancyLactationCautionAr}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    Text(
+                      '${AppStrings.t('الكلى والكبد:', 'Renal/Hepatic:')} ${mono.renalHepaticCautionAr}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    Text(
+                      '${AppStrings.t('المصدر:', 'Source:')} ${mono.sourceName} (${mono.reviewedAt})',
+                      style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ],
       ),
@@ -991,6 +1185,409 @@ class _MedicalToolsScreenState extends State<MedicalToolsScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  // ==================== 6. Longitudinal Health Timeline (v4.0.0) ====================
+  Widget _buildLongitudinalTimeline(bool isDark) {
+    final allEntries = LongitudinalHealthRecordService.instance.timeline;
+    final entries = _timelineFilterType == null
+        ? allEntries
+        : allEntries.where((e) => e.type == _timelineFilterType).toList();
+    return Column(
+      children: [
+        _card(
+          isDark,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                AppStrings.t('السجل الطبي الزمني المتكامل', 'Longitudinal Health Timeline'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                AppStrings.t(
+                  'سجّل التشخيصات والأعراض والأدوية والتحاليل والزيارات والعمليات مع توثيق مصدر كل معلومة.',
+                  'Track diagnoses, symptoms, medications, labs, visits & procedures with full provenance.',
+                ),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: HealthRecordEntryType.values.map((t) {
+                  return ChoiceChip(
+                    label: Text(t.name, style: const TextStyle(fontSize: 11)),
+                    selected: _timelineType == t,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _timelineType = t),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _timelineTitleCtrl,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('عنوان الحدث الطبي', 'Event Title'),
+                  hintText: AppStrings.t('مثال: تشخيص ارتفاع ضغط الدم / فحص HbA1c', 'e.g., Hypertension diagnosis / HbA1c lab'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _timelineDetailsCtrl,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('التفاصيل والملاحظات', 'Details & Notes'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    final title = _timelineTitleCtrl.text.trim();
+                    if (title.isEmpty) return;
+                    LongitudinalHealthRecordService.instance.addEntry(
+                      LongitudinalHealthEntry(
+                        id: 'tl_${DateTime.now().millisecondsSinceEpoch}',
+                        type: _timelineType,
+                        origin: HealthRecordOrigin.userEntered,
+                        title: title,
+                        details: _timelineDetailsCtrl.text.trim(),
+                        occurredAt: DateTime.now(),
+                      ),
+                    );
+                    await appController.persistLongitudinalHealthRecord();
+                    _timelineTitleCtrl.clear();
+                    _timelineDetailsCtrl.clear();
+                    if (mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.add_circle_outline_rounded),
+                  label: Text(AppStrings.t('إضافة إلى السجل الزمني', 'Add to Health Timeline')),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0284C7),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              if (allEntries.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final exported = const JsonEncoder.withIndent('  ')
+                              .convert(LongitudinalHealthRecordService.instance.exportJson());
+                          await Clipboard.setData(ClipboardData(text: exported));
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  AppStrings.t(
+                                    'تم نسخ السجل الطبي الزمني (JSON) للحافظة ✓',
+                                    'Health timeline JSON copied to clipboard ✓',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.ios_share_rounded, size: 17),
+                        label: Text(AppStrings.t('تصدير السجل (JSON)', 'Export Timeline (JSON)'), style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      label: Text(AppStrings.t('الكل (${allEntries.length})', 'All (${allEntries.length})'), style: const TextStyle(fontSize: 10.5)),
+                      selected: _timelineFilterType == null,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _timelineFilterType = null),
+                    ),
+                    for (final ft in HealthRecordEntryType.values)
+                      ChoiceChip(
+                        label: Text(ft.name, style: const TextStyle(fontSize: 10.5)),
+                        selected: _timelineFilterType == ft,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() => _timelineFilterType = ft),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (entries.isEmpty)
+          _card(
+            isDark,
+            child: Text(
+              AppStrings.t('لا توجد أحداث طبية مسجلة بعد في السجل الزمني.', 'No timeline entries recorded yet.'),
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+            ),
+          )
+        else
+          ...entries.map((e) {
+            final dStr = '${e.occurredAt.year}-${e.occurredAt.month.toString().padLeft(2, '0')}-${e.occurredAt.day.toString().padLeft(2, '0')}';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _card(
+                isDark,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(e.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${e.type.name} • $dStr • ${e.originLabelAr}',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7), fontWeight: FontWeight.w600),
+                          ),
+                          if (e.details.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(e.details, style: const TextStyle(fontSize: 12)),
+                          ],
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, color: Color(0xFF0284C7), size: 20),
+                      onPressed: () async {
+                        final editTitle = TextEditingController(text: e.title);
+                        final editDetails = TextEditingController(text: e.details);
+                        final saved = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text(AppStrings.t('تعديل الحدث الطبي', 'Edit Timeline Entry')),
+                            content: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TextField(
+                                  controller: editTitle,
+                                  decoration: InputDecoration(labelText: AppStrings.t('العنوان', 'Title')),
+                                ),
+                                const SizedBox(height: 8),
+                                TextField(
+                                  controller: editDetails,
+                                  decoration: InputDecoration(labelText: AppStrings.t('التفاصيل', 'Details')),
+                                ),
+                              ],
+                            ),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(AppStrings.t('إلغاء', 'Cancel'))),
+                              ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: Text(AppStrings.t('حفظ', 'Save'))),
+                            ],
+                          ),
+                        );
+                        if (saved == true && editTitle.text.trim().isNotEmpty) {
+                          LongitudinalHealthRecordService.instance.editEntry(
+                            LongitudinalHealthEntry(
+                              id: e.id,
+                              type: e.type,
+                              origin: e.origin,
+                              title: editTitle.text.trim(),
+                              details: editDetails.text.trim(),
+                              occurredAt: e.occurredAt,
+                              sourceLabel: e.sourceLabel,
+                            ),
+                          );
+                          await appController.persistLongitudinalHealthRecord();
+                          if (mounted) setState(() {});
+                        }
+                        editTitle.dispose();
+                        editDetails.dispose();
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626), size: 20),
+                      onPressed: () async {
+                        LongitudinalHealthRecordService.instance.deleteEntry(e.id);
+                        await appController.persistLongitudinalHealthRecord();
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  // ==================== 7. Smart Lab Interpretation (v4.0.0) ====================
+  Widget _buildSmartLabAnalyzer(bool isDark) {
+    return _card(
+      isDark,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            AppStrings.t('محلل التحاليل الطبية المتقدم', 'Advanced Lab Interpretation'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            AppStrings.t(
+              'أدخل نص التقرير أو القيم (مثل: HbA1c 7.4 % ، Glucose 165 mg/dL) لاكتشاف القيم غير المقروءة واقتراح أسئلة للطبيب.',
+              'Paste lab values (e.g., HbA1c 7.4 %, Glucose 165 mg/dL) to check unreadable tokens and generate doctor questions.',
+            ),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _smartLabCtrl,
+            maxLines: 3,
+            decoration: InputDecoration(
+              hintText: 'HbA1c 7.4 %
+Hemoglobin 10.8 g/dL
+Glucose 165 mg/dL',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () {
+                final prevEntries = LabTrendService.instance.history
+                    .map((last) => StructuredLabEntry(
+                          testName: last.nameEn,
+                          value: last.value,
+                          unit: last.unit,
+                          status: last.status,
+                          hasMissingUnitWarning: last.unit.trim().isEmpty,
+                          reportDate: DateTime.tryParse(last.date) ?? DateTime.now(),
+                          labName: 'Saved History',
+                        ))
+                    .toList();
+                setState(() {
+                  _smartLabResult = AdvancedLabInterpretationService.analyzeReport(
+                    rawReportText: _smartLabCtrl.text,
+                    previousEntries: prevEntries,
+                  );
+                });
+              },
+              icon: const Icon(Icons.science_outlined),
+              label: Text(AppStrings.t('تحليل التقرير الآن', 'Analyze Lab Report')),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0284C7),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          if (_smartLabResult != null) ...[
+            const SizedBox(height: 12),
+            if (_smartLabResult!.unreadableValues.isNotEmpty)
+              Text(
+                '⚠️ ${AppStrings.t('قيم غير مقروءة:', 'Unreadable OCR tokens:')} ${_smartLabResult!.unreadableValues.join(", ")}',
+                style: const TextStyle(fontSize: 12, color: Color(0xFFD97706), fontWeight: FontWeight.w700),
+              ),
+            if (_smartLabResult!.report != null && _smartLabResult!.report!.entries.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              for (final e in _smartLabResult!.report!.entries)
+                Text(
+                  '• ${e.testName}: ${e.value} ${e.unit} (${e.status})',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              AppStrings.t('أسئلة مقترحة لمناقشتها مع طبيبك:', 'Suggested questions for your doctor:'),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            if (_smartLabResult!.historicalComparisons.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                AppStrings.t('مقارنة مع النتائج السابقة:', 'Comparison with Previous Results:'),
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+              ),
+              for (final cmp in _smartLabResult!.historicalComparisons)
+                Text(
+                  '• ${AppStrings.isAr ? cmp.noteAr : cmp.noteEn}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: cmp.unitMismatchDetected ? const Color(0xFFDC2626) : null,
+                  ),
+                ),
+            ],
+            for (final q in (AppStrings.isAr
+                ? _smartLabResult!.suggestedDoctorQuestionsAr
+                : _smartLabResult!.suggestedDoctorQuestionsEn))
+              Text('• $q', style: const TextStyle(fontSize: 12)),
+            if (_smartLabResult!.report != null && _smartLabResult!.report!.entries.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text(AppStrings.t('تأكيد الحفظ في السجل الصحي', 'Confirm Save to Health Timeline')),
+                        content: Text(
+                          AppStrings.t(
+                            'هل تؤكد صحة القيم المستخرجة وتوافق على إضافتها إلى سجلك الطبي الزمني كمعلومة مستخرجة من تقرير؟',
+                            'Do you confirm these extracted lab values and consent to adding them to your longitudinal health timeline?',
+                          ),
+                        ),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(AppStrings.t('إلغاء', 'Cancel'))),
+                          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: Text(AppStrings.t('تأكيد وحفظ', 'Confirm & Save'))),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                    for (final e in _smartLabResult!.report!.entries) {
+                      LongitudinalHealthRecordService.instance.addEntry(
+                        LongitudinalHealthEntry(
+                          id: 'lab_${DateTime.now().millisecondsSinceEpoch}_${e.testName}',
+                          type: HealthRecordEntryType.labResult,
+                          origin: HealthRecordOrigin.extractedFromReport,
+                          title: '${e.testName}: ${e.value} ${e.unit}',
+                          details: 'Status: ${e.status}',
+                          occurredAt: e.reportDate,
+                          sourceLabel: e.labName.isNotEmpty ? e.labName : 'Lab Report OCR',
+                        ),
+                      );
+                    }
+                    await appController.persistLongitudinalHealthRecord();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            AppStrings.t(
+                              'تمت إضافة نتائج التحليل إلى السجل الزمني بعد تأكيدك ✓',
+                              'Lab results added to health timeline after confirmation ✓',
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.verified_outlined, size: 18),
+                  label: Text(AppStrings.t('تأكيد وحفظ النتائج في السجل الزمني', 'Confirm & Save to Timeline')),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 
