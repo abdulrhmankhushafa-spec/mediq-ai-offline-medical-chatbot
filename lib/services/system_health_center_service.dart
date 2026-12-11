@@ -118,13 +118,13 @@ class SystemHealthCenterService {
       RegExp(r'[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}'),
       '[REDACTED_EMAIL]',
     );
-    // إزالة أرقام الهواتف أو الهويات الطويلة (7 أرقام فأكثر)
-    out = out.replaceAll(RegExp(r'(?:\+?\d[\d\-\s]{6,}\d)'), '[REDACTED_NUMBER]');
-    // إزالة أي مفاتيح أو توكنات محتملة
+    // إزالة أي مفاتيح أو توكنات محتملة قبل استبدال الأرقام
     out = out.replaceAll(
       RegExp(r'(?:ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9\.\-_]+)', caseSensitive: false),
       '[REDACTED_SECRET]',
     );
+    // إزالة أرقام الهواتف أو الهويات الطويلة (7 أرقام فأكثر)
+    out = out.replaceAll(RegExp(r'(?:\+?\d[\d\-\s]{6,}\d)'), '[REDACTED_NUMBER]');
     // إزالة الحقول المسمّاة للمريض في نصوص JSON/السجلات
     out = out.replaceAll(
       RegExp(r'(?:patient_?name|اسم المريض|الاسم)\s*[:=]\s*[^\n,،}]+', caseSensitive: false),

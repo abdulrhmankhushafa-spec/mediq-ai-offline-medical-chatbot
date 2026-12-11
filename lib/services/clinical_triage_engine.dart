@@ -72,6 +72,13 @@ class ClinicalTriageEngine {
     SmartHealthProfile? profile,
   }) {
     final norm = ArabicNormalizer.normalizeForSearch(query);
+    final normPositive = norm.replaceAll(
+      RegExp(
+        r'(?:^|\s)(?:دون|بدون|بلا|لا\s+يوجد|لا\s+اعاني\s+من|ليس\s+لدي|ما\s+عندي|without|no\s+)(?:(?!لكن|بس|الا|but\b)[^،,\.؛;\n])+',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
     final isEducationalOnly = _educationalFramingRx.hasMatch(norm) &&
         !RegExp(r'(?:عندي|اشعر|احس|لدي|اعاني|ابي|امي|طفلي|i\s+have|my\s+)', caseSensitive: false)
             .hasMatch(norm);
@@ -92,7 +99,7 @@ class ClinicalTriageEngine {
     if (!isEducationalOnly) {
       final safety = MedicalSafetyLayer.evaluateClinicalRisk(query);
       if (safety.level == ClinicalRiskLevel.level4EmergencyImmediate ||
-          _emergencyRedFlagRx.hasMatch(norm)) {
+          _emergencyRedFlagRx.hasMatch(normPositive)) {
         flags.add('emergency_red_flag_symptom');
       }
     }
@@ -110,7 +117,7 @@ class ClinicalTriageEngine {
     }
 
     // 3. Urgent same-day medical review (or vulnerable group + urgent symptoms)
-    final hasUrgentSymptom = !isEducationalOnly && _urgentSameDayRx.hasMatch(norm);
+    final hasUrgentSymptom = !isEducationalOnly && _urgentSameDayRx.hasMatch(normPositive);
     final hasAbnormalVital = flags.any((f) => f.startsWith('abnormal_vital:'));
     final isVulnerable = profile != null &&
         (profile.isPregnant ||
