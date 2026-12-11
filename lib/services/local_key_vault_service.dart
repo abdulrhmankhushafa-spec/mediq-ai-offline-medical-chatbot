@@ -4,10 +4,29 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-/// خزينة مفاتيح التشفير المحلية المعزولة عن قاعدة البيانات (LocalKeyVaultService — MEDIQ AI v4.0.0)
-/// - لا تخزّن مفتاح التشفير أبداً بجانب ملف mediq_knowledge.db
-/// - على Android: تطلب التغليف عبر Android Keystore (MethodChannel) مع مسار معزول عن قاعدة البيانات
+/// مستوى حماية مفتاح التشفير الرئيسي في خزينة النظام
+enum KeyProtectionMode {
+  /// محمي عبر Android Keystore المدعوم بالعتاد/النظام
+  androidKeystore,
+
+  /// محمي عبر Windows DPAPI (CurrentUser)
+  windowsDpapi,
+
+  /// مفتاح مؤقت في الذاكرة العشوائية (RAM) فقط للجلسة الحالية — لا يُكتب أبداً كنص صريح على القرص
+  ephemeralSessionOnly,
+
+  /// وضع الاختبار الآلي فقط
+  testing,
+
+  /// تعذر الوصول إلى حماية نظام التشغيل ولم يُنشأ مفتاح
+  unavailable,
+}
+
+/// خزينة مفاتيح التشفير المحلية المعزولة عن قاعدة البيانات (LocalKeyVaultService — MEDIQ AI v4.2)
+/// - لا تخزّن مفتاح التشفير أبداً بجانب ملف mediq_knowledge.db ولا تكتب أي مفتاح خام (Plaintext/Base64) على القرص
+/// - على Android: تطلب التغليف عبر Android Keystore (MethodChannel)
 /// - على Windows: تحمي المفتاح عبر Windows DPAPI (CurrentUser) في %LOCALAPPDATA%\MEDIQ_AI\vault\
+/// - عند تعذر حماية النظام: تستخدم مفتاحاً مؤقتاً في الذاكرة فقط وتُظهر تحذيراً أمنياً صريحاً دون حفظه على القرص
 class LocalKeyVaultService {
   LocalKeyVaultService._();
   static final LocalKeyVaultService instance = LocalKeyVaultService._();
@@ -17,11 +36,44 @@ class LocalKeyVaultService {
 
   List<int>? _cachedMasterKey;
   bool _testingMode = false;
+  KeyProtectionMode _protectionMode = KeyProtectionMode.unavailable;
+
+  /// مستوى الحماية الفعلي المستخدم حالياً للمفتاح الرئيسي
+  KeyProtectionMode get protectionMode => _protectionMode;
+
+  /// هل المفتاح محمي فعلياً بخزينة نظام التشغيل (Android Keystore أو Windows DPAPI)؟
+  bool get isHardwareOrOsProtected =>
+      _protectionMode == KeyProtectionMode.androidKeystore ||
+      _protectionMode == KeyProtectionMode.windowsDpapi;
+
+  /// تحذير أمني صريح بالعربية عند تعذر استخدام خزينة النظام المحمية
+  String? get securityWarningAr {
+    switch (_protectionMode) {
+      case KeyProtectionMode.androidKeystore:
+      case KeyProtectionMode.windowsDpapi:
+      case KeyProtectionMode.testing:
+        return null;
+      case KeyProtectionMode.ephemeralSessionOnly:
+        return 'تنبيه أمني: تعذر الوصول إلى خزينة مفاتيح نظام التشغيل (Keystore/DPAPI). '
+            'يتم استخدام مفتاح تشفير مؤقت في الذاكرة فقط دون كتابة أي مفتاح صريح على القرص؛ '
+            'لن تكون البيانات المشفرة بهذا المفتاح قابلة للاسترجاع بعد إعادة التشغيل حتى تتوفر حماية النظام.';
+      case KeyProtectionMode.unavailable:
+        return 'تنبيه أمني: خزينة مفاتيح التشفير المحمية بنظام التشغيل غير متاحة حالياً.';
+    }
+  }
 
   /// حقن مفتاح مخصص في اختبارات الوحدة (للتحقق من فقدان المفتاح أو تلفه)
   void configureForTesting({List<int>? masterKey}) {
     _testingMode = true;
+    _protectionMode = KeyProtectionMode.testing;
     _cachedMasterKey = masterKey != null ? List<int>.from(masterKey) : null;
+  }
+
+  /// إعادة ضبط الخزينة للوضع الحقيقي (للاختبارات التي تتحقق من سلوك التعذر دون حفظ ملف صريح)
+  void resetForTesting() {
+    _testingMode = false;
+    _cachedMasterKey = null;
+    _protectionMode = KeyProtectionMode.unavailable;
   }
 
   void clearCachedKey() {
@@ -34,6 +86,11 @@ class LocalKeyVaultService {
   }
 
   /// استرجاع مفتاح التشفير الرئيسي 256-bit من خزينة النظام المعزولة (أو إنشاؤه عند أول تشغيل)
+  ///
+  /// سياسة الأمان الصارمة (v4.2):
+  /// - يُمنع تماماً حفظ أي مفتاح خام (Base64/Plaintext) في ملف عادي على القرص.
+  /// - عند تعذر Android Keystore أو Windows DPAPI يُنشأ مفتاح مؤقت في الذاكرة فقط (ephemeralSessionOnly)
+  ///   عند createIfMissing == true، أو يُعاد null عند createIfMissing == false.
   Future<List<int>?> getOrCreateMasterKey({bool createIfMissing = true}) async {
     if (_cachedMasterKey != null && _cachedMasterKey!.length == 32) {
       return _cachedMasterKey;
@@ -41,6 +98,7 @@ class LocalKeyVaultService {
     if (_testingMode) {
       if (!createIfMissing) return null;
       _cachedMasterKey = generateRandom32ByteKey();
+      _protectionMode = KeyProtectionMode.testing;
       return _cachedMasterKey;
     }
 
@@ -55,11 +113,12 @@ class LocalKeyVaultService {
           final decoded = base64Decode(b64);
           if (decoded.length == 32) {
             _cachedMasterKey = decoded;
+            _protectionMode = KeyProtectionMode.androidKeystore;
             return _cachedMasterKey;
           }
         }
       } catch (_) {
-        // Fallback to isolated app-private vault directory separate from Documents DB path
+        // Do NOT fall back to writing a plaintext key file on disk.
       }
     }
 
@@ -68,35 +127,19 @@ class LocalKeyVaultService {
       final key = await _loadOrCreateWindowsDpapiKey(createIfMissing: createIfMissing);
       if (key != null) {
         _cachedMasterKey = key;
+        _protectionMode = KeyProtectionMode.windowsDpapi;
         return _cachedMasterKey;
       }
     }
 
-    // 3. Isolated vault file in a separate directory (never alongside mediq_knowledge.db)
-    final vaultFile = await _isolatedVaultFile();
-    if (vaultFile != null) {
-      if (await vaultFile.exists()) {
-        try {
-          final decoded = base64Decode((await vaultFile.readAsString()).trim());
-          if (decoded.length == 32) {
-            _cachedMasterKey = decoded;
-            return _cachedMasterKey;
-          }
-        } catch (_) {
-          return null;
-        }
-      }
-      if (!createIfMissing) return null;
-      final fresh = generateRandom32ByteKey();
-      await vaultFile.parent.create(recursive: true);
-      final tmp = File('${vaultFile.path}.tmp');
-      await tmp.writeAsString(base64Encode(fresh), flush: true);
-      await tmp.rename(vaultFile.path);
-      _cachedMasterKey = fresh;
-      return _cachedMasterKey;
+    // 3. Fail-safe: NEVER write plaintext/Base64 keys to disk when OS protection is unavailable.
+    if (!createIfMissing) {
+      _protectionMode = KeyProtectionMode.unavailable;
+      return null;
     }
-
-    return null;
+    _cachedMasterKey = generateRandom32ByteKey();
+    _protectionMode = KeyProtectionMode.ephemeralSessionOnly;
+    return _cachedMasterKey;
   }
 
   Future<List<int>?> _loadOrCreateWindowsDpapiKey({required bool createIfMissing}) async {
@@ -145,18 +188,6 @@ class LocalKeyVaultService {
           await tmp.rename(keyFile.path);
           return fresh;
         }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  Future<File?> _isolatedVaultFile() async {
-    try {
-      final base = Platform.environment['LOCALAPPDATA'] ??
-          Platform.environment['XDG_STATE_HOME'] ??
-          Platform.environment['HOME'];
-      if (base != null && base.isNotEmpty) {
-        return File(p.join(base, '.mediq_ai_keyvault', 'master_v4.key'));
       }
     } catch (_) {}
     return null;

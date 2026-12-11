@@ -243,6 +243,8 @@ class ClinicalIntelligenceOrchestrator {
     bool inEnglish = false,
     SmartHealthProfile? profile,
     List<VitalReadingRecord> recentVitals = const [],
+    List<({String name, String status})> userLabFindings = const [],
+    List<String> userNegatedSymptoms = const [],
     List<LongitudinalHealthEntry> timelineEntries = const [],
   }) {
     // 1. الطوارئ دائماً فوق أي إجابة من النموذج اللغوي
@@ -293,6 +295,8 @@ class ClinicalIntelligenceOrchestrator {
       inEnglish: inEnglish,
       recentVitals: recentVitals,
       profile: profile,
+      userLabFindings: userLabFindings,
+      userNegatedSymptoms: userNegatedSymptoms,
       timelineEntries: timelineEntries,
     );
 

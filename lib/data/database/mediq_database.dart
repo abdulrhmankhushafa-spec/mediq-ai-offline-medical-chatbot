@@ -142,6 +142,7 @@ class MediqDatabase {
     Database liveDb,
     String dirPath, {
     Uint8List? bundledBytes,
+    bool allowLegacyDuplicateCleanup = false,
   }) async {
     final tmpPath = p.join(dirPath, 'mediq_bundled_sync_tmp.db');
     Database? srcDb;
@@ -179,11 +180,13 @@ class MediqDatabase {
       final srcIds = srcKnowledge.map((r) => r['id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
 
       await liveDb.transaction((txn) async {
-        for (final oldId in retiredDuplicateIds) {
-          if (!srcIds.contains(oldId)) {
-            await txn.delete('medical_knowledge', where: 'id = ?', whereArgs: [oldId]);
-            await txn.delete('medical_knowledge_fts', where: 'knowledge_id = ?', whereArgs: [oldId]);
-            await txn.delete('embeddings', where: 'knowledge_id = ?', whereArgs: [oldId]);
+        if (allowLegacyDuplicateCleanup) {
+          for (final oldId in retiredDuplicateIds) {
+            if (!srcIds.contains(oldId)) {
+              await txn.delete('medical_knowledge', where: 'id = ?', whereArgs: [oldId]);
+              await txn.delete('medical_knowledge_fts', where: 'knowledge_id = ?', whereArgs: [oldId]);
+              await txn.delete('embeddings', where: 'knowledge_id = ?', whereArgs: [oldId]);
+            }
           }
         }
 
@@ -385,7 +388,7 @@ class MediqDatabase {
       String pendingQ = '';
       for (final m in msgs) {
         if (m['role'] == 'user') {
-          pendingQ = m['content']?.toString() ?? '';
+          pendingQ = (await decryptUserField(m['content']?.toString())) ?? '';
         } else if (m['role'] == 'assistant') {
           List<String> bullets = [];
           if (m['bullets_json'] != null) {
@@ -398,7 +401,7 @@ class MediqDatabase {
           }
           String savedImagePath = '';
           List<Map<String, dynamic>> savedLabCards = const [];
-          final extraRaw = m['extra_json']?.toString();
+          final extraRaw = await decryptUserField(m['extra_json']?.toString());
           if (extraRaw != null && extraRaw.isNotEmpty) {
             try {
               final extra = jsonDecode(extraRaw) as Map<String, dynamic>;
@@ -410,14 +413,19 @@ class MediqDatabase {
               }
             } catch (_) {}
           }
-          final ansText = m['answer_intro']?.toString() ?? m['content']?.toString() ?? '';
+          final decIntro = await decryptUserField(m['answer_intro']?.toString());
+          final decContent = await decryptUserField(m['content']?.toString());
+          final decNote = await decryptUserField(m['important_note']?.toString());
+          final ansText = (decIntro != null && decIntro.isNotEmpty)
+              ? decIntro
+              : (decContent ?? '');
           exchanges.add({
             'id': m['id'],
             'question': pendingQ,
             'answerText': ansText,
             'answerIntro': ansText,
             'bullets': bullets,
-            'importantNote': m['important_note']?.toString() ?? '',
+            'importantNote': decNote ?? '',
             'footer': m['footer']?.toString() ?? '',
             'source': m['source_citation']?.toString() ?? '',
             'engineMode': m['engine_mode']?.toString() ?? 'hybrid_rag',
@@ -430,13 +438,15 @@ class MediqDatabase {
       }
 
       final firstEx = exchanges.isNotEmpty ? exchanges.first : null;
+      final decTitle = (await decryptUserField(c['title']?.toString())) ?? 'استفسار طبي';
+      final decSubtitle = (await decryptUserField(c['subtitle']?.toString())) ?? '';
 
       result.add({
         'id': c['id'],
         'category': c['category'] ?? 'استفسار طبي موثق',
-        'title': c['title'] ?? 'استفسار طبي',
-        'subtitle': c['subtitle'] ?? '',
-        'topic': c['subtitle'] ?? c['title'] ?? '',
+        'title': decTitle,
+        'subtitle': decSubtitle,
+        'topic': decSubtitle.isNotEmpty ? decSubtitle : decTitle,
         'time': _formatRelativeTime(c['updated_at']?.toString()),
         'color': c['color_hex'] ?? 0xFF0284C7,
         'isFavorite': (c['is_favorite'] ?? 0) == 1,
@@ -469,6 +479,24 @@ class MediqDatabase {
         ? conversationId
         : (reply['id']?.toString() ?? 'chat_$ts');
 
+    final encTitle = await encryptUserField(reply['title']?.toString() ?? 'استفسار طبي');
+    final encSubtitle = await encryptUserField(
+      reply['topic']?.toString() ?? reply['subtitle']?.toString() ?? '',
+    );
+    final encQuestion = await encryptUserField(reply['question']?.toString() ?? '');
+    final bulletsList = (reply['bullets'] as List?)?.map((e) => e.toString()).toList() ?? [];
+    final answerContent = reply['answerText']?.toString() ?? reply['answerIntro']?.toString() ?? '';
+    final encAnswer = await encryptUserField(answerContent);
+    final encImportantNote = await encryptUserField(reply['importantNote']?.toString() ?? '');
+    final imgPath = reply['imagePath']?.toString() ?? '';
+    final labCardsList = (reply['labCards'] as List?) ?? const [];
+    final rawExtraPayload = (imgPath.isNotEmpty || labCardsList.isNotEmpty)
+        ? jsonEncode({'imagePath': imgPath, 'labCards': labCardsList})
+        : null;
+    final encExtraPayload = rawExtraPayload != null
+        ? await encryptUserField(rawExtraPayload)
+        : null;
+
     await db.transaction((txn) async {
       final existing = await txn.query(
         'conversations',
@@ -483,9 +511,9 @@ class MediqDatabase {
           {
             'id': convId,
             'user_id': 'local_user',
-            'title': reply['title']?.toString() ?? 'استفسار طبي',
+            'title': encTitle,
             'category': reply['category']?.toString() ?? 'استفسار طبي موثق',
-            'subtitle': reply['topic']?.toString() ?? reply['subtitle']?.toString() ?? '',
+            'subtitle': encSubtitle,
             'is_favorite': (reply['isFavorite'] == true) ? 1 : 0,
             'is_emergency': (reply['isEmergency'] == true) ? 1 : 0,
             'color_hex': reply['color'] is int ? reply['color'] : 0xFF0284C7,
@@ -513,34 +541,27 @@ class MediqDatabase {
           'id': '${convId}_u_$ts',
           'conversation_id': convId,
           'role': 'user',
-          'content': reply['question']?.toString() ?? '',
+          'content': encQuestion,
           'created_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
 
-      final bulletsList = (reply['bullets'] as List?)?.map((e) => e.toString()).toList() ?? [];
-      final answerContent = reply['answerText']?.toString() ?? reply['answerIntro']?.toString() ?? '';
-      final imgPath = reply['imagePath']?.toString() ?? '';
-      final labCardsList = (reply['labCards'] as List?) ?? const [];
-      final extraPayload = (imgPath.isNotEmpty || labCardsList.isNotEmpty)
-          ? jsonEncode({'imagePath': imgPath, 'labCards': labCardsList})
-          : null;
       await txn.insert(
         'messages',
         {
           'id': '${convId}_a_$ts',
           'conversation_id': convId,
           'role': 'assistant',
-          'content': answerContent,
-          'answer_intro': answerContent,
+          'content': encAnswer,
+          'answer_intro': encAnswer,
           'bullets_json': jsonEncode(bulletsList),
-          'important_note': reply['importantNote']?.toString() ?? '',
+          'important_note': encImportantNote,
           'footer': reply['footer']?.toString() ?? '',
           'source_citation': reply['source']?.toString() ?? '',
           'engine_mode': reply['engineMode']?.toString() ?? 'hybrid_rag',
           'latency_ms': reply['latencyMs'] is int ? reply['latencyMs'] : 0,
-          'extra_json': extraPayload,
+          'extra_json': encExtraPayload,
           'created_at': assistantIso,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -578,12 +599,13 @@ class MediqDatabase {
   }) async {
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
+    final encExtractedText = await encryptUserField(extractedText);
     await db.insert('attachments', {
       'id': 'att_${DateTime.now().millisecondsSinceEpoch}',
       'conversation_id': conversationId,
       'file_path': filePath,
       'file_type': 'image_ocr',
-      'extracted_text': extractedText,
+      'extracted_text': encExtractedText,
       'ocr_engine': ocrEngine,
       'created_at': now,
     });
@@ -639,6 +661,66 @@ class MediqDatabase {
     }
   }
 
+  /// تشفير حقل مستخدم حساس (محادثات، رسائل، مرفقات، ملاحظات) باستخدام AES-256-GCM
+  Future<String> encryptUserField(String plain) =>
+      _encryptIfSensitive('user_field', plain, forceEncrypt: true);
+
+  /// فك تشفير حقل مستخدم مشفّر مع توافق كامل لقراءة السجلات القديمة غير المشفّرة
+  Future<String?> decryptUserField(String? stored) =>
+      _decryptIfEncrypted(stored);
+
+  /// إنشاء نسخة احتياطية قبل تطبيق تحديث حزمة المعرفة للتمكن من الاسترجاع الفوري عند الفشل
+  Future<String?> createPreUpdateBackup() async {
+    try {
+      await flushAndProtectWalFiles();
+      final dir = await getApplicationDocumentsDirectory();
+      final dbFile = File(p.join(dir.path, _dbFileName));
+      if (!await dbFile.exists()) return null;
+      final backupPath = p.join(dir.path, '$_dbFileName.pre_update.bak');
+      await dbFile.copy(backupPath);
+      return backupPath;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// استرجاع قاعدة البيانات تلقائياً من النسخة الاحتياطية عند فشل تحديث قاعدة المعرفة
+  Future<bool> restoreFromPreUpdateBackup(String backupPath) async {
+    try {
+      final backupFile = File(backupPath);
+      if (!await backupFile.exists()) return false;
+      if (_db != null && _db!.isOpen) {
+        await _db!.close();
+      }
+      _db = null;
+      _initFuture = null;
+      final dir = await getApplicationDocumentsDirectory();
+      final dbPath = p.join(dir.path, _dbFileName);
+      for (final suffix in ['-wal', '-shm']) {
+        final aux = File('$dbPath$suffix');
+        if (await aux.exists()) {
+          await aux.delete();
+        }
+      }
+      await backupFile.copy(dbPath);
+      await backupFile.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// حذف النسخة الاحتياطية المؤقتة بعد نجاح التحديث
+  Future<void> deletePreUpdateBackup(String? backupPath) async {
+    if (backupPath == null || backupPath.isEmpty) return;
+    try {
+      final f = File(backupPath);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
   /// تفريغ وحماية ملفات WAL/SHM عند الإغلاق أو القفل التلقائي لمنع بقاء بيانات غير مدمجة على القرص
   Future<void> flushAndProtectWalFiles() async {
     try {
@@ -662,12 +744,14 @@ class MediqDatabase {
   }) async {
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
+    final encQuery = await encryptUserField(query);
+    final encTopic = await encryptUserField(topic);
     await db.insert(
       'feedback_logs',
       {
         'id': 'fb_${DateTime.now().millisecondsSinceEpoch}',
-        'query': query,
-        'topic': topic,
+        'query': encQuery,
+        'topic': encTopic,
         'helpful': helpful ? 1 : 0,
         'created_at': now,
       },

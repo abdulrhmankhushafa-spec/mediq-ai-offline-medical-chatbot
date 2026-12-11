@@ -274,15 +274,31 @@ class KnowledgeUpdateService {
         }
       }
 
-      final added = await MediqDatabase.instance.applyVerifiedKnowledgeUpdate(
-        version: version,
-        releaseDate: releaseDate,
-        notes: notes,
-        sha256Checksum: expectedSha256,
-        signatureHex: sigHex,
-        sources: sources,
-        records: records,
-      );
+      // 3.7 Pre-update DB backup for automatic rollback on any SQLite failure
+      final preUpdateBackupPath = await MediqDatabase.instance.createPreUpdateBackup();
+      final int added;
+      try {
+        added = await MediqDatabase.instance.applyVerifiedKnowledgeUpdate(
+          version: version,
+          releaseDate: releaseDate,
+          notes: notes,
+          sha256Checksum: expectedSha256,
+          signatureHex: sigHex,
+          sources: sources,
+          records: records,
+        );
+      } catch (applyErr) {
+        final rolledBack = preUpdateBackupPath != null
+            ? await MediqDatabase.instance.restoreFromPreUpdateBackup(preUpdateBackupPath)
+            : false;
+        return KnowledgeUpdateResult(
+          success: false,
+          message: rolledBack
+              ? 'فشل تطبيق التحديث وتمت استعادة النسخة الاحتياطية لقاعدة المعرفة تلقائياً: $applyErr'
+              : 'فشل تطبيق التحديث: $applyErr',
+        );
+      }
+      await MediqDatabase.instance.deletePreUpdateBackup(preUpdateBackupPath);
 
       MedicalKnowledgeGovernanceService.instance.recordKnowledgeUpdate(
         packageVersion: version,

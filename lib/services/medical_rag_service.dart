@@ -750,6 +750,12 @@ class MedicalRagService {
               '3. **تعديل نمط الحياة:** تقليل السكريات والنشويات (لتحسين السكر والتراكمي)، وتقليل الدهون المشبعة (للكوليسترول)، وتجنّب المسكنات العشوائية لحماية الكلى والكبد.\n'
               '4. **إعادة الفحص للمتابعة:** أعد الفحص غير الطبيعي بعد 2–4 أسابيع حسب توجيه الطبيب وسجّله في **سجل الفحوصات** لمتابعة التحسن بالرسم البياني.\n\n'
               '⚠️ **تنبيه:** لا تتناول مكملات الحديد أو أدوية دون تأكيد السبب مع الطبيب المختص.');
+      final labImproveGuard = MedicalResponseGuard.inspectNonLlmFastPath(
+        query: query,
+        draftAnswer: labImproveAns,
+        inEnglish: isEn,
+        recentVitals: HealthMonitoringService.instance.allReadings,
+      );
       return {
         'id': 'chat_${DateTime.now().millisecondsSinceEpoch}',
         'category': 'الفحوصات',
@@ -760,7 +766,7 @@ class MedicalRagService {
         'icon': Icons.biotech_rounded,
         'color': 0xFF7C3AED,
         'isFavorite': false,
-        'isEmergency': false,
+        'isEmergency': labImproveGuard.triage.urgency == TriageUrgencyLevel.emergency,
         'source': isEn ? 'Clinical Lab Guidelines (WHO)' : 'إرشادات الفحوصات السريرية',
         'question': query,
         'imagePath': '',
@@ -773,12 +779,13 @@ class MedicalRagService {
           history: history,
           currentQuery: query,
         ),
-        'answerText': labImproveAns,
-        'answerIntro': labImproveAns,
+        'answerText': labImproveGuard.finalAnswer,
+        'answerIntro': labImproveGuard.finalAnswer,
         'bullets': <String>[],
         'importantNote': '',
         'footer': '',
         'engineMode': 'clinical_lab_followup',
+        'clinicalVerified': labImproveGuard.approved,
         'latencyMs': totalSw.elapsedMilliseconds,
       };
     }
@@ -1025,6 +1032,55 @@ class MedicalRagService {
         'triageLevel': 'urgent',
         'triageLabel': isEn ? 'Emergency — Immediate ER' : '🚨 طوارئ فورية',
         'groundingLabel': isEn ? 'Independent Safety Rules' : 'قواعد سلامة مستقلة',
+      };
+    }
+
+    // 1.36 الحاسبات الطبية الحتمية عبر ClinicalIntelligenceOrchestrator (مستقلة عن LLM)
+    if (orchestrationPlan.deterministicCalculation != null &&
+        (ocrRawText == null || ocrRawText.trim().isEmpty)) {
+      totalSw.stop();
+      final calcDecision = ClinicalIntelligenceOrchestrator.instance.finalizeResponse(
+        plan: orchestrationPlan,
+        draftAnswer: '',
+        retrievedChunks: const [],
+        inEnglish: isEn,
+        recentVitals: HealthMonitoringService.instance.allReadings,
+      );
+      return {
+        'id': 'calc_${DateTime.now().millisecondsSinceEpoch}',
+        'category': isEn ? 'Clinical Calculator' : 'الحاسبات الطبية',
+        'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
+        'subtitle': isEn
+            ? orchestrationPlan.deterministicCalculation!.titleEn
+            : orchestrationPlan.deterministicCalculation!.titleAr,
+        'topic': orchestrationPlan.deterministicCalculation!.calculatorId,
+        'time': isEn ? 'Now' : 'الآن',
+        'icon': Icons.calculate_rounded,
+        'color': 0xFF0284C7,
+        'isFavorite': false,
+        'isEmergency': false,
+        'source': isEn
+            ? 'Deterministic Medical Calculator Engine (Clinical Formulas)'
+            : 'محرك الحاسبات الطبية الحتمية (معادلات سريرية معتمدة)',
+        'question': query,
+        'imagePath': '',
+        'labCards': const <Map<String, dynamic>>[],
+        'suggestedFollowUps': const <String>[],
+        'answerText': calcDecision.finalAnswer,
+        'answerIntro': calcDecision.finalAnswer,
+        'bullets': <String>[],
+        'importantNote': '',
+        'footer': '',
+        'engineMode': 'deterministic_calculator',
+        'orchestratorAction': calcDecision.action.name,
+        'claimVerificationPassed': true,
+        'clinicalVerified': true,
+        'groundingLabel': isEn
+            ? 'Deterministic Clinical Calculator'
+            : 'حاسبة طبية حتمية (خارج النموذج اللغوي)',
+        'triageLevel': 'normal',
+        'triageLabel': isEn ? 'Clinical Calculation' : 'حساب سريري حتمي',
+        'latencyMs': totalSw.elapsedMilliseconds,
       };
     }
 
@@ -1743,21 +1799,35 @@ class MedicalRagService {
     if (preservedTopic.isNotEmpty) {
       MedicalMemoryManager.instance.putSessionFact('active_topic', preservedTopic);
     }
-    final guardResult = MedicalResponseGuard.inspectBeforeDisplay(
-      query: query,
+    final orchestrationDecision = ClinicalIntelligenceOrchestrator.instance.finalizeResponse(
+      plan: orchestrationPlan,
       draftAnswer: finalAnswerText,
       retrievedChunks: searchRes.chunks,
       inEnglish: isEn,
-      recentVitals: HealthMonitoringService.instance.allReadings,
       profile: allowPersonalNow ? profile : null,
+      recentVitals: HealthMonitoringService.instance.allReadings,
       userLabFindings: (ocrAnalysis?.labFindings ?? const [])
           .map((e) => (name: e.nameEn, status: e.status))
           .toList(),
       userNegatedSymptoms: currentNegated,
       timelineEntries: allowPersonalNow ? LongitudinalHealthRecordService.instance.timeline : const [],
     );
+    final guardResult = orchestrationDecision.guardResult ??
+        MedicalResponseGuard.inspectBeforeDisplay(
+          query: query,
+          draftAnswer: orchestrationDecision.finalAnswer,
+          retrievedChunks: searchRes.chunks,
+          inEnglish: isEn,
+          recentVitals: HealthMonitoringService.instance.allReadings,
+          profile: allowPersonalNow ? profile : null,
+          userLabFindings: (ocrAnalysis?.labFindings ?? const [])
+              .map((e) => (name: e.nameEn, status: e.status))
+              .toList(),
+          userNegatedSymptoms: currentNegated,
+          timelineEntries: allowPersonalNow ? LongitudinalHealthRecordService.instance.timeline : const [],
+        );
 
-    var guardedAnswerText = guardResult.finalAnswer;
+    var guardedAnswerText = orchestrationDecision.finalAnswer;
     if (allowPersonalNow) {
       final audience = AgeAwareMedicalEducationService.resolveAudience(profile: profile);
       if (audience == PatientAgeAudience.pediatric ||
@@ -1821,7 +1891,10 @@ class MedicalRagService {
       'latencyMs': totalSw.elapsedMilliseconds,
       'triageLevel': effectiveTriageLevel,
       'triageLabel': effectiveTriageLabel,
-      'clinicalVerified': guardResult.approved,
+      'clinicalVerified': guardResult.approved &&
+          (orchestrationDecision.claimReport?.passed ?? true),
+      'claimVerificationPassed': orchestrationDecision.claimReport?.passed ?? guardResult.approved,
+      'orchestratorAction': orchestrationDecision.action.name,
       'independentSourcesCount': guardResult.evidenceReport.independentSourceCount,
       'groundingLabel': groundingLabel,
       'negatedTerms': currentNegated,

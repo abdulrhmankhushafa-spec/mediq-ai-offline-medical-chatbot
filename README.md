@@ -1,42 +1,77 @@
-# MEDIQ AI v2.5.0 — المساعد الطبي الذكي المحلي دون إنترنت
+# MEDIQ AI — Offline-First Clinical Intelligence Platform (v4.0.0+40 / v4.2 Audit-Hardened)
 
-**تصميم وتطوير نظام محادثة طبي ذكي يعمل دون اتصال بالإنترنت مع قاعدة معرفة موثقة وقابلة للتحديث المستقل**  
-*Design and Development of an Offline Intelligent Medical Chatbot with a Verified and Independently Updatable Knowledge Base*
+**MEDIQ AI** is an offline-first Arabic/English medical education and clinical decision-support platform built with **Flutter & Dart** for **Android** and **Windows**. It combines a cryptographically signed local medical knowledge base (**659 verified records**, **659 384-d semantic embeddings**, **659 FTS5 entries**, version `2026.3`), an independent clinical triage and safety pipeline, deterministic medical calculators, and local GGUF LLM inference — with **zero cloud dependency** and **zero internet requirement** at runtime.
 
-بحث تخرج مقدم إلى قسم تقنية المعلومات — كلية الهندسة وتقنية المعلومات — **جامعة السعيدة** (2026–2027)  
-إشراف: **د. صالح العمدي**
+> **Clinical Scope & Regulatory Notice:** MEDIQ AI is an educational and clinical decision-support tool, **not** an autonomous diagnostic or prescribing medical device. See [`docs/CLINICAL_GOVERNANCE_AND_REGULATORY_SCOPE.md`](docs/CLINICAL_GOVERNANCE_AND_REGULATORY_SCOPE.md).
 
-## المعمارية والمكونات الفعلية (الإصدار `2.5.0+25` — قاعدة المعرفة `2026.3`)
+---
 
-| المكون | التنفيذ البرمجي في المستودع |
-|---|---|
-| **الواجهة وتجربة المستخدم (Flutter + MVVM)** | `lib/screens/`, `lib/widgets/`, `lib/controllers/app_controller.dart` |
-| **النموذج اللغوي المحلي (Android + Windows)** | `lib/services/local_llm_service.dart`: تشغيل فعلي على Android عبر `llama_flutter_android` وعلى Windows عبر `llama-cli.exe` (`Process.start`) مع 3 أوضاع تشغيل (`Economy` / `Balanced` / `Advanced`)، إعدادات Qwen2.5 3B (`temp 0.2`, `top_p 0.85`, `repeat_penalty 1.1`, `ctx 4096`)، قياس `TTFT` و`tok/s`، وتحرير تلقائي للذاكرة عند ضغط الرام |
-| **قاعدة البيانات المحلية (`2026.3` — 659 سجلاً)** | `lib/data/database/mediq_database.dart`: 659 سجلاً طبياً، 659 صف FTS5، 659 متجه 384d، فحص سلامة `PRAGMA quick_check`، ومنع تثبيت إصدارات أقدم مع التحقق من المتجهات والتراجع الآمن (Rollback) |
-| **البحث الهجين + Reranker + القاموس الطبي** | `lib/services/hybrid_rag_engine.dart`, `lib/services/semantic_embedder_service.dart`, `lib/core/utils/medical_dictionary.dart`: مصفوفة متجهات مسطحة `Float32List`، إعادة ترتيب سريرية محلية (`rerankChunks`)، قاموس عربي/إنجليزي/صوتي، وتخزين مؤقت ثلاثي الطبقات |
-| **نظام الإجابة المعتمدة على الأدلة (Evidence-Grounded RAG)** | `lib/services/evidence_verifier_service.dart` و `lib/services/conversation_context_service.dart`: تقييم كفاية الأدلة، فحص الجرعات غير المدعومة، ذاكرة سياقية طبية منظمة، وحارس تخزين مؤقت آمن يمنع تخزين أسئلة المرضى |
-| **طبقة السلامة وتقييم الخطورة (4 مستويات)** | `lib/services/medical_safety_layer.dart` و `lib/services/drug_interaction_service.dart`: تقييم خطورة من 4 مستويات (تثقيفي ← غير طارئ ← عاجل ← طوارئ فورية)، احترام النفي، وتنبيهات التداخلات الدوائية |
-| **قراءة التقارير والتحاليل (OCR عربي + إنجليزي)** | `lib/services/ocr_service.dart` و `lib/services/medical_ocr_analyzer.dart`: ML Kit + مسار عربي احتياطي على Android، وTesseract (`ara+eng`) على Windows، مع استخراج المجال المرجعي للمختبر وحساب التغير عن القياس السابق |
-| **تحديث قاعدة المعرفة الموقّع رقمياً (Ed25519 + SHA-256)** | `lib/services/knowledge_update_service.dart` (مع حظر التراجع لإصدارات أقدم) + أدوات البناء في `tools/knowledge_packager/` |
-| **الذكاء السريري والموثوقية (v2.2.0)** | `lib/services/medical_conflict_resolver_service.dart`, `lib/services/clinical_case_reasoning_service.dart`, `lib/services/medical_clarification_service.dart`, `lib/services/mediq_performance_monitor.dart`: تحقق متعدد المراحل على مستوى الادعاءات، حماية حقن الأوامر في التقارير، سجل المصادر الموثوقة (WHO/NICE/DailyMed/MedlinePlus/CDC)، كشف وحل تعارض المصادر، تحليل الحالات المركبة مع تتبع مصدر كل معلومة، الأسئلة التوضيحية الذكية، البحث متعدد الاستعلامات، تصنيف التقارير وجودة OCR، ومراقبة الأداء المستمرة |
-| **ذكاء التقارير والمقارنة الزمنية والتحقق السريري (v2.3.0)** | `lib/services/medical_report_intelligence_service.dart`: استخراج اسم المختبر وتاريخ التقرير والقيم والوحدات والمجالات المرجعية، حظر تفسير القيم ناقصة الوحدة، دعم التصحيح اليدوي، مقارنة زمنية عبر التقارير مع فحص توافق الوحدات، تصعيد اجتماع الأعراض الخطيرة، أرقام طوارئ حسب البلد، ونسخ احتياطي محلي مشفّر بـ PBKDF2+HMAC مع اختبار الاستعادة |
-| **فهم السؤال وحارس الصلة وموثوقية الإجابة (v2.4.0)** | `lib/services/medical_intent_classifier.dart`, `lib/services/medical_query_relevance_guard.dart`, `lib/services/medical_answer_validator.dart`, `lib/services/conversation_context_service.dart`: تصنيف النية والموضوع متعدد اللغات واللهجات، استرجاع مقيد بالموضوع يمنع تداخل الأمراض (مثل منع الإسهال في إجابات ضغط الدم)، عزل سياق المواضيع المستقلة، وفحص الإجابة بعد التوليد مع إعادة محاولة واحدة أو امتناع آمن |
-| **الذكاء السريري وإدارة الصحة الشخصية (v2.5.0)** | `lib/services/medical_quality_evaluation_service.dart`, `lib/services/personal_health_profile_service.dart`, `lib/services/health_monitoring_service.dart`, `lib/services/medication_management_service.dart`, `lib/services/medical_multimodal_analysis_service.dart`, `lib/services/medical_voice_assistant_service.dart`, `lib/services/medical_knowledge_governance_service.dart`: تقييم طبي مستمر لكل تخصص، فصل الوضع التثقيفي عن وضع الملف الصحي، متابعة القياسات الحيوية وملخص زيارة الطبيب، إدارة الأدوية وحظر تعديل الجرعات، فصل تقارير OCR عن تشخيص الصور الخام، مساعد صوتي محلي باللهجة اليمنية، وتقرير تغطية وحوكمة قاعدة المعرفة |
-| **المصادقة المحلية المشفرة** | `lib/services/local_auth_service.dart`: تجزئة **PBKDF2-HMAC-SHA256** (`v3`) مع مقارنة زمنية ثابتة، ترحيل تلقائي للرموز القديمة، وقفل تصاعدي (`30s → 300s`) |
+## Core Architecture (v4.0.0 → v4.2)
 
-## التشغيل على Android وWindows
+### 1. Clinical Intelligence Orchestrator & Safety Pipeline
+- **Central Orchestrator (`ClinicalIntelligenceOrchestrator`)**:
+  - `planTurn()` analyzes Arabic/English queries (including dialects & typos via `ArabicMedicalIntelligenceService`), classifies medical specialty, enforces prompt-injection / data-leakage / excessive-agency defenses, runs independent emergency triage (`ClinicalTriageEngine`) **before** any LLM call, detects missing clinical context (`ClinicalMissingInformationEngine`), and routes deterministic calculations to `MedicalCalculatorEngine`.
+  - `finalizeResponse()` executes **live inside `MedicalRagService`** on the response path, running **claim-level evidence verification (`ClaimLevelEvidenceEngine`)** followed by **`MedicalResponseGuard.inspectBeforeDisplay`** so unsupported treatment recommendations, fabricated references, or clinical contradictions are blocked before display.
+- **Independent Emergency Triage (`ClinicalTriageEngine`)**:
+  - Evaluates red-flag symptoms (including compound Arabic phrases like `"لدي مغص ووجع في الراس والصدر"`, cardiac, stroke, respiratory, anaphylaxis, obstetric, pediatric, and vital-sign emergencies) with negated-clause filtering (`"بدون ألم في الصدر"`). Emergency escalation **never** waits for the local LLM.
+- **Deterministic Medical Calculators (`MedicalCalculatorEngine`)**:
+  - Runs outside the LLM for exact numerical formulas: BMI, BSA (Mosteller), Cockcroft-Gault CrCl (supporting `mg/dL` and `µmol/L`), Pediatric weight-based dosing (`mg` & `mL/dose`), MAP, Albumin-corrected Calcium, Figge albumin-corrected Anion Gap, and WHO low-osmolarity ORS hydration volume.
 
-### 1. Android
-1. حمّل ملف `app-release.apk` من صفحة **Releases** أو **Actions** في المستودع وثبّته على الهاتف.
-2. ضع ملف النموذج اللغوي `qwen2.5-3b-instruct-q4_k_m.gguf` في مجلد التنزيلات أو اختره من داخل التطبيق عبر الإعدادات.
+### 2. Local Verified Medical Knowledge Base (`assets/knowledge/mediq_knowledge.db`)
+- **Records**: `659` curated medical records across `5` registered authoritative sources (`0` missing sources).
+- **Hybrid Retrieval**: SQLite **FTS5** (`659` indexed rows) + **384-dimensional** semantic embeddings (`659` vectors) + Arabic normalization & synonym expansion.
+- **KB Version & Cryptographic Integrity**: Active bundled version `2026.3`, verified via **SHA-256 + Ed25519** pinned public key (`KnowledgeUpdateService`), with downgrade protection, pre-update package preview (`previewPackageFromFile`), automatic pre-update SQLite backup + rollback on error, and safe sync that never auto-deletes approved records.
+  - *Note on `packages/mediq_kb_v2026.2.mediqpkg`*: Included as a signed older test fixture (`2026.2` < `2026.3`) to verify Ed25519 signature verification and downgrade-rejection behavior.
 
-### 2. Windows Desktop
-1. حمّل حزمة Windows من صفحة **Actions** (`MEDIQ-AI-Windows-Desktop`) وفك الضغط.
-2. لتفعيل النموذج اللغوي المحلي على Windows: ضع `llama-cli.exe` (من إصدارات `llama.cpp`) بجوار ملف التطبيق أو داخل مجلد `llama/` أو ضمن `PATH`، ثم اختر ملف `.gguf` من الإعدادات.
-3. لتفعيل OCR العربي والإنجليزي على Windows: ثبّت **Tesseract-OCR** (`C:\Program Files\Tesseract-OCR\tesseract.exe`) مع حزمة اللغة العربية (`ara.traineddata`) وسيتم اكتشافه تلقائياً.
+### 3. Local Offline LLM Engine (`LocalLlmService` & `ModelManagerService`)
+- **Default Model**: **Qwen 2.5 3B Instruct** (`Q4_K_M` GGUF) — preserved as the default clinical reasoning model.
+- **Optional Comparison Model**: **Qwen3 1.7B** (`Q4_K_M` GGUF) — available for lightweight devices and benchmarking.
+- **Runtime Backends**:
+  - **Android**: `llama_flutter_android: ^0.2.6` with GGUF magic-header validation, SAF file-picker permission handling, and automatic fallback to KB-only mode if no model is loaded.
+  - **Windows**: Persistent local `llama-server.exe` / `llama-cli.exe` inference engine.
 
-## بوابة الجودة السريرية المستمرة (CI Quality Gate)
-يعمل سير عمل GitHub Actions (`.github/workflows/build.yml`) تلقائياً عند كل تحديث للتحقق من:
-- التحليل الساكن (`flutter analyze`): **0 أخطاء**.
-- سلامة SQLite الفعلية (659 سجلاً، FTS5، متجهات 384d، التوقيع الرقمي Ed25519).
-- مؤشرات الجودة السريرية: **Recall@5**، **Precision@5**، **MRR**، **Groundedness**، **Emergency Sensitivity (100%)**، **False Alarm Rate**، و**p95 Latency**.
+### 4. Local Security, Encryption & Patient Privacy
+- **Isolated Key Vault (`LocalKeyVaultService`)**:
+  - Uses **Android Keystore** (`MethodChannel`) on Android and **Windows DPAPI (CurrentUser)** on Windows.
+  - **No Plaintext Key Fallback**: Never writes raw Base64 encryption keys to disk; if OS key protection is unavailable, falls back to an ephemeral in-RAM key (`KeyProtectionMode.ephemeralSessionOnly`) with an explicit `securityWarningAr`.
+- **At-Rest Field Encryption (`MediqDatabase`)**:
+  - Sensitive user tables (`settings` health records, `conversations.title/subtitle`, `messages.content/answer_intro/important_note/extra_json`, `attachments.extracted_text`, and `feedback_logs`) are encrypted with **AES-256-GCM** while maintaining transparent backward-compatible reads for legacy plaintext rows and preserving full FTS5/embedding performance on the public KB.
+- **Encrypted Backups & Interoperability**:
+  - Password-protected AES-256-GCM encrypted backup/restore (`EncryptedBackupService`) and offline **HL7 FHIR R4 Bundle** export/import (`FhirInteropService`).
+  - **System Health & PII-Redacted Diagnostics (`SystemHealthCenterService` & `SystemHealthScreen`)** accessible directly from Settings.
+
+---
+
+## Building & Running
+
+### Prerequisites
+- Flutter SDK (`>= 3.24.0`, Dart `>= 3.5.0`)
+- **Android**: Android SDK + NDK (API 24+ / `arm64-v8a`)
+- **Windows**: Visual Studio 2022 with Desktop Development with C++
+
+### Local Commands
+```bash
+# Install dependencies
+flutter pub get
+
+# Run static analysis
+flutter analyze --no-fatal-infos --no-fatal-warnings
+
+# Run full automated test suite
+flutter test
+
+# Build Android Release APK
+flutter build apk --release
+
+# Build Windows Release executable
+flutter build windows --release
+```
+
+### Continuous Integration (GitHub Actions)
+Automated workflows under `.github/workflows/` run `flutter analyze`, `flutter test`, knowledge-base integrity verification, and Android/Windows release builds on push to `main`.
+
+---
+
+## Verification & Honesty Status
+- **Automated Verification**: Static analysis (`flutter analyze`) and unit/integration tests (`flutter test`, including `test/v41_clinical_intelligence_upgrade_test.dart`, `test/v42_product_excellence_test.dart`, and `test/v42_clinical_integration_audit_test.dart`) must be executed in CI / Flutter SDK environment before any release is marked verified.
+- **Clinical Governance**: Automated tests verify engineering safety rules, triage recall, deterministic calculations, claim blocking, and encryption integrity — they do **not** substitute for independent clinical peer review of medical content (including the `11` records currently flagged with empty `red_flags` in `KbCoverageAuditService`).
