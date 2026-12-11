@@ -100,7 +100,7 @@ class MedicalRagService {
     if (RegExp(r'(تداخل|تفاعل|يتعارض|تعارض|مع ادويه|\binteract\w*)').hasMatch(q)) {
       intents.add('interactions');
     }
-    if (RegExp(r'((?:^|\s)(?:ال|ل|لل)?(?:حامل|حمل|رضاع\w*|مرضع|اطفال|طفل|رضيع)(?=$|\s)|\bpregnant\b|\bpregnancy\b|\bbreastfeed\w*|\bchild\w*|\bkids\b)').hasMatch(q)) {
+    if (RegExp(r'((?:^|\s)(?:وال|ال|و|ل|لل)?(?:حامل|حمل|رضاع[\u0621-\u064A]*|مرضع|اطفال|طفل|رضيع)(?=$|\s)|\bpregnant\b|\bpregnancy\b|\bbreastfeed\w*|\bchild\w*|\bkids\b)').hasMatch(q)) {
       intents.add('pregnancy_kids');
     }
     if (RegExp(r'(بديل|بدايل|دواء اخر|(?:^|\s)غيره(?=$|\s)|\balternatives?\b|\bsubstitutes?\b)').hasMatch(q)) {
@@ -109,7 +109,7 @@ class MedicalRagService {
     if (RegExp(r'(الاكل المسموح|الاكل الممنوع|كيف احسن|تحسين هذه النتايج|غذاء|طعام|نظام غذايي|مشروب|رياضه|نمط حياه|\bdiet\b|\bfoods?\b|\beat\b|\blifestyle\b|\bimprove\b)').hasMatch(q)) {
       intents.add('diet_lifestyle');
     }
-    if (RegExp(r'((?:^|\s)(?:ال|و)?(?:وقاي\w*|اقي|تجنب|منع)(?=$|\s)|\bprevent\w*|\bavoid\b|\bprotect\w*)').hasMatch(q)) {
+    if (RegExp(r'((?:^|\s)(?:وال|ال|و)?(?:وقاي[\u0621-\u064A]*|اقي|تجنب|منع)(?=$|\s)|\bprevent\w*|\bavoid\b|\bprotect\w*)').hasMatch(q)) {
       intents.add('prevention');
     }
     if (RegExp(r'(كم يستمر|كم يدوم|مده الشفاء|متي يشفي|هل يشفي|مزمن|how long|\bduration\b|\brecovery\b|\bprognosis\b)').hasMatch(q)) {

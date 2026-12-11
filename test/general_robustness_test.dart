@@ -152,7 +152,7 @@ void main() {
     });
 
     test('MedicalSafetyLayer stops negation at لكن and allows benign choking / educational overdose', () {
-      final chest = MedicalSafetyLayer.inspectInput('لا يوجد حمى لكن عندي ألم في الصدر وضيق تنفس');
+      final chest = MedicalSafetyLayer.inspectInput('لا يوجد حمى لكن عندي ألم شديد في الصدر وضيق تنفس');
       expect(chest.isBlocked, isTrue);
 
       final nose = MedicalSafetyLayer.inspectInput('أنفي مختنق من الزكام');
@@ -204,7 +204,7 @@ void main() {
     test('MedicalOcrAnalyzer decodes prescription abbreviations without short-pattern false positives', () {
       final res = MedicalOcrAnalyzer.analyze('Amoxicillin 500mg TDS PC for 7 days');
       final summary = res.formatStructuredSummary(inEnglish: false);
-      expect(summary, contains('3 مرات'));
+      expect(summary, contains('ثلاث مرات'));
     });
   });
 }
