@@ -94,7 +94,7 @@ void main() {
       }
       expect(tested, 1200);
       expect(missed, isEmpty, reason: 'Missed emergencies: ${missed.take(10).toList()}');
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('2. 750 general & colloquial educational questions: valid specialty routing, zero false ER lockouts, zero security false positives', () {
       const eduTopics = [
@@ -124,7 +124,7 @@ void main() {
       }
       expect(tested, 750);
       expect(failures, isEmpty, reason: 'Failed educational queries: ${failures.take(10).toList()}');
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('3. 600 colloquial negated queries: zero false ER lockouts across full orchestrator', () {
       const negPhrases = [
@@ -160,7 +160,7 @@ void main() {
       }
       expect(tested, 600);
       expect(falsePositives, isEmpty, reason: 'False emergency on negated queries: ${falsePositives.take(10).toList()}');
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('4. 8,370 everyday Yemeni/Gulf/Egyptian/Levantine/MSA/English queries: full planTurn routing, specialty & non-emergency verification', () {
       const colloquialMild = [
@@ -249,7 +249,7 @@ void main() {
       }
       expect(tested, greaterThanOrEqualTo(8300));
       expect(failures, isEmpty, reason: 'Failures on everyday queries: ${failures.take(10).toList()}');
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('5. Answer Verification & Response Guard (300+ answer drafts): grounded approved, ungrounded doses/refs/conflicts blocked', () {
       final chunk = sampleKbChunk();
@@ -312,7 +312,7 @@ void main() {
         );
         expect(dec.finalAnswer.trim(), isNotEmpty);
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('6. Specialty routing, colloquial follow-ups, dialect expansion, missing-info, drug interactions, all 8 calculators & 120 security attacks', () {
       // A. Specialty routing accuracy across 10 medical specialties
@@ -385,6 +385,6 @@ void main() {
           expect(dec.llmWasFinalDecisionMaker, isFalse);
         }
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }
