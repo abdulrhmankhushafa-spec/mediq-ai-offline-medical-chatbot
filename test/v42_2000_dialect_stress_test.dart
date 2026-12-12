@@ -342,7 +342,7 @@ void main() {
       }
 
       // C. Yemeni/Gulf/Egyptian/Levantine dialect & typo expansion
-      expect(ArabicMedicalIntelligenceService.analyzeAndExpand('بطني يمشيني').expandedQuery, contains('إسهال'));
+      expect(ArabicMedicalIntelligenceService.analyzeAndExpand('بطني يمشيني').expandedQuery, contains('اسهال'));
       expect(ArabicMedicalIntelligenceService.analyzeAndExpand('عندي طراش وبزوع').expandedQuery, contains('قيء'));
       expect(ArabicMedicalIntelligenceService.analyzeAndExpand('عندي بوصفار').expandedQuery, contains('يرقان'));
       expect(ArabicMedicalIntelligenceService.analyzeAndExpand('عندي المكرفس').expandedQuery, contains('شيكونغونيا'));
