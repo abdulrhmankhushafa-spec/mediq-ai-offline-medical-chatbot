@@ -998,7 +998,14 @@ class MedicalRagService {
     if (routingDecision.route == MedicalTaskRoute.independentEmergencySafetyEngine ||
         preTriage.bypassLlmForSafety) {
       totalSw.stop();
-      final emBody = isEn ? preTriage.actionGuidanceEn : preTriage.actionGuidanceAr;
+      final emBanner = isEn ? preTriage.actionGuidanceEn : preTriage.actionGuidanceAr;
+      final emBody = _buildRichEmergencyGuidance(
+        query: query,
+        banner: emBanner,
+        inEnglish: isEn,
+        isDetailed: isDetailed,
+      );
+      final emFollowUps = _buildEmergencyFollowUps(query: query, inEnglish: isEn);
       OfflineSecurityPrivacyService.instance.recordAuditEvent(
         eventCode: 'emergency_bypass_before_llm',
         module: 'clinical_triage',
@@ -1009,7 +1016,7 @@ class MedicalRagService {
         'category': 'الطوارئ',
         'title': query.length > 32 ? '${query.substring(0, 32)}...' : query,
         'subtitle': isEn ? 'Emergency Triage Alert' : '🚨 تنبيه فرز طارئ فوري',
-        'topic': 'emergency_triage',
+        'topic': isEn ? 'Emergency Assessment' : 'تقييم حالة طارئة',
         'time': isEn ? 'Now' : 'الآن',
         'icon': Icons.emergency_rounded,
         'color': 0xFFDC2626,
@@ -1021,11 +1028,11 @@ class MedicalRagService {
         'question': query,
         'imagePath': imagePath ?? '',
         'labCards': const <Map<String, dynamic>>[],
-        'suggestedFollowUps': const <String>[],
+        'suggestedFollowUps': emFollowUps,
         'answerText': emBody,
         'answerIntro': emBody,
         'bullets': <String>[],
-        'importantNote': emBody,
+        'importantNote': emBanner,
         'footer': '',
         'engineMode': 'independent_emergency_triage_instant',
         'latencyMs': totalSw.elapsedMilliseconds,
@@ -3198,5 +3205,119 @@ class MedicalRagService {
           ? ['Side effects of $titleA', 'Side effects of $titleB', 'When to visit a doctor?']
           : ['معلومات أكثر عن $titleA', 'معلومات أكثر عن $titleB', 'متى أراجع الطبيب؟'],
     );
+  }
+
+  /// بناء بطاقة إرشاد طارئ غنية ومفصلة حسب الأعراض المذكورة بدلاً من جملة واحدة مقتضبة
+  static String _buildRichEmergencyGuidance({
+    required String query,
+    required String banner,
+    required bool inEnglish,
+    required bool isDetailed,
+  }) {
+    final norm = _normAr(query);
+    final hasChest = norm.contains('صدر') || norm.contains('سدر') || norm.contains('سطر') || norm.contains('chest');
+    final hasFeverOrCough = norm.contains('حمي') || norm.contains('سخون') || norm.contains('حراره') || norm.contains('سعال') || norm.contains('كحه') || norm.contains('fever') || norm.contains('cough');
+    final hasAbdomen = norm.contains('مغص') || norm.contains('بطن') || norm.contains('معده') || norm.contains('abdom');
+    final hasBreath = norm.contains('تنفس') || norm.contains('كتمه') || norm.contains('breath');
+    final hasNeuro = norm.contains('لسان') || norm.contains('شلل') || norm.contains('وجه') || norm.contains('اغماء') || norm.contains('وعي') || norm.contains('تشنج') || norm.contains('stroke') || norm.contains('seizure');
+    final hasBleed = norm.contains('نزيف') || norm.contains('دم') || norm.contains('bleed');
+
+    final sb = StringBuffer();
+    sb.writeln(banner);
+    sb.writeln();
+
+    if (inEnglish) {
+      sb.writeln('**Why These Symptoms Require Urgent Evaluation:**');
+      if (hasChest && hasFeverOrCough) {
+        sb.writeln('- Chest pain combined with fever and cough can signal acute pneumonia, pleurisy, or a cardiopulmonary emergency that requires physical examination, pulse oximetry, and possibly ECG/chest X-ray.');
+      } else if (hasChest && hasAbdomen) {
+        sb.writeln('- Combined chest pain and abdominal pain/fever requires urgent evaluation to rule out acute cardiac, pulmonary, or upper-abdominal emergencies.');
+      } else if (hasChest) {
+        sb.writeln('- New or unexplained chest pain/pressure must be evaluated urgently to rule out acute coronary syndrome, pulmonary embolism, or acute chest infection.');
+      } else if (hasNeuro) {
+        sb.writeln('- Sudden slurred speech, facial weakness, fainting, or seizures are time-critical neurological red flags.');
+      } else if (hasBleed) {
+        sb.writeln('- Heavy bleeding or vomiting/coughing blood requires immediate emergency stabilization.');
+      } else if (hasBreath) {
+        sb.writeln('- Severe shortness of breath or inability to breathe can worsen rapidly and needs immediate oxygen and clinical assessment.');
+      } else {
+        sb.writeln('- Your symptoms match high-risk clinical red flags that cannot be safely assessed through chat alone.');
+      }
+      sb.writeln();
+      sb.writeln('**Immediate Safety Steps While Seeking Care:**');
+      sb.writeln('- Rest in a comfortable upright or semi-sitting position and avoid any physical exertion.');
+      sb.writeln('- Do not drive yourself if you feel dizzy, faint, short of breath, or have severe chest pain.');
+      sb.writeln('- Bring a list of your current medications and chronic conditions for the emergency physician.');
+      if (isDetailed) {
+        sb.writeln();
+        sb.writeln('**Key Details to Share With the Emergency Doctor:**');
+        sb.writeln('- Exact onset time, severity (1–10), and whether the pain spreads to the arm, neck, jaw, or back.');
+        sb.writeln('- Measured temperature, oxygen/blood pressure readings if available, and any known heart/lung disease.');
+      }
+      sb.writeln();
+      sb.writeln('🩺 **Recommended Department:** Emergency Department (ER)');
+      return sb.toString().trim();
+    }
+
+    sb.writeln('**🔍 لماذا تحتاج هذه الأعراض تقييماً طبياً فورياً؟**');
+    if (hasChest && hasFeverOrCough) {
+      sb.writeln('- اجتماع **ألم الصدر مع الحمى والسعال** قد يشير إلى التهاب رئوي حاد أو التهاب غشاء الجنب، كما يستدعي استبعاد أي طارئ قلبي أو تنفسي عبر الفحص السريري وقياس الأكسجين وتخطيط القلب أو الأشعة.');
+    } else if (hasChest && hasAbdomen) {
+      sb.writeln('- اجتماع **ألم الصدر مع المغص أو الحمى** يستوجب تقييماً عاجلاً لاستبعاد الطوارئ القلبية أو الصدرية أو التهابات أعلى البطن والمرارة الحادة.');
+    } else if (hasChest) {
+      sb.writeln('- **ألم أو ضغط الصدر** من أهم علامات الخطر التي تتطلب استبعاد الذبحة الصدرية أو الجلطة القلبية أو الرئوية بسرعة في قسم الطوارئ.');
+    } else if (hasNeuro) {
+      sb.writeln('- **ثقل اللسان أو ضعف الوجه أو الإغماء أو التشنجات** علامات عصبية حرجة يكون فيها الوقت عاملاً حاسماً في العلاج.');
+    } else if (hasBleed) {
+      sb.writeln('- **النزيف الشديد أو تقيؤ/سعال الدم** يتطلب تقييماً إسعافياً عاجلاً لتعويض السوائل وتحديد مصدر النزيف.');
+    } else if (hasBreath) {
+      sb.writeln('- **ضيق التنفس الشديد أو الكتمة** قد يتطور بسرعة ويحتاج إلى قياس تشبع الأكسجين وتقييم تنفسي عاجل.');
+    } else {
+      sb.writeln('- الأعراض المذكورة تتضمن علامات خطر سريرية لا يمكن الاطمئنان عليها عبر المحادثة وحدها.');
+    }
+    sb.writeln();
+    sb.writeln('**✅ خطوات السلامة الفورية لحين الوصول للطوارئ:**');
+    sb.writeln('- اجلس في وضع مريح نصف جالس وتجنب أي مجهود بدني أو مشي لمسافات.');
+    sb.writeln('- لا تقد السيارة بنفسك عند وجود ألم صدر أو دوخة أو ضيق تنفس، واطلب مرافقة شخص أو اتصل بالإسعاف.');
+    sb.writeln('- لا تتناول مسكنات أو مضادات التهاب عشوائية قبل الفحص (خاصة مع وجود مغص أو نزيف محتمل).');
+    if (isDetailed) {
+      sb.writeln();
+      sb.writeln('**📋 معلومات مهمة أخبر بها طبيب الطوارئ فور وصولك:**');
+      sb.writeln('- متى بدأ الألم بالضبط، وهل يزداد مع السعال والتنفس العميق أم مع المجهود، وهل ينتشر للذراع أو الفك أو الظهر؟');
+      sb.writeln('- درجة الحرارة المقاسة، وهل لديك أمراض مزمنة (ضغط، سكري، ربو، قلب) وأسماء الأدوية التي تتناولها حالياً.');
+    }
+    sb.writeln();
+    sb.writeln('🩺 **التخصص الأنسب:** قسم الطوارئ / الباطنية العاجلة');
+    return sb.toString().trim();
+  }
+
+  /// أزرار متابعة ذكية تظهر أسفل بطاقة الطوارئ لمساعدة المستخدم على توضيح شدة الأعراض
+  static List<String> _buildEmergencyFollowUps({
+    required String query,
+    required bool inEnglish,
+  }) {
+    final norm = _normAr(query);
+    if (norm.contains('صدر') || norm.contains('سدر') || norm.contains('سطر') || norm.contains('chest')) {
+      return inEnglish
+          ? [
+              'What causes chest pain with cough?',
+              'Mild cough without chest pain or shortness of breath',
+              'Warning signs of pneumonia',
+            ]
+          : [
+              'ما أسباب ألم الصدر عند السعال؟',
+              'عندي كحة وحمى بدون ألم في الصدر ولا ضيق تنفس',
+              'ما هي أعراض الالتهاب الرئوي؟',
+            ];
+    }
+    return inEnglish
+        ? [
+            'What should I tell the emergency doctor?',
+            'First aid steps while waiting for help',
+          ]
+        : [
+            'ماذا أخبر طبيب الطوارئ عند الوصول؟',
+            'ما هي الإسعافات الأولية لحين الوصول للمستشفى؟',
+          ];
   }
 }

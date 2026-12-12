@@ -40,11 +40,30 @@ class ClinicalTriageEngine {
   ClinicalTriageEngine._();
 
   static final RegExp _emergencyRedFlagRx = RegExp(
-    r'(?:(?:الم|وجع|نغزه?|ضغط|حرقان)(?:\s+\S+){0,4}\s+(?:و|في\s+)?(?:ال)?صدر(?:ي)?|الم\s+(?:شديد\s+)?في\s+الصدر|الم\s+صدر\s+يمتد|ضيق\s+تنفس\s+شديد|لا\s+استطيع\s+التنفس|'
-    r'فقدان\s+الوعي|اغماء|تشنجات|شلل\s+نصفي|ثقل\s+(?:في\s+)?اللسان|نزيف\s+شديد|(?:تقيو|اتقيا)\s+دما?|'
+    r'(?:(?:الم|وجع|نغزه?|ضغط|حرقان)(?:\s+\S+){0,4}\s+(?:و|في\s+|ب|على\s+)?(?:ال)?(?:صدر|سدر|سطر)(?:ي)?|الم\s+(?:شديد\s+)?في\s+الصدر|الم\s+صدر\s+يمتد|'
+    r'صدري\s+(?:يعورني|يوجعني|بيوجعني)|'
+    r'ضيق\s+تنفس\s+شديد|لا\s+استطيع\s+التنفس|كتمه\s+شديده|(?:لا|ما)\s+اقدر\s+اتنفس|اختناق|نفسه\s+مقطوع|ما\s+يقدر\s+ياخذ\s+نفس|'
+    r'فقدان\s+الوعي|اغماء|اغمي\s+عليه|تشنجات|شلل\s+نصفي|ثقل\s+(?:في\s+)?اللسان|وجهه\s+(?:انعوج|مال)|ما\s+يقدر\s+يتكلم|'
+    r'نزيف\s+(?:مهبلي\s+)?شديد|جرعه\s+زايده|'
+    r'(?:تقيو|اتقيا|بستفرغ|بطرش|استفراغ|ترجيع)\s+دما?|(?:بكح|كحه|سعال)\s+دما?|'
     r'توقف\s+التنفس|لا\s+يستجيب|لا\s+يتنفس|ازرقاق\s+(?:في\s+)?الشفتين|'
     r'افكار\s+انتحار|اوذي\s+نفسي|تورم\s+الوجه\s+واللسان|'
-    r'severe\s+chest\s+pain|cannot\s+breathe|not\s+breathing|unresponsive|unconscious|seizure|stroke|slurred\s+speech|coughing\s+blood|severe\s+bleeding)',
+    r'severe\s+chest\s+pain|cannot\s+breathe|not\s+breathing|unresponsive|unconscious|seizure|stroke|slurred\s+speech|coughing\s+blood|severe\s+bleeding|overdose)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _gerdHeartburnRx = RegExp(
+    r'(?:حموضه|حمو|ارتجاع|بعد\s+الاكل|بعد\s+العشاء|بعد\s+الغداء|بعد\s+الطعام|heartburn|acid\s+reflux)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _benignMskChestRx = RegExp(
+    r'(?:شد\s+عضلي|الم\s+عضلي\s+بسيط|بعد\s+التمرين|بعد\s+الجيم|بعد\s+حمل\s+ثقيل|muscle\s+strain)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _cardiacOrRespRedFlagRx = RegExp(
+    r'(?:ضيق\s+تنفس|كتمه|تعرق|ذراع|كتف|فك|دوخه|اغماء|شديد|يمتد|ضاغط|ازرقاق|shortness\s+of\s+breath|sweating|radiat)',
     caseSensitive: false,
   );
 
@@ -63,7 +82,11 @@ class ClinicalTriageEngine {
   );
 
   static final RegExp _educationalFramingRx = RegExp(
-    r'(?:ما\s+هي\s+اعراض|ما\s+هو|تعريف|معلومات\s+عن|كيف\s+نقي|what\s+are\s+the\s+symptoms\s+of|definition\s+of)',
+    r'(?:ما\s+هي\s+اعراض|ما\s+اعراض|ما\s+اسباب|ما\s+علاج|ما\s+هو|ما\s+هي|تعريف|معلومات\s+عن|اشرح\s+لي\s+عن|'
+    r'كيف\s+نقي|كيف\s+اعالج|كيف\s+اتعامل\s+مع|كيف\s+اعرف|هل\s+خطير|هل\s+يعد\s+خطيرا|'
+    r'وش\s+(?:اسباب|علاج|اعراض)|ايش\s+(?:اسباب|علاج|اعراض)|ازاي\s+(?:اعالج|اتعامل)|ايه\s+(?:اسباب|علاج|اعراض)|'
+    r'شو\s+(?:اسباب|علاج|اعراض)|شنو\s+(?:اسباب|علاج|اعراض)|'
+    r'what\s+are\s+the\s+symptoms\s+of|what\s+causes|definition\s+of)',
     caseSensitive: false,
   );
 
@@ -75,13 +98,13 @@ class ClinicalTriageEngine {
     final norm = ArabicNormalizer.normalizeForSearch(query);
     final normPositive = norm.replaceAll(
       RegExp(
-        r'(?:^|\s)(?:دون|بدون|بلا|لا\s+يوجد|لا\s+اعاني\s+من|ليس\s+لدي|ما\s+عندي|without|no\s+)(?:(?!لكن|بس|الا|but\b)[^،,\.؛;\n])+',
+        r'(?:^|\s)و?(?:دون|بدون|بلا|لا\s+يوجد|لا\s+اعاني\s+من|لا\s+احس\s+ب|لا\s+اشعر\s+ب|ما\s+احس\s+ب|ما\s+اشعر\s+ب|مو\s+حاسس\s+ب|مش\s+حاسس\s+ب|ليس\s+لدي|ما\s+عندي|ما\s+فيش|ما\s+في|مافيش|مافي|مو\s+عندي|مش\s+عندي|ما\s+به|مابه|without|no\s+)(?:(?!لكن|بس|الا|but\b)[^،,\.؛;\n])+',
         caseSensitive: false,
       ),
       ' ',
     );
     final isEducationalOnly = _educationalFramingRx.hasMatch(norm) &&
-        !RegExp(r'(?:عندي|اشعر|احس|لدي|اعاني|ابي|امي|طفلي|i\s+have|my\s+)', caseSensitive: false)
+        !RegExp(r'(?:عندي|اشعر|احس|لدي|ليد|اعاني|فيني|معي|ابي|امي|طفلي|i\s+have|my\s+)', caseSensitive: false)
             .hasMatch(norm);
 
     final flags = <String>[];
@@ -97,7 +120,13 @@ class ClinicalTriageEngine {
     }
 
     // 2. Check MedicalSafetyLayer acute emergency + explicit red-flag patterns
-    if (!isEducationalOnly) {
+    // Disambiguate classic post-meal GERD heartburn (حرقان في الصدر بعد الأكل / مع حموضة) without cardiac red flags
+    final isBenignGerdHeartburn = normPositive.contains('حرقان') &&
+        _gerdHeartburnRx.hasMatch(normPositive) &&
+        !_cardiacOrRespRedFlagRx.hasMatch(normPositive);
+    final isBenignMskStrain = _benignMskChestRx.hasMatch(normPositive) &&
+        !_cardiacOrRespRedFlagRx.hasMatch(normPositive);
+    if (!isEducationalOnly && !isBenignGerdHeartburn && !isBenignMskStrain) {
       final safety = MedicalSafetyLayer.evaluateClinicalRisk(query);
       if (safety.level == ClinicalRiskLevel.level4EmergencyImmediate ||
           _emergencyRedFlagRx.hasMatch(normPositive)) {
